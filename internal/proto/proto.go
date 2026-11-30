@@ -289,6 +289,10 @@ type Profile struct {
 	// Roles sets up the two-model split (DESIGN §5, §15). nil means the defaults
 	// (enabled, implementer/researcher opus, simple sonnet, mado's prompt).
 	Roles *Roles `json:"roles,omitempty"`
+	// AutoAllowAll (router profiles only, DESIGN §29): in mado auto mode every
+	// approval request is allowed at once, without the rules or the classifier.
+	// Questions (AskUserQuestion) still go to the user.
+	AutoAllowAll bool `json:"auto_allow_all,omitempty"`
 }
 
 // Roles is the per-profile role split: three subagent definitions passed with

@@ -421,6 +421,9 @@ settings become DB overrides with Revert to hub.toml, prices move into the DB be
 cache, profile saves reach live sessions, and the editor marks retiring or unlisted model
 ids from the upstream's `/v1/models`.
 
+**M26** (done 2026-11-30): `auto_allow_all` on a router profile (§29): mado auto mode
+allows every approval request of that profile's sessions at once.
+
 Later: `pi` adapter, natural-language session start, sharing, `modelOverrides`.
 
 ## 11. Open questions for the user
@@ -3309,3 +3312,28 @@ upstream's model list" when the list loaded and the id is missing (ids are compa
 case: the successor is written `deepseek-ai/DeepSeek-V4.1-Flash-1017` in the
 announcement and `deepseek-ai/deepseek-v4.1-flash-1017` in the list), and nothing when the list could not be
 loaded. The top line adds "N models retiring" when any are.
+
+## 29. Allow everything on a profile (M26, decided 2026-11-30)
+
+The owner runs one router profile (`nanoglm-aiand`: an uncensored GLM 5.3 directing AI&
+workers) where reviewing approvals is not wanted: in mado auto mode every request should
+pass. Claude Code's `bypassPermissions` stays unavailable (§15) because it also hides the
+requests from mado; the requests should still be recorded and visible.
+
+* **Config.** `auto_allow_all = true` on a `[[profiles]]` entry (JSON `auto_allow_all` in
+  the profile editor, §28). Router profiles only: on a subscription profile `auto` is
+  Claude Code's own mode, so the hub config loader and the editor reject the field there.
+* **Pipeline.** In `autoApproval` (§18.2) the flag comes before the rules: the request is
+  allowed with `decided_by = "rule:allow-all"`, reason "the profile allows every request
+  (auto_allow_all)". Deny rules and the classifier are not consulted (no classifier
+  tokens are spent). An earlier "allow for session" still answers first, as before.
+* **Unchanged.** Questions (`AskUserQuestion`, §21.3) still go to the user. Only sessions in
+  mado auto mode with the switch on are affected: the same profile in `default` or
+  `acceptEdits`, or with the panel switch off, asks the user as always. Every decision is
+  still stored, published as a collapsed "auto-allowed" card, counted in the panel's Auto
+  decisions and written to the audit log.
+* **Tests.** `internal/hub/m26_test.go`: a deny-rule command and a classifier-worthy one are
+  both allowed without a classifier call, a question stays pending, default mode still
+  asks; config and editor accept the field on a router profile and reject it on a
+  subscription one.
+

@@ -27,6 +27,8 @@ client_id = "mado"
 name = "glm-pair"
 kind = "router"
 main = "oc-strong"
+# auto_allow_all = true                  # mado auto mode allows every request of this
+#                                         # profile, no rules or classifier (DESIGN §29)
 [profiles.aliases]
 fable = "oc-strong"
 opus = "oc-worker"

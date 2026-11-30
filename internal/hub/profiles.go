@@ -25,6 +25,8 @@ type profileDoc struct {
 	Aliases   map[string]string      `json:"aliases,omitempty"`
 	Upstreams map[string]upstreamDoc `json:"upstreams,omitempty"`
 	Roles     *rolesDoc              `json:"roles,omitempty"`
+	// AutoAllowAll: DESIGN §29, router profiles only.
+	AutoAllowAll bool `json:"auto_allow_all,omitempty"`
 }
 
 type rolesDoc struct {
@@ -50,7 +52,7 @@ type upstreamDoc struct {
 }
 
 func docOf(p proto.Profile) profileDoc {
-	d := profileDoc{Name: p.Name, Kind: p.Kind, Main: p.Main, Aliases: p.Aliases}
+	d := profileDoc{Name: p.Name, Kind: p.Kind, Main: p.Main, Aliases: p.Aliases, AutoAllowAll: p.AutoAllowAll}
 	if r := p.Roles; r != nil {
 		d.Roles = &rolesDoc{r.Enabled, r.Implementer, r.Researcher, r.Simple, r.Prompt, r.Enforce}
 	}
@@ -80,7 +82,7 @@ func ParseProfile(b []byte, secrets *Secrets) (proto.Profile, error) {
 	if !validName(d.Name) {
 		return proto.Profile{}, errors.New("name: use 1-64 of [A-Za-z0-9_-]")
 	}
-	p := proto.Profile{Name: d.Name, Kind: d.Kind, Main: d.Main, Aliases: d.Aliases}
+	p := proto.Profile{Name: d.Name, Kind: d.Kind, Main: d.Main, Aliases: d.Aliases, AutoAllowAll: d.AutoAllowAll}
 	if r := d.Roles; r != nil {
 		p.Roles = &proto.Roles{Enabled: r.Enabled, Implementer: r.Implementer, Researcher: r.Researcher, Simple: r.Simple, Prompt: r.Prompt, Enforce: r.Enforce}
 	}
@@ -89,8 +91,8 @@ func ParseProfile(b []byte, secrets *Secrets) (proto.Profile, error) {
 	}
 	switch d.Kind {
 	case proto.KindSubscription:
-		if d.Main != "" || len(d.Aliases) > 0 || len(d.Upstreams) > 0 {
-			return p, errors.New("a subscription profile has no main, aliases or upstreams (roles are allowed)")
+		if d.Main != "" || len(d.Aliases) > 0 || len(d.Upstreams) > 0 || d.AutoAllowAll {
+			return p, errors.New("a subscription profile has no main, aliases, upstreams or auto_allow_all (roles are allowed)")
 		}
 		return p, nil
 	case proto.KindRouter:
