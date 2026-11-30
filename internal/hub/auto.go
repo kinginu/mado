@@ -136,6 +136,12 @@ func (h *Hub) autoView(s *Session) map[string]any {
 		"classifier": h.store.Setting(SettingClassifier).Value}
 }
 
+// ruleAllowAll names the decision of a profile with auto_allow_all (DESIGN §29).
+const (
+	ruleAllowAll   = "allow-all"
+	reasonAllowAll = "the profile allows every request (auto_allow_all)"
+)
+
 // autoApproval runs steps 2 to 5 of the policy for a request that is stored as pending
 // and has no session rule. The classifier runs in its own goroutine, so the worker
 // connection keeps reading meanwhile.
@@ -143,6 +149,10 @@ func (h *Hub) autoApproval(s *Session, a Approval) {
 	roots := []string{}
 	if m, err := h.store.Machine(s.MachineID); err == nil {
 		roots = m.Projects
+	}
+	if p, err := h.store.Profile(s.ProfileName); err == nil && p.AutoAllowAll {
+		h.autoDecide(s, a, policy.Allow, "rule:"+ruleAllowAll, reasonAllowAll)
+		return
 	}
 	req := policy.Request{Tool: a.ToolName, Input: []byte(a.Input), CWD: s.CWD, Roots: roots}
 	switch d, name := h.policy.Evaluate(req); d {

@@ -578,6 +578,9 @@ the decisions and has a switch that sends every approval to you while claude kee
 (`PATCH /api/sessions/{id}` with `{"auto": false}`). `/new <machine> <project> <profile>
 auto` starts such a session from the composer. `[auto] allow` and `deny` add RE2 regexes to
 the defaults (see `deploy/hub.toml.example`); without `classifier` only the rules run.
+`auto_allow_all = true` on a router profile skips all of that for its sessions: in auto
+mode every request is allowed at once (still recorded as an auto-allowed card and in the
+audit log); questions still come to you (DESIGN §29).
 
 **Which model did the work.** The session's details panel has a Models panel (turns per
 model, main vs subagent, Agent calls, tokens), and `GET /api/sessions` carries the same

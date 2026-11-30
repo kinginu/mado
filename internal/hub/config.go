@@ -189,6 +189,8 @@ type ProfileConfig struct {
 	Aliases   map[string]string         `toml:"aliases"`
 	Upstreams map[string]UpstreamConfig `toml:"upstreams"`
 	Roles     *RolesConfig              `toml:"roles"`
+	// AutoAllowAll: mado auto mode allows every request on this profile (DESIGN §29).
+	AutoAllowAll bool `toml:"auto_allow_all"`
 }
 
 // RolesConfig is [profiles.roles] (DESIGN §5). Omitted keys take the defaults.
@@ -332,7 +334,7 @@ func loadConfig(path string, defaults func(*Config) error) (*Config, error) {
 
 func (p ProfileConfig) toProto() (proto.Profile, error) {
 	out := proto.Profile{Name: p.Name, Kind: p.Kind, Main: p.Main, Aliases: p.Aliases,
-		Upstreams: map[string]proto.Upstream{}, Roles: p.Roles.toProto()}
+		Upstreams: map[string]proto.Upstream{}, Roles: p.Roles.toProto(), AutoAllowAll: p.AutoAllowAll}
 	if err := roles.Validate(out.Roles); err != nil {
 		return out, fmt.Errorf("profile %q: %w", p.Name, err)
 	}
@@ -348,6 +350,9 @@ func (p ProfileConfig) toProto() (proto.Profile, error) {
 		}
 	case proto.KindSubscription:
 		out.Upstreams = nil
+		if out.AutoAllowAll {
+			return out, fmt.Errorf("profile %q: auto_allow_all is for router profiles (a subscription profile's auto is claude's own)", p.Name)
+		}
 	default:
 		return out, fmt.Errorf("profile %q: kind must be router or subscription", p.Name)
 	}
