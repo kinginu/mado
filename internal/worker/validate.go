@@ -15,7 +15,6 @@ import (
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/roles"
 	"github.com/kinginu/mado/internal/router"
-	"github.com/kinginu/mado/internal/tools"
 )
 
 // Hub frames are untrusted input (DESIGN §4). Everything that reaches argv, env or the
@@ -102,6 +101,8 @@ type SpawnParams struct {
 	ClaudeConfigBase string
 	// JobDir is the cwd of job sessions; "" when jobs are off on this worker.
 	JobDir string
+	// ChatDir holds the chat sessions' homes and config dirs; "" when chats are off.
+	ChatDir string
 }
 
 // BuildSpawn validates a start_session frame and turns it into a spawn spec.
@@ -112,6 +113,9 @@ func BuildSpawn(f *proto.StartSession, roots []string, p SpawnParams) (*proto.Sp
 	}
 	if f.Job != nil {
 		return buildJobSpawn(f, p)
+	}
+	if f.Chat != nil {
+		return buildChatSpawn(f, p)
 	}
 	cwd, err := ResolveCWD(f.CWD, roots)
 	if err != nil {
@@ -137,30 +141,19 @@ func BuildSpawn(f *proto.StartSession, roots []string, p SpawnParams) (*proto.Sp
 	if err := roles.Validate(prof.Roles); err != nil {
 		return nil, err
 	}
-	// Hub tools (M8): only names this worker knows; a newer hub's extras are ignored.
-	var hubTools, mcpNames []string
-	for _, n := range f.Tools {
-		if slices.Contains(tools.CodeTools, n) && !slices.Contains(hubTools, n) {
-			hubTools = append(hubTools, n)
-			mcpNames = append(mcpNames, approve.MCPToolName(n))
-		}
-	}
-	mcpArgv := []string{p.ShimBin, "approve-tool", "--socket", p.SocketPath}
-	if len(hubTools) > 0 {
-		mcpArgv = append(mcpArgv, "--tools", strings.Join(hubTools, ","))
+	ht, err := hubToolsOf(f, approve.LegacyCodeTools, p.SocketPath)
+	if err != nil {
+		return nil, err
 	}
 	args := []string{
 		"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--permission-mode", mode,
 		"--strict-mcp-config",
-		"--mcp-config", approve.MCPConfig(mcpArgv),
+		"--mcp-config", ht.mcpConfig(p.ShimBin),
 		"--permission-prompt-tool", approve.PromptTool,
 	}
-	// web_search only sends a query to the hub's search backend; it needs no
-	// prompt, like Claude Code's own WebSearch. fetch_url asks, like WebFetch.
-	if slices.Contains(hubTools, tools.WebSearch) {
-		args = append(args, "--allowedTools", approve.MCPToolName(tools.WebSearch))
-	}
+	args = append(args, ht.allowed()...)
+	mcpNames := ht.mcpNames()
 	env := map[string]string{}
 	model := f.MainModel
 	switch prof.Kind {
@@ -220,7 +213,191 @@ func BuildSpawn(f *proto.StartSession, roots []string, p SpawnParams) (*proto.Sp
 		args = append(args, "--resume", f.ResumeClaudeSessionID)
 	}
 	args = append(args, f.ExtraArgs...)
-	return &proto.Spawn{ClaudeBin: p.ClaudeBin, CWD: cwd, Args: args, Env: env}, nil
+	return &proto.Spawn{ClaudeBin: p.ClaudeBin, CWD: cwd, Args: args, Env: env, HubTools: ht.defs}, nil
+}
+
+// hubTools is a session's hub tools as the worker passes them on (DESIGN §35).
+type hubTools struct {
+	defs    []proto.ToolDef
+	fromHub bool     // the hub sent definitions (M31): the MCP server follows the shim's list
+	legacy  []string // an older hub's names
+	socket  string
+}
+
+// hubToolsOf takes the hub's definitions when the frame has them (a hub since M31,
+// which always sends the field), else the names of an older hub that are in legacy.
+func hubToolsOf(f *proto.StartSession, legacy []string, socket string) (*hubTools, error) {
+	if f.ToolDefs != nil {
+		if err := proto.ValidateToolDefs(f.ToolDefs); err != nil {
+			return nil, err
+		}
+		return &hubTools{defs: f.ToolDefs, fromHub: true, socket: socket}, nil
+	}
+	ht := &hubTools{socket: socket}
+	for _, n := range f.Tools {
+		if slices.Contains(legacy, n) && !slices.Contains(ht.legacy, n) {
+			ht.legacy = append(ht.legacy, n)
+		}
+	}
+	ht.defs = approve.LegacyDefs(ht.legacy)
+	return ht, nil
+}
+
+// mcpConfig is the --mcp-config of the mado MCP server. With the hub's list claude
+// waits up to the longest tool timeout for a call, since a refresh may add one.
+func (h *hubTools) mcpConfig(shimBin string) string {
+	argv := []string{shimBin, "approve-tool", "--socket", h.socket}
+	switch {
+	case h.fromHub:
+		argv = append(argv, "--hub-tools")
+		return approve.MCPConfigTimeout(argv, (proto.MaxToolTimeout + 2*proto.ToolMargin).Milliseconds())
+	case len(h.legacy) > 0:
+		argv = append(argv, "--tools", strings.Join(h.legacy, ","))
+	}
+	return approve.MCPConfig(argv)
+}
+
+// allowed are the --allowedTools of the hub tools that run without claude's prompt:
+// the hub's gate decides those (web_search of an old hub, too, like WebSearch).
+func (h *hubTools) allowed() []string {
+	var out []string
+	for _, d := range h.defs {
+		if !d.Ask {
+			out = append(out, "--allowedTools", approve.MCPToolName(d.Name))
+		}
+	}
+	return out
+}
+
+func (h *hubTools) mcpNames() []string {
+	var out []string
+	for _, d := range h.defs {
+		out = append(out, approve.MCPToolName(d.Name))
+	}
+	return out
+}
+
+// Chat sessions (M31, DESIGN §35): Claude Code as the chat backend.
+
+// maxChatSystem bounds the chat prompt (it goes into argv).
+const maxChatSystem = 16 << 10
+
+// ChatEnv are the variables that keep the machine's own Claude Code setup out of a
+// chat: no CLAUDE.md files from the directories above, no auto memory.
+var ChatEnv = map[string]string{"CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+
+// ChatCWD is a user's neutral working directory under the chat dir.
+func ChatCWD(chatDir, userKey string) string { return filepath.Join(chatDir, "home", userKey) }
+
+// ChatConfigDir is the isolated Claude Code config dir of a profile's chats.
+func ChatConfigDir(chatDir, profile string) string { return filepath.Join(chatDir, "config", profile) }
+
+// buildChatSpawn validates a chat start_session and builds its spawn: the user's
+// neutral cwd, an isolated config dir per profile, no built-in tools, no skills or
+// slash commands, the hub's tools, permission mode default and mado's chat prompt.
+func buildChatSpawn(f *proto.StartSession, p SpawnParams) (*proto.Spawn, error) {
+	c := f.Chat
+	if p.ChatDir == "" {
+		return nil, errors.New("chats are not enabled on this worker (chat = true in worker.toml)")
+	}
+	if !proto.ValidUserKey(c.UserKey) {
+		return nil, errors.New("chat: bad user key")
+	}
+	sys := strings.TrimSpace(c.System)
+	if sys == "" || len(sys) > maxChatSystem || !utf8.ValidString(sys) || strings.ContainsRune(sys, 0) {
+		return nil, errors.New("chat: the system prompt is empty, too long or not text")
+	}
+	if f.PermissionMode != "" && f.PermissionMode != "default" {
+		return nil, errors.New("chat: permission mode must be default")
+	}
+	if len(f.ExtraArgs) > 0 {
+		return nil, errors.New("chat: no extra args")
+	}
+	if f.ResumeClaudeSessionID != "" && !reUUID.MatchString(f.ResumeClaudeSessionID) {
+		return nil, errors.New("bad resume session id")
+	}
+	prof := f.Profile
+	if !reProfileName.MatchString(prof.Name) {
+		return nil, errors.New("bad profile name")
+	}
+	cwd := ChatCWD(p.ChatDir, c.UserKey)
+	if err := os.MkdirAll(cwd, 0o700); err != nil {
+		return nil, err
+	}
+	cfgDir := ChatConfigDir(p.ChatDir, prof.Name)
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		return nil, err
+	}
+	env := map[string]string{"CLAUDE_CONFIG_DIR": cfgDir}
+	for k, v := range ChatEnv {
+		env[k] = v
+	}
+	model := f.MainModel
+	switch prof.Kind {
+	case proto.KindSubscription:
+		if len(prof.Upstreams) > 0 {
+			return nil, errors.New("subscription profile must not have upstreams")
+		}
+		if model != "" && !subscriptionAliases[model] && !reClaudeModel.MatchString(model) {
+			return nil, fmt.Errorf("model %q is not allowed for a subscription profile", model)
+		}
+	case proto.KindRouter:
+		if err := router.Validate(prof); err != nil {
+			return nil, err
+		}
+		if model == "" {
+			model = prof.Main
+		}
+		up, ok := prof.Upstreams[model]
+		if !ok {
+			return nil, fmt.Errorf("main model %q is not an upstream of the profile", model)
+		}
+		if p.RouterURL == "" || p.RouterToken == "" {
+			return nil, errors.New("router not available")
+		}
+		env["ANTHROPIC_BASE_URL"] = p.RouterURL
+		env["ANTHROPIC_AUTH_TOKEN"] = p.RouterToken
+		for alias, name := range map[string]string{"OPUS": "opus", "SONNET": "sonnet", "HAIKU": "haiku", "FABLE": "fable"} {
+			target := prof.Aliases[name]
+			if target == "" {
+				target = model
+			}
+			env["ANTHROPIC_DEFAULT_"+alias+"_MODEL"] = target
+		}
+		if up.ContextWindow > 0 {
+			env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = strconv.Itoa(up.ContextWindow)
+		}
+		if up.MaxOutput > 0 {
+			env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = strconv.Itoa(up.MaxOutput)
+		}
+		env["CLAUDE_CODE_ATTRIBUTION_HEADER"] = "0"
+		env["API_TIMEOUT_MS"] = "3000000"
+	default:
+		return nil, fmt.Errorf("unknown profile kind %q", prof.Kind)
+	}
+	ht, err := hubToolsOf(f, nil, p.SocketPath)
+	if err != nil {
+		return nil, err
+	}
+	args := []string{
+		"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+		"--permission-mode", "default",
+		"--strict-mcp-config",
+		"--mcp-config", ht.mcpConfig(p.ShimBin),
+		"--permission-prompt-tool", approve.PromptTool,
+		"--tools", "", // no built-in tools: no files, no shell, no local web fetch
+		"--disable-slash-commands",
+		"--exclude-dynamic-system-prompt-sections",
+	}
+	args = append(args, ht.allowed()...)
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	args = append(args, "--append-system-prompt", sys)
+	if f.ResumeClaudeSessionID != "" {
+		args = append(args, "--resume", f.ResumeClaudeSessionID)
+	}
+	return &proto.Spawn{ClaudeBin: p.ClaudeBin, CWD: cwd, Args: args, Env: env, HubTools: ht.defs}, nil
 }
 
 // JobMaxTurns caps the agentic turns of a job (tool calls consume turns).
@@ -270,29 +447,21 @@ func buildJobSpawn(f *proto.StartSession, p SpawnParams) (*proto.Spawn, error) {
 	if sys == "" || len(sys) > maxJobSystem || !utf8.ValidString(sys) || strings.ContainsRune(sys, 0) {
 		return nil, errors.New("job: the system prompt is empty, too long or not text")
 	}
-	var jobTools []string
-	for _, n := range f.Tools {
-		if slices.Contains(approve.JobTools, n) && !slices.Contains(jobTools, n) {
-			jobTools = append(jobTools, n)
-		}
-	}
-	mcpArgv := []string{p.ShimBin, "approve-tool", "--socket", p.SocketPath}
-	if len(jobTools) > 0 {
-		mcpArgv = append(mcpArgv, "--tools", strings.Join(jobTools, ","))
+	ht, err := hubToolsOf(f, approve.JobTools, p.SocketPath)
+	if err != nil {
+		return nil, err
 	}
 	args := []string{
 		"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--permission-mode", "default",
 		"--strict-mcp-config",
-		"--mcp-config", approve.MCPConfig(mcpArgv),
+		"--mcp-config", ht.mcpConfig(p.ShimBin),
 		"--permission-prompt-tool", approve.PromptTool,
 		"--tools", "", // no built-in tools at all (CLI reference: "" disables all)
 	}
-	for _, n := range jobTools {
-		args = append(args, "--allowedTools", approve.MCPToolName(n))
-	}
+	args = append(args, ht.allowed()...)
 	args = append(args, "--max-turns", strconv.Itoa(JobMaxTurns), "--model", model, "--append-system-prompt", sys)
-	return &proto.Spawn{ClaudeBin: p.ClaudeBin, CWD: cwd, Args: args, Env: map[string]string{}}, nil
+	return &proto.Spawn{ClaudeBin: p.ClaudeBin, CWD: cwd, Args: args, Env: map[string]string{}, HubTools: ht.defs}, nil
 }
 
 // ListProjects returns the roots and their non-hidden child directories.

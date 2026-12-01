@@ -21,11 +21,13 @@ import (
 	"time"
 
 	"github.com/kinginu/mado/internal/approve"
+	"github.com/kinginu/mado/internal/chat"
 	"github.com/kinginu/mado/internal/hub"
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/roles"
 	"github.com/kinginu/mado/internal/shim"
 	modelusage "github.com/kinginu/mado/internal/usage"
+	"github.com/kinginu/mado/internal/vault"
 	"github.com/kinginu/mado/internal/worker"
 )
 
@@ -38,17 +40,28 @@ const usage = `usage:
   mado hub enroll <name> [--config hub.toml]     print a one-time enrollment code
   mado hub remove-machine <name> [--config hub.toml]
                                                  remove an offline machine and revoke its token
+  mado hub kb-fixtures --user <sub> [--config hub.toml]
+                                                 load the knowledge-base sample content for a user (scratch hubs)
+  mado hub kb-import vault|latex <dir> --user <sub> [--config hub.toml] [--dry-run] [--report r.json] …
+                                                 import an Obsidian vault or a LaTeX lecture-notes book
   mado enroll --hub <url> --name <name> --code <code> [--token-file path]
   mado worker [--config ~/.config/mado/worker.toml]
+  mado vault check [--config ~/.config/mado/worker.toml] [--account name]
+                                                 check the credential broker's setup (logs in, unlocks,
+                                                 counts the logins, writes the listing, locks again)
+  mado vault log [--config ~/.config/mado/worker.toml]
+                                                 print the worker's own release log
   mado shim --session <id> [--runtime-dir d] [--spool-dir d] [--resume <claude-id>] [--seq-base n]
                                                  (started by the worker inside tmux)
-  mado approve-tool --socket <path> [--tools web_search,fetch_url|propose_task]
+  mado approve-tool --socket <path> [--hub-tools] [--tools web_search,fetch_url|propose_task]
                                                  (started by claude as an MCP server)
   mado session-models <spool file>               print the models that did the work in a session
   mado guard-tool --enforce edits|all            (PreToolUse hook: keeps the main model from editing)
   mado print-argv --profile p.json --cwd d [--mode m] [--main-model n] [--config-base d] [--socket s] [--tools t]
   mado print-argv --job digest --cwd <job_dir> [--main-model n] [--job-system prompt.txt]
                                                  print the claude argv/env the worker would spawn
+  mado print-argv --chat --cwd <chat_dir> [--profile p.json] [--main-model n]
+                                                 the same for a Claude Code chat (DESIGN §35)
   mado version
 `
 
@@ -70,6 +83,8 @@ func main() {
 		err = runEnroll(ctx, os.Args[2:])
 	case "worker":
 		err = runWorker(ctx, os.Args[2:])
+	case "vault":
+		err = runVault(ctx, os.Args[2:], os.Stdout)
 	case "shim":
 		err = runShim(ctx, os.Args[2:])
 	case "approve-tool":
@@ -100,6 +115,12 @@ func runHub(ctx context.Context, args []string) error {
 	}
 	if len(args) > 0 && args[0] == "remove-machine" {
 		return runHubRemoveMachine(args[1:], os.Stdout)
+	}
+	if len(args) > 0 && args[0] == "kb-fixtures" {
+		return runHubKBFixtures(args[1:], os.Stdout)
+	}
+	if len(args) > 0 && args[0] == "kb-import" {
+		return runHubKBImport(ctx, args[1:], os.Stdout)
 	}
 	fs := flag.NewFlagSet("hub", flag.ExitOnError)
 	cfgPath := fs.String("config", "hub.toml", "hub config")
@@ -290,6 +311,39 @@ func runWorker(ctx context.Context, args []string) error {
 	return d.Run(ctx)
 }
 
+// runVault is `mado vault check|log` (DESIGN §32.4), run on the browser machine.
+func runVault(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) == 0 || (args[0] != "check" && args[0] != "log") {
+		return errors.New("usage: mado vault check|log [--config worker.toml] [--account name]")
+	}
+	fs := flag.NewFlagSet("vault "+args[0], flag.ExitOnError)
+	cfgPath := fs.String("config", "~/.config/mado/worker.toml", "worker config")
+	account := fs.String("account", "", "check this account only (its name in the vault file)")
+	fs.Parse(args[1:])
+	cfg, err := worker.LoadConfig(worker.ExpandHome(*cfgPath))
+	if err != nil {
+		return err
+	}
+	if cfg.VaultFile == "" {
+		return errors.New("vault_file is not set in the worker config")
+	}
+	if args[0] == "log" {
+		es, err := vault.ReadLog(cfg.VaultDir)
+		if err != nil {
+			return err
+		}
+		for _, e := range es {
+			fmt.Fprintf(out, "%s  %-10s %-8s %s %s %s %s\n", e.Time.Local().Format(time.RFC3339), e.Outcome, e.Account, e.User, e.Item, e.Origin, e.RequestID)
+		}
+		return nil
+	}
+	b, err := vault.New(worker.VaultOptions(cfg, nil, logger()))
+	if err != nil {
+		return err
+	}
+	return b.Check(ctx, out, *account)
+}
+
 func runShim(_ context.Context, args []string) error {
 	err := shim.Main(args, logger())
 	if err != nil {
@@ -300,19 +354,7 @@ func runShim(_ context.Context, args []string) error {
 }
 
 func runApprove(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("approve-tool", flag.ExitOnError)
-	sock := fs.String("socket", "", "shim socket")
-	toolList := fs.String("tools", "", "hub tools to offer, comma separated (web_search,fetch_url)")
-	fs.Parse(args)
-	if *sock == "" {
-		return errors.New("--socket is required")
-	}
-	o := approve.Options{Decide: approve.SocketDecider(*sock)}
-	if *toolList != "" {
-		o.Tools = strings.Split(*toolList, ",")
-		o.Call = approve.SocketToolCaller(*sock, approve.ToolTimeout)
-	}
-	return approve.ServeWith(ctx, os.Stdin, os.Stdout, o)
+	return approve.RunCLI(ctx, args, os.Stdin, os.Stdout)
 }
 
 // runSessionModels prints the model usage table of a spool (or a stream-json file).
@@ -385,10 +427,11 @@ func printArgv(args []string, exe string, out io.Writer) error {
 	job := fs.String("job", "", "job kind (digest): print a job session's argv")
 	jobSystem := fs.String("job-system", "", "file with the job's system prompt (default: a placeholder)")
 	toolList := fs.String("tools", "", "hub tools the session is offered, comma separated")
+	chatMode := fs.Bool("chat", false, "print a Claude Code chat's argv (--cwd is the worker's chat_dir)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *cwd == "" || (*profPath == "" && *job == "") {
+	if *cwd == "" || (*profPath == "" && *job == "" && !*chatMode) {
 		return errors.New("--cwd and --profile (or --job) are required")
 	}
 	prof := proto.Profile{Name: "subscription", Kind: proto.KindSubscription}
@@ -428,6 +471,11 @@ func printArgv(args []string, exe string, out io.Writer) error {
 			f.Tools = []string{"propose_task"}
 		}
 		params.JobDir = abs
+	}
+	if *chatMode {
+		f.CWD, f.PermissionMode, f.ToolDefs = "", "default", []proto.ToolDef{}
+		f.Chat = &proto.ChatSpec{UserKey: "0000000000000000", System: chat.ClaudeSystem}
+		params.ChatDir = abs
 	}
 	sp, err := worker.BuildSpawn(f, []string{abs}, params)
 	if err != nil {

@@ -1,0 +1,17 @@
+name = "note"
+title = "メモ"
+description = "Material that fits no skeleton (imported notes, logs): a summary, optional checkpoints, free part sections, sources."
+properties = ["章", "日付"]
+
+[[skeleton]]
+role = "summary"
+required = true
+lead = true
+
+[[skeleton]]
+role = "checkpoints"
+lead = true
+
+[[skeleton]]
+role = "sources"
+cites = true

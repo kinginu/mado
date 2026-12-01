@@ -176,6 +176,11 @@ type StartSession struct {
 	// Job (M16) makes this a job session; the hub sends it only to workers that
 	// advertised CapJobs (an older worker would ignore it and refuse the cwd).
 	Job *Job `json:"job,omitempty"`
+	// ToolDefs (M31, DESIGN §35) are the hub's tools for this session with their
+	// definitions; a worker with CapHubTools offers exactly these and ignores Tools.
+	ToolDefs []ToolDef `json:"tool_defs"` // a hub since M31 always sends it, [] for none
+	// Chat (M31) makes this a Claude Code chat session; sent only to CapChat workers.
+	Chat *ChatSpec `json:"chat,omitempty"`
 }
 
 // ToolCall asks the hub to run one of its tools for a code session (M8). Args is
@@ -195,6 +200,9 @@ type ToolResult struct {
 	CallID    string `json:"call_id"`
 	Content   string `json:"content"`
 	IsError   bool   `json:"is_error,omitempty"`
+	// Event (M31) is a transcript event the shim stores before answering: the card of
+	// a call that waits for the owner's decision (DESIGN §35).
+	Event json.RawMessage `json:"event,omitempty"`
 }
 
 type UserMessage struct {
@@ -205,6 +213,13 @@ type UserMessage struct {
 	// message (DESIGN §26.2, "rate_limit_resume"); NoteText is its text.
 	Note     string `json:"note,omitempty"`
 	NoteText string `json:"note_text,omitempty"`
+	// Content (M31), when set, is the message content claude gets instead of Text
+	// (attachments, mado's context block); Echo is what the transcript stores instead.
+	Content json.RawMessage `json:"content,omitempty"`
+	Echo    json.RawMessage `json:"echo,omitempty"`
+	// EchoNote marks the stored message as a mado note of this kind (an approval's
+	// outcome sent to claude, DESIGN §35).
+	EchoNote string `json:"echo_note,omitempty"`
 }
 
 type Interrupt struct {
@@ -289,7 +304,7 @@ type Profile struct {
 	// Roles sets up the two-model split (DESIGN §5, §15). nil means the defaults
 	// (enabled, implementer/researcher opus, simple sonnet, mado's prompt).
 	Roles *Roles `json:"roles,omitempty"`
-	// AutoAllowAll (router profiles only, DESIGN §29): in mado auto mode every
+	// AutoAllowAll (router profiles only, DESIGN §18.7): in mado auto mode every
 	// approval request is allowed at once, without the rules or the classifier.
 	// Questions (AskUserQuestion) still go to the user.
 	AutoAllowAll bool `json:"auto_allow_all,omitempty"`

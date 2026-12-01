@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +62,17 @@ type Turn struct {
 	// MaxText raises the MaxTextBytes limit for a message mado writes itself (the
 	// inbox digest's records, DESIGN §23.5); 0 keeps the default.
 	MaxText int
+	// Zone is the owner's time zone for the date in DefaultSystem; nil means UTC.
+	Zone *time.Location
+	// MaxToolRounds, when above the runner's, is this turn's limit (a session kind
+	// with its own setting); a tool set's RoundLimiter can raise it further.
+	MaxToolRounds int
+}
+
+// RoundLimiter is an optional ToolSet method: a set whose tasks take many steps (a
+// browser) raises the tool-round limit of the turns that offer it.
+type RoundLimiter interface {
+	MaxToolRounds() int
 }
 
 // ToolSet is a set of tools a turn offers; *tools.Registry is one.
@@ -106,6 +118,9 @@ type Runner struct {
 	// DeltaEvery coalesces streamed text into one delta event per interval, so a fast
 	// stream does not overflow the SSE subscribers.
 	DeltaEvery time.Duration
+	// Budget, when set, is asked before every model call after the first of a turn;
+	// an error ends the turn with its text as a notice.
+	Budget func(owner string) error
 
 	running sync.Map // session id -> *active
 	pdf     pdfCache
@@ -263,7 +278,8 @@ func (r *Runner) run(ctx context.Context, t *Turn) {
 	if ts := r.toolSet(t); ts != nil {
 		defs = ts.Defs()
 	}
-	limit := max(1, r.MaxToolRounds)
+	limit := r.roundLimit(t)
+	wrapUp := false // the limit was reached: one last call without tools
 	for {
 		evs, err := r.Host.Events(t.SessionID)
 		if err != nil {
@@ -275,8 +291,17 @@ func (r *Runner) run(ctx context.Context, t *Turn) {
 		if n := conv.trimToFit(t.Model); n > 0 {
 			r.storeTrim(t, conv, n)
 		}
+		if calls > 0 && r.Budget != nil {
+			if err := r.Budget(t.Owner); err != nil {
+				r.notice(t, "mado_budget_stop", err.Error())
+				break
+			}
+		}
 		req := messages.Request{Model: t.Model.Model, MaxTokens: t.Model.MaxOutput, System: r.system(t, defs),
 			Messages: conv.messages(), Tools: defs}
+		if wrapUp {
+			req.ToolChoice = &messages.ToolChoice{Type: "none"}
+		}
 		nextSeq := conv.lastSeq + 1 // the seq the assistant event will get
 		resp, err := r.call(ctx, t, req, nextSeq)
 		if err != nil && messages.IsContextOverflow(err) && !retried {
@@ -307,16 +332,22 @@ func (r *Runner) run(ctx context.Context, t *Turn) {
 			break
 		}
 		uses := toolUses(resp.Content)
-		if resp.StopReason != "tool_use" || len(uses) == 0 {
+		if resp.StopReason != "tool_use" || len(uses) == 0 || wrapUp {
+			if wrapUp && len(uses) > 0 { // the model asked for tools anyway; answer so replay stays valid
+				r.storeToolResults(t, uses, nil, "Not run: no tools are left for this message.")
+			}
 			break
 		}
 		if toolRounds >= limit {
-			// Answer the calls so the conversation stays valid, and say why.
-			r.storeToolResults(t, uses, nil, fmt.Sprintf("Not run: the limit of %d tool rounds per message was reached.", limit))
+			// Answer the calls so the conversation stays valid, tell the user, and let
+			// the model say once, without tools, where it stopped.
+			r.storeToolResults(t, uses, nil, fmt.Sprintf("Not run: this message reached its limit of %d tool rounds. "+
+				"Without calling tools, tell the user briefly what is done and what is left; they can reply to continue.", limit))
 			raw, _ := json.Marshal(map[string]any{"type": "system", "subtype": "mado_tool_limit", "rounds": limit,
 				"session_id": t.SessionID})
 			_, _ = r.Host.Append(t.SessionID, raw)
-			break
+			wrapUp = true
+			continue
 		}
 		toolRounds++
 		c, interrupted := r.runTools(ctx, t, uses)
@@ -329,6 +360,22 @@ func (r *Runner) run(ctx context.Context, t *Turn) {
 	raw, _ := json.Marshal(map[string]any{"type": "result", "subtype": subtype, "is_error": isErr,
 		"duration_ms": r.Now().Sub(start).Milliseconds(), "num_turns": calls, "usage": total,
 		"total_cost_usd": cost, "mado_currency": r.Currency, "session_id": t.SessionID})
+	_, _ = r.Host.Append(t.SessionID, raw)
+}
+
+// roundLimit is the turn's tool-round limit: the runner's, the turn's, or a tool
+// set's own, whichever is highest.
+func (r *Runner) roundLimit(t *Turn) int {
+	limit := max(1, r.MaxToolRounds, t.MaxToolRounds)
+	if rl, ok := r.toolSet(t).(RoundLimiter); ok {
+		limit = max(limit, rl.MaxToolRounds())
+	}
+	return limit
+}
+
+// notice stores a one-line system event for the user (the model never sees it).
+func (r *Runner) notice(t *Turn, subtype, text string) {
+	raw, _ := json.Marshal(map[string]any{"type": "system", "subtype": subtype, "text": text, "session_id": t.SessionID})
 	_, _ = r.Host.Append(t.SessionID, raw)
 }
 
@@ -530,7 +577,11 @@ func (r *Runner) system(t *Turn, defs []messages.Tool) string {
 	for _, d := range defs {
 		names = append(names, d.Name)
 	}
-	s := DefaultSystem(r.Now(), names)
+	now := r.Now().UTC()
+	if t.Zone != nil {
+		now = now.In(t.Zone)
+	}
+	s := DefaultSystem(now, names)
 	if t.Prompt != "" {
 		s = t.Prompt
 	}
@@ -541,16 +592,19 @@ func (r *Runner) system(t *Turn, defs []messages.Tool) string {
 }
 
 // DefaultSystem is mado's system prompt for chat sessions. The tool guidance is
-// there only when tools are offered.
+// there only when tools are offered. The date is now's in now's location.
 func DefaultSystem(now time.Time, tools []string) string {
 	s := "You are mado, a helpful assistant in a private, self-hosted chat.\n" +
-		"Today's date is " + now.UTC().Format("2006-01-02 (Monday)") + ".\n" +
+		DateLine(now) + "\n" +
 		"Answer in the language the user writes in.\n" +
 		"You may use Markdown: headings, lists, tables and fenced code blocks with a language tag.\n" +
 		"Attached files appear as <document name=\"...\"> blocks before the user's message; refer to them by name."
 	if len(tools) > 0 {
 		s += "\nYou have these tools: " + strings.Join(tools, ", ") + ". Use a tool only when it helps answer the question, " +
 			"say what you found, and name the pages you used with their URLs."
+		if slices.Contains(tools, "kb_outline") {
+			s += "\n" + KBLine
+		}
 	}
 	return s
 }

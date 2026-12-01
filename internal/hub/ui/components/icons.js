@@ -21,3 +21,7 @@ export const IconClose = () => svg(html`<path d="M6 6l12 12M18 6L6 18" />`);
 export const IconInbox = () => svg(html`<path d="M3 13l3-8h12l3 8v6H3z" /><path d="M3 13h5l1 2h6l1-2h5" />`);
 /** A digest session: lines of a summary. */
 export const IconDigest = () => svg(html`<path d="M5 6h14M5 10h14M5 14h9M5 18h6" />`);
+/** The day page (DESIGN §29.9): a calendar. */
+export const IconDay = () => svg(html`<rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M9 3v4M15 3v4" />`);
+/** Approvals waiting (DESIGN §31.10): a shield with a check. */
+export const IconCheck = () => svg(html`<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z" /><path d="M8.5 12l2.5 2.5 4.5-5" />`);

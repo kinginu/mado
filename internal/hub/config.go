@@ -14,6 +14,7 @@ import (
 	"github.com/kinginu/mado/internal/chat"
 	"github.com/kinginu/mado/internal/policy"
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/records"
 	"github.com/kinginu/mado/internal/roles"
 	"github.com/kinginu/mado/internal/router"
 	"github.com/kinginu/mado/internal/tools"
@@ -38,6 +39,36 @@ type Config struct {
 	Auto        AutoConfig      `toml:"auto"`
 	Concierge   ConciergeConfig `toml:"concierge"`
 	Inbox       InboxConfig     `toml:"inbox"`
+	Records     RecordsConfig   `toml:"records"`
+	Location    LocationConfig  `toml:"location"`
+	Push        PushConfig      `toml:"push"`
+	Vault       VaultConfig     `toml:"vault"`
+	Ingest      IngestConfig    `toml:"ingest"`    // DESIGN §34
+	KBImport    KBImportConfig  `toml:"kb_import"` // DESIGN §33.20
+}
+
+// RecordsConfig is [records] (DESIGN §29): the life log. Optional.
+type RecordsConfig struct {
+	// Enabled defaults to true: the API, and the tools of chat sessions.
+	Enabled *bool `toml:"enabled"`
+	// Timezone is the zone of users without their own setting; "" means UTC.
+	Timezone string `toml:"timezone"`
+	// Digest is [records.digest]: chat digests as records (DESIGN §29.10).
+	Digest RecordsDigestConfig `toml:"digest"`
+}
+
+func (r *RecordsConfig) applyDefaults() error {
+	if r.Enabled == nil {
+		on := true
+		r.Enabled = &on
+	}
+	if r.Timezone == "" {
+		r.Timezone = "UTC"
+	}
+	if _, err := records.LoadZone(r.Timezone); err != nil {
+		return fmt.Errorf("[records] timezone: %v", err)
+	}
+	return r.Digest.applyDefaults()
 }
 
 // ConciergeConfig is [concierge] (DESIGN §20.1). Optional: without it the concierge
@@ -45,11 +76,17 @@ type Config struct {
 type ConciergeConfig struct {
 	// Model is a [[chat.models]] name; "" means the chat default.
 	Model string `toml:"model"`
+	// MaxToolRounds, when above [chat] max_tool_rounds, is the concierge's own limit
+	// (a session kind's setting, DESIGN §31.7); 0 keeps the chat limit.
+	MaxToolRounds int `toml:"max_tool_rounds"`
 }
 
 func (c *ConciergeConfig) applyDefaults() error {
 	if c.Model != "" && !chat.ValidModelName(c.Model) {
 		return fmt.Errorf("[concierge] model must be a [[chat.models]] name")
+	}
+	if c.MaxToolRounds < 0 || c.MaxToolRounds > 200 {
+		return fmt.Errorf("[concierge] max_tool_rounds: 0..200")
 	}
 	return nil
 }
@@ -107,6 +144,8 @@ type ChatConfig struct {
 	Models        []ChatModelConfig `toml:"models"`
 	// Tools is [chat.tools] (DESIGN §17.7). Code sessions use the same registry.
 	Tools tools.Config `toml:"tools"`
+	// Claude is [chat.claude]: chats backed by Claude Code (DESIGN §35).
+	Claude ClaudeChatConfig `toml:"claude"`
 }
 
 // ChatModelConfig is one [[chat.models]] entry.
@@ -189,7 +228,7 @@ type ProfileConfig struct {
 	Aliases   map[string]string         `toml:"aliases"`
 	Upstreams map[string]UpstreamConfig `toml:"upstreams"`
 	Roles     *RolesConfig              `toml:"roles"`
-	// AutoAllowAll: mado auto mode allows every request on this profile (DESIGN §29).
+	// AutoAllowAll: mado auto mode allows every request on this profile (DESIGN §18.7).
 	AutoAllowAll bool `toml:"auto_allow_all"`
 }
 
@@ -327,6 +366,18 @@ func loadConfig(path string, defaults func(*Config) error) (*Config, error) {
 		return nil, err
 	}
 	if err := c.Inbox.applyDefaults(); err != nil {
+		return nil, err
+	}
+	if err := c.Records.applyDefaults(); err != nil {
+		return nil, err
+	}
+	if err := c.Location.applyDefaults(); err != nil {
+		return nil, err
+	}
+	if err := c.Push.applyDefaults(c.BaseURL); err != nil {
+		return nil, err
+	}
+	if err := c.Vault.validate(); err != nil {
 		return nil, err
 	}
 	return &c, nil

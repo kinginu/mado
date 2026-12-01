@@ -1,0 +1,113 @@
+<article data-type="project">
+<header>
+  <h1>DeltaFS 移植計画</h1>
+  <dl>
+    <dt>期間</dt><dd>2026-10 〜 2027-03</dd>
+    <dt>状態</dt><dd>検証中</dd>
+  </dl>
+</header>
+
+<section id="summary" data-role="summary">
+  <h2>概要</h2>
+  <p>DeltaFS のログ構造メタデータ層を，自前のオブジェクトストア上に移植する計画である．元論文が保証するクラッシュ一貫性と順序の性質を，移植先でも同じ強さで保つことを目標にする．</p>
+</section>
+
+<section id="checkpoints" data-role="checkpoints">
+  <h2>要点</h2>
+  <ul>
+    <li>目的: 元論文の 書き込み順序の保証 を移植先で再現する</li>
+    <li>要件: 元論文は次の 3 つを保証すると主張する．</li>
+    <li>設計案: 追記ストリームの上にエポック単位のコミットを重ねる．</li>
+    <li>マイルストーン: M0: 環境構築</li>
+  </ul>
+</section>
+
+<section id="goal" data-role="goal">
+  <h2>目的</h2>
+
+  <section id="s-352605" data-role="part">
+    <h3>目的とスコープ</h3>
+    <ul><li>元論文の <strong>書き込み順序の保証</strong> を移植先で再現する</li><li>メタデータ操作のスループットを現行比 3 倍以上にする</li><li>スコープ外: 分散トランザクション，ホットスペアの自動切り替え</li></ul>
+    <p>範囲の詳細は <a href="page:n-8cee9895#s-b20d32">一貫性のメモ</a> の考え方を下敷きにする．</p>
+  </section>
+</section>
+
+<section id="requirements" data-role="requirements">
+  <h2>要件</h2>
+
+  <section id="s-cac17c" data-role="part">
+    <h3>元論文の保証とその実現手段</h3>
+    <p>元論文は次の 3 つを保証すると主張する<a href="#references">[注paper]</a>．</p>
+    <ol><li>各クライアントのメタデータ更新は，発行順に永続化される</li><li>クラッシュ後の回復は，最後に完了したエポックの状態に戻る</li><li>読み取りは，自分の書き込みを必ず観測する（read-your-writes）</li></ol>
+    <p>これらは <span class="math">W_i \prec W_{i+1}</span> を各クライアント内で守ることと，エポック境界での <code>fsync</code> によって実現されている．</p>
+  </section>
+</section>
+
+<section id="s-ffeef5" data-role="part">
+  <h2>対応物</h2>
+  <p>元の実装と移植先の部品の対応を表にまとめる．見出し行が空の表は，元のノートの書き方のまま残している．</p>
+  <table><tbody><tr><td>ログ</td><td><code>deltafs::Log</code></td><td><code>obj::AppendStream</code></td></tr><tr><td>マニフェスト</td><td><code>deltafs::Manifest</code></td><td><code>obj::Catalog</code></td></tr><tr><td>エポック</td><td><code>Epoch</code></td><td><code>Generation</code></td></tr></tbody></table>
+  <table><thead><tr><th scope="col">元の部品</th><th scope="col">移植先</th><th scope="col">備考</th></tr></thead><tbody><tr><td>LevelDB 互換 SST</td><td>Parquet 断片</td><td>圧縮率は要計測</td></tr><tr><td>RPC 層</td><td>gRPC</td><td>ストリーミング必須</td></tr></tbody></table>
+</section>
+
+<section id="design" data-role="design">
+  <h2>設計案</h2>
+
+  <section id="s-703698" data-role="part">
+    <h3>移植設計案</h3>
+    <p>追記ストリームの上にエポック単位のコミットを重ねる．擬似コードは次のとおり．</p>
+    <pre><code data-lang="cpp">// Commit one epoch: data first, then the catalog entry that publishes it.
+Status CommitEpoch(Epoch e, AppendStream&amp; log, Catalog&amp; cat) {
+  for (auto&amp; rec : e.records()) {
+    RETURN_IF_ERROR(log.Append(rec));      // W_i
+  }
+  RETURN_IF_ERROR(log.Sync());             // barrier before publication
+  return cat.Publish(e.id(), log.Tail());  // W_{i+1} observes all W_i
+}</code></pre>
+    <aside data-kind="caution"><p><strong>未確定</strong></p><p><code>log.Sync()</code> が移植先で本当に永続化を意味するかは未確認である．</p></aside>
+  </section>
+</section>
+
+<section id="war-16226e" data-role="part">
+  <h2>WAR と順序の前提</h2>
+  <p>順序の保証は次の因果の連鎖に依存している．どれか 1 つが崩れると保証全体が成り立たない．</p>
+  <ol><li>クライアントはエポック <span class="math">e</span> の書き込みをすべて送ってから <code>Publish</code> を呼ぶ</li><li>ストレージは <code>Sync</code> が返った時点でそれ以前の追記を永続化している</li><li>したがって <code>Publish</code> が見えた読み手は，エポック <span class="math">e</span> の全データを読める</li><li>読み手が古いカタログを読み続ける WAR（write-after-read）競合は，世代番号の単調増加で検出する</li></ol>
+</section>
+
+<section id="risks" data-role="risks">
+  <h2>リスク</h2>
+
+  <section id="s-b6408d" data-role="part">
+    <h3>リスクと未確認事項</h3>
+    <table><thead><tr><th scope="col">リスク</th><th scope="col">影響</th><th scope="col">確度</th><th scope="col">対策</th><th scope="col">担当</th><th scope="col">期限</th><th scope="col">状態</th></tr></thead><tbody><tr><td><code>Sync</code> の意味が弱い</td><td>回復後にデータ欠落</td><td>中</td><td>フォールト注入試験</td><td>me</td><td>M2</td><td>未着手</td></tr><tr><td>世代番号の巻き戻り</td><td>WAR 競合を見逃す</td><td>低</td><td>64 ビット化</td><td>me</td><td>M1</td><td>対応済</td></tr><tr><td>Parquet の小書き込み</td><td>スループット不足</td><td>高</td><td>バッファリング</td><td>—</td><td>M3</td><td>調査中</td></tr><tr><td>gRPC のストリーム上限</td><td>接続切断</td><td>中</td><td>再接続と再送</td><td>—</td><td>M4</td><td>未着手</td></tr></tbody></table>
+  </section>
+</section>
+
+<section id="milestones" data-role="milestones">
+  <h2>マイルストーン</h2>
+
+  <section id="s-189974" data-role="part">
+    <h3>検証計画とマイルストーン</h3>
+    <ol><li>M0: 環境構築<ul><li>合格条件: 元実装のベンチマークが手元で再現できる</li></ul></li><li>M1: ログ層の移植<ul><li>合格条件: 単一クライアントで書き込み順序が保たれる</li><li>合格条件: 世代番号が 64 ビットで単調増加する</li></ul></li><li>M2: クラッシュ回復<ul><li>合格条件: フォールト注入 1000 回で欠落ゼロ</li></ul></li><li>M3: スループット<ul><li>合格条件: メタデータ操作が現行比 3 倍</li></ul></li><li>M4: 多クライアント<ul><li>合格条件: 16 クライアントで read-your-writes が破れない</li></ul></li><li>M5: 本番移行<ul><li>合格条件: 1 週間のシャドー運用で差分ゼロ</li></ul></li></ol>
+  </section>
+</section>
+
+<section id="meta" data-role="part">
+  <h2>メタデータ</h2>
+  <dl><dt>aliases</dt><dd>DeltaFS port, DeltaFS 移植</dd><dt>owner</dt><dd>me</dd><dt>タグ</dt><dd><a href="item:tag-project">#project</a>，<a href="item:tag-storage">#storage</a>，<a href="item:tag-463145e8">#移植</a></dd></dl>
+</section>
+
+<section id="references" data-role="references">
+  <h2>参照</h2>
+  <ul>
+    <li>元論文 <cite data-kind="paper" data-ref="arxiv:2007.02456">DeltaFS: A Scalable No-Ground-Truth Filesystem</cite></li>
+    <li>回復手順の不具合 <cite data-kind="issue" data-ref="deltafs/deltafs#112">https://github.com/deltafs/deltafs/issues/112</cite></li>
+    <li>順序保証の議論 <cite data-kind="issue" data-ref="deltafs/deltafs#87">https://github.com/deltafs/deltafs/issues/87</cite></li>
+    <li>エポック境界の修正 <cite data-kind="pr" data-ref="deltafs/deltafs#140">PR</cite></li>
+    <li>移植先のドキュメント <cite data-kind="web" data-ref="https://docs.example.org/objstore/api.html">Object Store API</cite></li>
+    <li>設計を議論したチャット <cite data-kind="web" data-ref="https://chat.example.com/share/7f3c2a91">https://chat.example.com/share/7f3c2a91</cite></li>
+    <li>論文 PDF ［PDF］<a href="attachment:paper.pdf">paper.pdf</a></li>
+    <li>注paper: 論文の第 4 節「Consistency」による．</li>
+  </ul>
+</section>
+</article>

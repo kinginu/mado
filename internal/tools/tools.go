@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kinginu/mado/internal/approval"
 	"github.com/kinginu/mado/internal/messages"
 )
 
@@ -38,6 +39,18 @@ type Config struct {
 	AllowPrivate bool         `toml:"allow_private"`
 	Search       SearchConfig `toml:"search"`
 	Image        ImageConfig  `toml:"image"`
+	// DemoApproval is [chat.tools.demo_approval] (DESIGN §31.8), off by default.
+	DemoApproval DemoApprovalConfig `toml:"demo_approval"`
+}
+
+// DemoApprovalConfig is a harmless tool that asks for approval before it writes a
+// line into a scratch table; it exists for tests and trials of the approval card.
+type DemoApprovalConfig struct {
+	Enabled bool   `toml:"enabled"`
+	Risk    string `toml:"risk"` // payment | credential | irreversible | other (default)
+	// MaxToolRounds, when above [chat] max_tool_rounds, raises the limit of turns
+	// that offer the tool (a tool set's own limit, DESIGN §31.7).
+	MaxToolRounds int `toml:"max_tool_rounds"`
 }
 
 // SearchConfig is [chat.tools.search]. An empty kind means no web_search.
@@ -68,6 +81,15 @@ func (c Config) FetchEnabled() bool { return c.Fetch == nil || *c.Fetch }
 // Validate checks the config and fills the defaults. keys are the secrets file's
 // [keys]; every key_ref must name one.
 func (c *Config) Validate(keys map[string]string) error {
+	switch d := &c.DemoApproval; {
+	case d.Risk == "":
+		d.Risk = string(approval.Other)
+	case !slices.Contains([]string{"payment", "credential", "irreversible", "other"}, d.Risk):
+		return errors.New("[chat.tools.demo_approval] risk: payment, credential, irreversible or other")
+	}
+	if c.DemoApproval.MaxToolRounds < 0 || c.DemoApproval.MaxToolRounds > 200 {
+		return errors.New("[chat.tools.demo_approval] max_tool_rounds: 0..200")
+	}
 	if c.FetchMaxChars == 0 {
 		c.FetchMaxChars = DefaultFetchMaxChars
 	}
@@ -141,6 +163,9 @@ type Result struct {
 	// Event, when set, is stored as its own event right after the tool results (the
 	// concierge's plan card, DESIGN §20.3).
 	Event json.RawMessage
+	// Approval, when set, means the call has not acted: it waits for the owner's
+	// decision (DESIGN §31), and the hub answers the model and shows the card.
+	Approval *approval.Request
 }
 
 // Image is a generated picture.

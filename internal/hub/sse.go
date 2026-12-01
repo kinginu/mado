@@ -110,12 +110,12 @@ func (h *Hub) handleSSE(w http.ResponseWriter, r *http.Request, ws *WebSession) 
 	}
 	// Catch up from the store after subscribing, so nothing falls in the gap.
 	for {
-		evs, err := h.store.Events(s.ID, after, 500)
+		evs, err := h.store.EventsLite(s.ID, after, 500) // large bodies stay previews (DESIGN §34.6)
 		if err != nil {
 			return
 		}
 		for _, e := range evs {
-			if data := h.eventJSON(e.Seq, e.Raw); data != "" {
+			if data := h.eventJSONLite(s.ID, e); data != "" {
 				if writeSSE(w, sseMsg{event: "block", id: strconv.FormatInt(e.Seq, 10), data: data}) != nil {
 					return
 				}
@@ -152,4 +152,11 @@ func (h *Hub) handleSSE(w http.ResponseWriter, r *http.Request, ws *WebSession) 
 		}
 		_ = rc.Flush()
 	}
+}
+
+// watching reports whether a viewer has the session's stream open.
+func (b *broker) watching(session string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.subs[session]) > 0
 }

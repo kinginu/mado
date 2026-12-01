@@ -1,0 +1,158 @@
+<article data-type="concept" data-item="c-address">
+<header>
+  <h1>アドレスの分解</h1>
+  <dl>
+    <dt>章</dt><dd>12</dd>
+  </dl>
+</header>
+
+<section id="summary" data-role="summary">
+  <h2>概要</h2>
+  <p>キャッシュはアドレスを上位から<strong>タグ</strong>，<strong>インデックス</strong>，<strong>ブロックオフセット</strong>の
+  3 つのビット列に分け，インデックスで探す場所を選び，タグでそこにあるのが目的のブロックかを確かめ，
+  オフセットでブロック内のバイトを選ぶ．</p>
+</section>
+
+<section id="checkpoints" data-role="checkpoints">
+  <h2>要点</h2>
+  <ul>
+    <li>アドレスは上位から<strong>タグ</strong>・<strong>インデックス</strong>・<strong>ブロックオフセット</strong>に分かれる．ブロックサイズとセット数が 2 のべき乗なので，各フィールドは除算ではなくビットを切り出すだけで求まる．</li>
+    <li>オフセットは <span class="math">\log_2(\text{ブロックサイズ})</span> ビットでブロック内のバイトを選び，インデックスは <span class="math">\log_2(\text{セット数})</span> ビットでブロックを置けるセットを選び，残りの上位ビットがタグになる．</li>
+    <li>ラインにはタグだけを格納すればよい．同じセットに入るブロックはインデックスが共通で，その部分はラインの位置から分かるからである．</li>
+    <li>ヒットするのは，有効ビットが立っていて，格納されたタグがアドレスのタグと一致するときだけである．有効ビットは，起動時のでたらめなタグによる偽のヒットを防ぐ．</li>
+    <li>容量とブロックサイズが同じなら，連想度を 2 倍にするたびにセット数が半分になり，1 ビットがインデックスからタグへ移る．フルアソシアティブではインデックスが 0 ビットで，タグはブロック番号全体になる．</li>
+    <li>例：32 ビットアドレス，128 バイトブロック，64 KB のダイレクトマップでは，<code>0x0040A7C6</code> はタグ <code>0x0040</code>，インデックス 335，オフセット 70 に分かれる．</li>
+  </ul>
+</section>
+
+<section id="definition" data-role="definition">
+  <h2>定義</h2>
+  <p>主記憶はブロックサイズの倍数から始まる，重なりのない固定の<strong>ブロック</strong>に分割され，
+  キャッシュはブロックを 1 つずつ保持する<strong>ライン</strong>に分割される．
+  ブロックを置けるラインの組を<strong>セット</strong>といい，セット当たりのライン数 <span class="math">N</span>
+  を連想度という．<span class="math">a</span> ビットのアドレスは，どの構成でも次の 3 つのフィールドに分かれる．</p>
+  <div class="math">\text{オフセットのビット数} = \log_2(\text{ブロックサイズ})</div>
+  <div class="math">\text{インデックスのビット数} = \log_2(\text{セット数}) = \log_2(\text{ライン数}/N)</div>
+  <div class="math">\text{タグのビット数} = a - \text{インデックスのビット数} - \text{オフセットのビット数}</div>
+  <figure id="fig-fields">
+    <svg viewBox="0 0 640 150" role="img">
+      <text class="txt-small" x="24" y="26">31</text>
+      <text class="txt-small" x="316" y="26" text-anchor="end">16</text>
+      <text class="txt-small" x="324" y="26">15</text>
+      <text class="txt-small" x="485" y="26" text-anchor="end">7</text>
+      <text class="txt-small" x="493" y="26">6</text>
+      <text class="txt-small" x="616" y="26" text-anchor="end">0</text>
+      <rect class="box-accent" x="20" y="34" width="300" height="46" rx="6"/>
+      <rect class="box" x="320" y="34" width="168.75" height="46" rx="6"/>
+      <rect class="box" x="488.75" y="34" width="131.25" height="46" rx="6"/>
+      <text class="txt-strong" x="170" y="63" text-anchor="middle">タグ（16 ビット）</text>
+      <text class="txt-strong" x="404" y="63" text-anchor="middle">インデックス（9）</text>
+      <text class="txt-strong" x="554" y="63" text-anchor="middle">オフセット（7）</text>
+      <text class="txt-mono" x="170" y="102" text-anchor="middle">0x0040</text>
+      <text class="txt-mono" x="404" y="102" text-anchor="middle">0x14F = 335</text>
+      <text class="txt-mono" x="554" y="102" text-anchor="middle">0x46 = 70</text>
+      <path class="line" d="M24 114 L24 120 L484 120 L484 114"/>
+      <text class="txt-small" x="254" y="140" text-anchor="middle">ブロック番号 0x814F（タグ＋インデックス）</text>
+    </svg>
+    <figcaption>64 KB・128 バイトブロックのダイレクトマップキャッシュでのアドレス 0x0040A7C6 の分解</figcaption>
+    <p data-desc>32 ビットのアドレスを左（ビット 31）から右（ビット 0）へ並べた横長の帯．
+    ビット 31〜16 の 16 ビットがタグで値は 0x0040，ビット 15〜7 の 9 ビットがインデックスで値は 0x14F（335），
+    ビット 6〜0 の 7 ビットがオフセットで値は 0x46（70）．タグとインデックスを合わせた上位 25 ビットがブロック番号 0x814F である．</p>
+  </figure>
+</section>
+
+<section id="why" data-role="why">
+  <h2>背景</h2>
+  <p>ブロックが任意のアドレスから始まれるとすると，たとえば 100〜227 番地のブロックと 200〜327 番地のブロックが
+  同時にキャッシュに入りうる．1 つのアドレスが複数のブロックに含まれ，キャッシュにあるかを調べるにはアドレス範囲の比較が要る．
+  そこでブロックはブロックサイズの倍数から始まるものに限り，どのアドレスもちょうど 1 つのブロックに属するようにする．</p>
+  <p>さらにブロックサイズを <span class="math">2^{k}</span> バイトにすると，</p>
+  <div class="math">\text{ブロック番号} = \lfloor A / 2^{k} \rfloor, \quad \text{オフセット} = A \bmod 2^{k}</div>
+  <p>はそれぞれアドレス <span class="math">A</span> の上位ビットと下位 <span class="math">k</span> ビットそのものになり，
+  除算器なしで配線だけで取り出せる．セット数も 2 のべき乗にすれば，インデックスも同じようにブロック番号の下位ビットになる．</p>
+</section>
+
+<section id="fields" data-role="mechanism">
+  <h2>仕組み</h2>
+  <p>探索では，まずインデックスでセットを選び，そのセットのラインのタグをアドレスのタグと比較し，
+  ヒットしたラインの中からオフセットでバイトを選ぶ．以下ではアドレスの上位から順に見る．</p>
+
+  <section id="tag" data-role="part" data-item="c-tag">
+    <h3>タグ</h3>
+    <p>タグは，ラインがいまどのブロックを保持しているかを識別するための上位ビットである．
+    ラインは時によって異なるブロックを保持するので，ブロックを読み込むときにそのタグも格納しておく．</p>
+    <p>格納するのはブロック番号全体ではなく，<strong>インデックスより上の部分だけ</strong>でよい．
+    あるセットに置かれるブロックはすべて同じインデックスをもつので，インデックスの部分はラインの位置から分かるからである．</p>
+    <p>探索がヒットとなるのは，ラインが有効で，かつ格納されたタグがアドレスのタグと一致するときだけである．</p>
+    <div class="math">\text{ヒット} = V \wedge (\text{格納されたタグ} = \text{アドレスのタグ})</div>
+    <p>有効ビット <span class="math">V</span> は起動時にクリアされ，ブロックを読み込んだときにセットされる．
+    これがないと，電源投入時の任意のビットがたまたまタグと一致して，読み込んでいないデータに偽のヒットが起こる．</p>
+  </section>
+
+  <section id="index" data-role="part" data-item="c-index">
+    <h3>インデックス</h3>
+    <p>インデックスは，ブロックを置けるセットを選ぶビットで，ブロック番号の下位 <span class="math">\log_2(\text{セット数})</span> ビットである．
+    ダイレクトマップキャッシュ（<a href="item:c-dm">ダイレクトマップ</a>）ではセットがラインそのものなのでラインを選び，
+    <span class="math">N</span> ウェイの<a href="item:c-sa">セットアソシアティブ</a>キャッシュでは
+    <span class="math">N</span> 本のラインからなるセットを選んで，その <span class="math">N</span> 個のタグを並列に比較する．</p>
+    <aside data-kind="tip">
+      <p>容量 <span class="math">C</span> バイトのキャッシュのタグは <span class="math">a - \log_2(C/N)</span> ビットである．
+      <span class="math">N</span> を 2 倍にするたびにセット数が半分になり，1 ビットがインデックスからタグへ移る．</p>
+    </aside>
+    <p><a href="item:c-fa">フルアソシアティブ</a>キャッシュはすべてのラインを含むただ 1 つのセットをもつので，
+    選ぶものがなく，インデックスは 0 ビットになる．</p>
+  </section>
+
+  <section id="offset" data-role="part" data-item="c-offset">
+    <h3>ブロックオフセット</h3>
+    <p>ブロックオフセットはアドレスの下位 <span class="math">k</span> ビットで，そのバイトのブロック内での位置を表す．
+    ヒットしたラインのデータから，オフセットが求めるバイトを選ぶ．</p>
+    <p>ビット数はブロックサイズだけで決まり，キャッシュの容量や連想度には依存しない．</p>
+  </section>
+</section>
+
+<section id="example" data-role="example">
+  <h2>例</h2>
+  <p>32 ビットのアドレス，128 バイトのブロック（<span class="math">k = 7</span>），
+  64 KB のダイレクトマップキャッシュ（<span class="math">2^{16}/2^{7} = 512 = 2^{9}</span> ライン）で，
+  アドレス <code>0x0040A7C6</code> を分解する．</p>
+  <ol>
+    <li>オフセット：<span class="math">\texttt{0xC6} \mathbin{\&amp;} \texttt{0x7F} = \texttt{0x46} = 70</span></li>
+    <li>ブロック番号：<span class="math">\texttt{0x0040A7C6} \gg 7 = \texttt{0x814F}</span></li>
+    <li>インデックス：<span class="math">\texttt{0x814F} \mathbin{\&amp;} \texttt{0x1FF} = \texttt{0x14F} = 335</span></li>
+    <li>タグ：<span class="math">\texttt{0x814F} \gg 9 = \texttt{0x0040}</span></li>
+  </ol>
+  <p>ライン 335 が有効でタグ <code>0x0040</code> を保持していればヒットで，そのラインの 70 バイト目が求めるバイトである．
+  このブロックはアドレス <code>0x0040A780</code> から <code>0x0040A7FF</code> までを覆う．</p>
+  <p>容量とブロックサイズを変えずに連想度を上げると，オフセットは 7 ビットのまま，インデックスのビットがタグへ移っていく．
+  8 ウェイなら，インデックスは <span class="math">\texttt{0x814F} \mathbin{\&amp;} \texttt{0x3F} = 15</span>，
+  タグは <span class="math">\texttt{0x814F} \gg 6 = \texttt{0x205}</span> になる．</p>
+  <figure id="org-table">
+    <div data-record="cache-org-64k"></div>
+    <figcaption>64 KB・128 バイトブロック・32 ビットアドレスのキャッシュの構成ごとのフィールド幅（ビット）と，
+    ライン当たりのメタデータ（有効＋ダーティ＋LRU＋タグ）</figcaption>
+  </figure>
+</section>
+
+<section id="pitfalls" data-role="pitfalls">
+  <h2>注意点</h2>
+  <ul>
+    <li>インデックスが選ぶのは<strong>セット</strong>であって，ラインではない．両者が一致するのはダイレクトマップのときだけである．</li>
+    <li>タグはブロック番号そのものではない．ブロック番号全体がタグになるのは，インデックスのないフルアソシアティブだけである．</li>
+    <li>キャッシュを大きくしてもオフセットのビット数は変わらない．同じ連想度なら増えるのはインデックスで，タグはその分だけ減る．</li>
+  </ul>
+  <aside data-kind="caution">
+    <p>講義ノートは<em>ブロック</em>（メモリ側）と<em>ライン</em>（キャッシュ側の置き場）を区別するが，
+    H&amp;P はブロックとラインを同義に用い，ベンダのマニュアルはどちらもキャッシュラインと呼ぶ．</p>
+  </aside>
+</section>
+
+<section id="sources" data-role="sources">
+  <h2>出典</h2>
+  <ul>
+    <li>CS 6290 講義ノート 第12章「ブロックとライン」「ブロック番号，タグ，有効ビット」「ダイレクトマップキャッシュ」
+    「セットアソシアティブキャッシュ」「フルアソシアティブキャッシュ」「全体のまとめ」</li>
+    <li>H&amp;P §B.1（講義ノートの出典表記による）</li>
+  </ul>
+</section>
+</article>

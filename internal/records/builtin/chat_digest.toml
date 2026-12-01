@@ -1,0 +1,54 @@
+name = "chat_digest"
+title = "Chat digest"
+icon = "💬"
+description = "What one day of a conversation (a chat or a coding session) was about: its summary, decisions, facts, tasks, people and projects. mado writes these after a session goes quiet; search them with q."
+summary = '[{title}: ]{summary}'
+
+[[fields]]
+key = "session_id"
+label = "Session"
+type = "text"
+
+[[fields]]
+key = "title"
+label = "Title"
+type = "text"
+
+[[fields]]
+key = "summary"
+label = "Summary"
+type = "text"
+required = true
+
+[[fields]]
+key = "decisions"
+label = "Decisions"
+type = "list"
+of = "text"
+
+[[fields]]
+key = "facts"
+label = "Facts"
+type = "list"
+of = "text"
+
+[[fields]]
+key = "tasks"
+label = "Tasks"
+type = "list"
+of = "text"
+
+[[fields]]
+key = "people"
+label = "People"
+type = "list"
+of = "text"
+
+[[fields]]
+key = "projects"
+label = "Projects"
+type = "list"
+of = "text"
+
+[views]
+columns = ["title", "summary", "decisions", "tasks"]

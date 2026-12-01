@@ -312,7 +312,8 @@ func TestConciergeFramesEndToEnd(t *testing.T) {
 	cfg := &Config{HubURL: "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/worker", MachineName: "box",
 		TokenFile: tokFile, ProjectRoots: []string{proj}, ClaudeBin: self, TmuxBin: trueBin(t),
 		TmuxSocket: "mado-fs", RouterListen: freePort(t), RuntimeDir: filepath.Join(base, "run"),
-		SpoolDir: filepath.Join(base, "spool"), ClaudeConfigBase: filepath.Join(base, "cfg"), ShimBin: self}
+		SpoolDir: filepath.Join(base, "spool"), ClaudeConfigBase: filepath.Join(base, "cfg"), ShimBin: self,
+		ClaudeHome: filepath.Join(base, "claude"), Ingest: IngestConfig{Enabled: new(bool)}} // never the real ~/.claude
 	if err := cfg.normalize(); err != nil {
 		t.Fatal(err)
 	}

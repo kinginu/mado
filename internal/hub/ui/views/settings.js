@@ -1,13 +1,69 @@
-// /settings: the user's own account, role and this month's budget. Nothing to edit
-// yet; the role comes from the IdP group, the budget from an admin.
+// /settings: the user's own account, role and this month's budget, and the time zone
+// of their records (DESIGN §29.9); the role comes from the IdP group, the budget from an admin.
 import { html, useState, useEffect } from "../lib.js";
-import { get } from "../api.js";
+import { get, api } from "../api.js";
+import { browserZone } from "../recutil.js";
 import { toast } from "../components/toast.js";
 import { Page, Stat } from "./page.js";
-import { fmtMoney } from "../util.js";
+import { PushSettings } from "../components/pushsettings.js";
+import { fmtMoney, fmtTime } from "../util.js";
 
 function Row({ k, children }) {
   return html`<div class="kv"><span class="k">${k}</span><span class="v">${children}</span></div>`;
+}
+
+/** The records' zone: the device's in one tap, any IANA name, or the hub default. */
+function TimeZone({ me, onChange }) {
+  const dev = browserZone();
+  const [text, setText] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const zones = (() => { try { return /** @type {any} */ (Intl).supportedValuesOf("timeZone"); } catch (e) { return []; } })();
+  const set = async (/** @type {string} */ tz) => {
+    setBusy(true);
+    try {
+      onChange(await api("PATCH", "/api/me", { timezone: tz }));
+      setErr(""); setText("");
+      toast(tz ? `Time zone set to ${tz}` : "Time zone follows the hub default", "info");
+    } catch (e) { setErr(/** @type {any} */ (e).message); } finally { setBusy(false); }
+  };
+  return html`<section class="card">
+    <h3 class="section-h first">Time zone</h3>
+    <p class="small muted">Days of your records and the date the assistant is told use this zone.</p>
+    <${Row} k="in use"><strong>${me.timezone}</strong>${me.timezone === me.timezone_default && html`<span class="muted small"> (the hub default)</span>`}<//>
+    <${Row} k="this device">${dev || html`<span class="muted">unknown</span>`}<//>
+    ${err && html`<div class="notice bad">${err}</div>`}
+    <div class="buttons tz-buttons">
+      ${dev && dev !== me.timezone && html`<button type="button" disabled=${busy} onClick=${() => set(dev)}>Use ${dev}</button>`}
+      <form class="tz-form" onSubmit=${(e) => { e.preventDefault(); if (text.trim()) set(text.trim()); }}>
+        <input list="tz-list" placeholder="Asia/Tokyo" aria-label="Time zone" value=${text} onInput=${(e) => setText(e.currentTarget.value)} />
+        <datalist id="tz-list">${zones.map((z) => html`<option key=${z} value=${z} />`)}</datalist>
+        <button type="submit" class="secondary" disabled=${busy || !text.trim()}>Set</button>
+      </form>
+      ${me.timezone !== me.timezone_default && html`<button type="button" class="link" disabled=${busy}
+        onClick=${() => set("")}>Use the hub default (${me.timezone_default})</button>`}
+    </div>
+  </section>`;
+}
+
+const msTime = (/** @type {number} */ ms) => (ms ? fmtTime(new Date(ms).toISOString()) : "never");
+
+/** Chat digests (DESIGN §29.10): GET /api/records/digest-status for the caller. */
+function DigestStatus() {
+  const [st, setSt] = useState(/** @type {any} */ (null));
+  useEffect(() => { get("/api/records/digest-status").then(setSt, () => setSt(null)); }, []);
+  if (!st) return null;
+  return html`<section class="card">
+    <h3 class="section-h first">Chat digests</h3>
+    ${!st.enabled ? html`<p class="small muted">Off on this hub: <code>[records.digest] model</code> in hub.toml turns them on.</p>`
+      : html`<p class="small muted">Each chat leaves a summary record per day of activity once it has been quiet for a while.</p>
+        <${Row} k="model">${st.model}<//>
+        <${Row} k="pending">${st.pending === 1 ? "1 session" : `${st.pending} sessions`}${st.running ? html`<span class="muted small"> · one is running now</span>` : ""}<//>
+        <${Row} k="last run">${msTime(st.last_run)}<//>
+        <${Row} k="last success">${msTime(st.last_ok)}<//>
+        ${st.last_error && html`<${Row} k="last error"><span class="err-text">${st.last_error}</span>
+          ${st.last_error_session && html` <a class="small" href=${"/s/" + st.last_error_session}>session</a>`}<//>`}`}
+  </section>`;
 }
 
 export function SettingsView({ app }) {
@@ -25,6 +81,12 @@ export function SettingsView({ app }) {
         <span class="muted small"> from the sign-in provider's group, updated at each login</span><//>
       <${Row} k="account id"><code>${me.sub}</code><//>
     </section>
+    <${PushSettings} />
+    ${me.records && html`<${TimeZone} me=${me} onChange=${(r) => { Object.assign(app.me, r); setMe({ ...me, ...r }); }} />`}
+    ${me.records && html`<${DigestStatus} />`}
+    ${me.records && html`<section class="card"><h3 class="section-h first">Location history</h3>
+      <p class="small muted">Phones that send their position, Google Timeline imports, places and deleting the data.</p>
+      <a class="button secondary" href="/location">Location settings</a></section>`}
     <h3 class="section-h">This month</h3>
     <div class="stats">
       <${Stat} label="Spent" value=${money(b.month_cost)} tone=${b.over_budget ? "bad" : ""}

@@ -1,0 +1,18 @@
+# Per-folder rules for the test vault: the longest matching path wins.
+
+[[rule]]
+path = "Daily"
+type = "note"
+label = "never"
+
+[[rule]]
+path = "Reading"
+label = "ask"
+
+[[rule]]
+path = "Templates"
+skip = true
+
+[[rule]]
+path = "Projects/小さな計画.md"
+type = "project"

@@ -280,6 +280,17 @@ func (ts toolSets) Defs() []messages.Tool {
 	return out
 }
 
+// MaxToolRounds is the highest limit a member set asks for (DESIGN §31.7).
+func (ts toolSets) MaxToolRounds() int {
+	n := 0
+	for _, t := range ts {
+		if rl, ok := t.(chat.RoundLimiter); ok {
+			n = max(n, rl.MaxToolRounds())
+		}
+	}
+	return n
+}
+
 func (ts toolSets) Run(ctx context.Context, name string, input json.RawMessage) (tools.Result, error) {
 	for _, t := range ts {
 		if slices.ContainsFunc(t.Defs(), func(d messages.Tool) bool { return d.Name == name }) {

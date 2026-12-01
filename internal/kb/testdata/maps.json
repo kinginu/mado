@@ -1,0 +1,3974 @@
+{
+ "items": [
+  {
+   "id": "bp-1bit",
+   "ja": "1 ビット予測器",
+   "en": "One-bit predictor",
+   "gloss_ja": "前回の結果をそのまま次の予測にする",
+   "gloss_en": "Predicts whatever the branch did last time",
+   "meta": {
+    "chapter": [
+     4
+    ]
+   }
+  },
+  {
+   "id": "bp-2bit",
+   "ja": "2 ビット予測器",
+   "en": "Two-bit predictor",
+   "gloss_ja": "飽和カウンタ。1 回の例外では予測を変えない",
+   "gloss_en": "Saturating counter; one anomaly does not flip it",
+   "meta": {
+    "chapter": [
+     4
+    ]
+   }
+  },
+  {
+   "id": "bp-btb",
+   "ja": "分岐先バッファ",
+   "en": "Branch target buffer",
+   "gloss_ja": "PC で引き，分岐先アドレスを予測する表（BTB）",
+   "gloss_en": "Table indexed by PC that predicts the target (BTB)",
+   "meta": {
+    "chapter": [
+     4
+    ]
+   }
+  },
+  {
+   "id": "bp-cmov",
+   "ja": "条件付きムーブ",
+   "en": "Conditional move",
+   "gloss_ja": "条件が成り立つときだけ宛先レジスタに書く命令",
+   "gloss_en": "Writes its destination only if the condition holds",
+   "meta": {
+    "chapter": [
+     5
+    ]
+   }
+  },
+  {
+   "id": "bp-combine",
+   "ja": "予測器の組み合わせ",
+   "en": "Combining predictors",
+   "gloss_ja": "得意分野の違う予測器を組み合わせる 2 つの方式",
+   "gloss_en": "Two ways to combine predictors with different strengths",
+   "meta": {
+    "chapter": [
+     4
+    ]
+   }
+  },
+  {
+   "id": "bp-dir",
+   "ja": "方向予測器",
+   "en": "Direction predictor",
+   "gloss_ja": "成立か不成立かを予測する（BHT）",
+   "gloss_en": "Predicts taken or not taken (BHT)",
+   "meta": {
+    "chapter": [
+     4
+    ]
+   }
+  },
+  {
+   "id": "bp-fullpred",
+   "ja": "完全プレディケーション",
+   "en": "Full predication",
+   "gloss_ja": "すべての命令に述語レジスタを付けて条件実行",
+   "gloss_en": "Every instruction is guarded by a predicate register",
+   "meta": {
+    "chapter": [
+     5
+    ]
+   }
+  },
+  {
+   "id": "bp-gshare",
+   "ja": "GShare 予測器",
+   "en": "GShare predictor",
+   "gloss_ja": "全分岐のグローバル履歴で PHT を引く。相関分岐向き",
+   "gloss_en": "Global history of all branches; suits correlated branches",
+   "meta": {
+    "chapter": [
+     4
+    ]
+   }
+  },
+  {
+   "id": "bp-hierarchical",
+   "ja": "階層型予測器",
+   "en": "Hierarchical predictor",
+   "gloss_ja": "安価な予測器が苦手な分岐だけ高価な予測器が扱う",
+   "gloss_en": "Expensive predictor only for branches the cheap one misses",
+   "meta": {
+    "chapter": [
+     4
+    ]
+   }
+  },
+  {
+   "id": "bp-history",
+   "ja": "履歴ベース予測器",
+   "en": "History-based predictor",
+   "gloss_ja": "最近の分岐結果のパターンごとにカウンタを使う",
+   "gloss_en": "Uses a counter per pattern of recent outcomes",
+   "meta": {
+    "chapter": [
+     4
+    ]
+   }
+  },
+  {
+   "id": "bp-meta",
+   "ja": "メタ予測器",
+   "en": "Meta-predictor",
+   "gloss_ja": "分岐ごとにどちらの予測器が正しいかを学ぶカウンタ",
+   "gloss_en": "Counters that learn which predictor to trust per branch",
+   "meta": {
+    "chapter": [
+     4
+    ]
+   }
+  },
+  {
+   "id": "bp-nottaken",
+   "ja": "不成立予測",
+   "en": "Predict not taken",
+   "gloss_ja": "常に次の命令をフェッチ。ハードウェア不要",
+   "gloss_en": "Always fetch the next instruction; no hardware",
+   "meta": {
+    "chapter": [
+     4
+    ]
+   }
+  },
+  {
+   "id": "bp-predication",
+   "ja": "プレディケーション",
+   "en": "Predication",
+   "gloss_ja": "if 変換で分岐をなくし両方のパスを実行する",
+   "gloss_en": "If-conversion removes the branch; both paths execute",
+   "meta": {
+    "chapter": [
+     5
+    ]
+   }
+  },
+  {
+   "id": "bp-pshare",
+   "ja": "PShare 予測器",
+   "en": "PShare predictor",
+   "gloss_ja": "分岐ごとのローカル履歴で PHT を引く。短いループ向き",
+   "gloss_en": "Per-branch local history; suits short loops",
+   "meta": {
+    "chapter": [
+     4
+    ]
+   }
+  },
+  {
+   "id": "bp-ras",
+   "ja": "リターンアドレススタック",
+   "en": "Return address stack",
+   "gloss_ja": "call で戻り先を積み，return で取り出して予測",
+   "gloss_en": "Push on call, pop on return to predict the target",
+   "meta": {
+    "chapter": [
+     4
+    ]
+   }
+  },
+  {
+   "id": "bp-tournament",
+   "ja": "トーナメント予測器",
+   "en": "Tournament predictor",
+   "gloss_ja": "2 つの予測器をメタ予測器が分岐ごとに選ぶ",
+   "gloss_en": "A meta-predictor picks one of two predictors per branch",
+   "meta": {
+    "chapter": [
+     4
+    ]
+   }
+  },
+  {
+   "id": "branch",
+   "ja": "分岐と予測",
+   "en": "Branches & prediction",
+   "gloss_ja": "分岐の結果と行き先を予測し，または分岐自体をなくす",
+   "gloss_en": "Predict a branch's outcome and target, or remove the branch",
+   "meta": {
+    "chapter": [
+     4,
+     5
+    ]
+   }
+  },
+  {
+   "id": "c-address",
+   "ja": "アドレスの分解",
+   "en": "Address fields",
+   "gloss_ja": "アドレスはタグ・インデックス・オフセットに分かれる",
+   "gloss_en": "An address splits into tag, index and offset",
+   "meta": {
+    "chapter": [
+     12
+    ]
+   }
+  },
+  {
+   "id": "c-amat",
+   "ja": "平均メモリアクセス時間",
+   "en": "Avg. memory access time",
+   "gloss_ja": "AMAT = ヒット時間 + ミス率 × ミスペナルティ",
+   "gloss_en": "AMAT = hit time + miss rate x miss penalty",
+   "meta": {
+    "chapter": [
+     12,
+     14
+    ]
+   }
+  },
+  {
+   "id": "c-capacity",
+   "ja": "容量性ミス",
+   "en": "Capacity miss",
+   "gloss_ja": "フルアソシアティブでも容量不足で起きるミス",
+   "gloss_en": "Would miss even in a fully associative cache",
+   "meta": {
+    "chapter": [
+     14
+    ]
+   }
+  },
+  {
+   "id": "c-compulsory",
+   "ja": "初期参照ミス",
+   "en": "Compulsory miss",
+   "gloss_ja": "初めてのアクセスで起きる。無限大のキャッシュでも起きる",
+   "gloss_en": "First access to a block; even an infinite cache misses",
+   "meta": {
+    "chapter": [
+     14
+    ]
+   }
+  },
+  {
+   "id": "c-conflict",
+   "ja": "競合性ミス",
+   "en": "Conflict miss",
+   "gloss_ja": "連想度が足りないために起きる残りのミス",
+   "gloss_en": "The rest: caused by limited associativity",
+   "meta": {
+    "chapter": [
+     14
+    ]
+   }
+  },
+  {
+   "id": "c-dm",
+   "ja": "ダイレクトマップ",
+   "en": "Direct-mapped",
+   "gloss_ja": "各ブロックはちょうど 1 つのラインにしか置けない",
+   "gloss_en": "Each block can go in exactly one line",
+   "meta": {
+    "chapter": [
+     12
+    ]
+   }
+  },
+  {
+   "id": "c-fa",
+   "ja": "フルアソシアティブ",
+   "en": "Fully associative",
+   "gloss_ja": "キャッシュのどのラインにでも置ける",
+   "gloss_en": "Any line of the cache",
+   "meta": {
+    "chapter": [
+     12
+    ]
+   }
+  },
+  {
+   "id": "c-index",
+   "ja": "インデックス",
+   "en": "Index",
+   "gloss_ja": "ブロックが入れるセット（ライン）を選ぶビット",
+   "gloss_en": "Bits that select the set (line) for the block",
+   "meta": {
+    "chapter": [
+     12
+    ]
+   }
+  },
+  {
+   "id": "c-misses",
+   "ja": "ミスの原因",
+   "en": "Causes of misses",
+   "gloss_ja": "ミスは初期参照・容量性・競合性の 3 種に分かれる",
+   "gloss_en": "Every miss is compulsory, capacity or conflict",
+   "meta": {
+    "chapter": [
+     14
+    ]
+   }
+  },
+  {
+   "id": "c-offset",
+   "ja": "ブロックオフセット",
+   "en": "Block offset",
+   "gloss_ja": "ブロック内のバイト位置",
+   "gloss_en": "Byte position within the block",
+   "meta": {
+    "chapter": [
+     12
+    ]
+   }
+  },
+  {
+   "id": "c-pipt",
+   "ja": "物理アドレスキャッシュ",
+   "en": "Physically accessed",
+   "gloss_ja": "TLB で変換してから引く。ヒット時間が長い",
+   "gloss_en": "Translate first, then access; longer hit time",
+   "meta": {
+    "chapter": [
+     14
+    ]
+   }
+  },
+  {
+   "id": "c-placement",
+   "ja": "ブロックの配置",
+   "en": "Block placement",
+   "gloss_ja": "ブロックを置けるラインの数で決まる 3 つの構成",
+   "gloss_en": "Three organisations by how many lines a block may use",
+   "meta": {
+    "chapter": [
+     12
+    ]
+   }
+  },
+  {
+   "id": "c-prefetch",
+   "ja": "プリフェッチ",
+   "en": "Prefetching",
+   "gloss_ja": "使われる前にブロックを持ってきてミスを隠す",
+   "gloss_en": "Fetch blocks before they are needed to hide misses",
+   "meta": {
+    "chapter": [
+     14
+    ]
+   }
+  },
+  {
+   "id": "c-replacement",
+   "ja": "置換アルゴリズム",
+   "en": "Replacement policy",
+   "gloss_ja": "ミス時にセット内のどのブロックを追い出すか",
+   "gloss_en": "Which block of the set to evict on a miss",
+   "meta": {
+    "chapter": [
+     12,
+     14
+    ]
+   }
+  },
+  {
+   "id": "c-sa",
+   "ja": "セットアソシアティブ",
+   "en": "Set-associative",
+   "gloss_ja": "N 個のラインからなるセットのどれにでも置ける",
+   "gloss_en": "Any of the N lines of one set",
+   "meta": {
+    "chapter": [
+     12
+    ]
+   }
+  },
+  {
+   "id": "c-stride",
+   "ja": "ストライドプリフェッチャ",
+   "en": "Stride prefetcher",
+   "gloss_ja": "一定間隔のアクセスを検出し次の番地を先読み",
+   "gloss_en": "Detects a fixed stride and fetches ahead",
+   "meta": {
+    "chapter": [
+     14
+    ]
+   }
+  },
+  {
+   "id": "c-tag",
+   "ja": "タグ",
+   "en": "Tag",
+   "gloss_ja": "ラインにどのブロックがあるかを識別する上位ビット",
+   "gloss_en": "Upper bits that identify which block is in a line",
+   "meta": {
+    "chapter": [
+     12
+    ]
+   }
+  },
+  {
+   "id": "c-translation",
+   "ja": "アドレス変換とヒット時間",
+   "en": "Translation & hit time",
+   "gloss_ja": "どのアドレスで索引・照合するかが TLB との関係を決める",
+   "gloss_en": "Which address indexes and tags decides the TLB's role",
+   "meta": {
+    "chapter": [
+     14
+    ]
+   }
+  },
+  {
+   "id": "c-vipt",
+   "ja": "VIPT キャッシュ",
+   "en": "VIPT cache",
+   "gloss_ja": "仮想アドレスで索引し物理タグで照合する",
+   "gloss_en": "Virtually indexed, physically tagged",
+   "meta": {
+    "chapter": [
+     14
+    ]
+   }
+  },
+  {
+   "id": "c-vivt",
+   "ja": "仮想アドレスキャッシュ",
+   "en": "Virtually accessed",
+   "gloss_ja": "変換なしで引けるが切替時のフラッシュと別名が問題",
+   "gloss_en": "No translation, but flushes on switch and aliasing",
+   "meta": {
+    "chapter": [
+     14
+    ]
+   }
+  },
+  {
+   "id": "c-wb",
+   "ja": "ライトバック方式",
+   "en": "Write-back",
+   "gloss_ja": "追い出すときだけ書く。ダーティビットが必要",
+   "gloss_en": "Writes memory only on eviction; needs a dirty bit",
+   "meta": {
+    "chapter": [
+     12
+    ]
+   }
+  },
+  {
+   "id": "c-write",
+   "ja": "書き込み方針",
+   "en": "Write policy",
+   "gloss_ja": "書き込みを主記憶へいつ反映するか",
+   "gloss_en": "When a write reaches main memory",
+   "meta": {
+    "chapter": [
+     12
+    ]
+   }
+  },
+  {
+   "id": "c-wt",
+   "ja": "ライトスルー方式",
+   "en": "Write-through",
+   "gloss_ja": "書き込みのたびに主記憶も更新する",
+   "gloss_en": "Every write also updates main memory",
+   "meta": {
+    "chapter": [
+     12
+    ]
+   }
+  },
+  {
+   "id": "ca",
+   "ja": "コンピュータアーキテクチャ",
+   "en": "Computer Architecture",
+   "gloss_ja": "性能・電力・コストの目標を満たす計算機の設計",
+   "gloss_en": "Designing computers that meet performance, power and cost goals",
+   "meta": {
+    "chapter": [
+     1
+    ]
+   }
+  },
+  {
+   "id": "cache",
+   "ja": "キャッシュ",
+   "en": "Caches",
+   "gloss_ja": "局所性を利用し小さく速い記憶で平均アクセス時間を縮める",
+   "gloss_en": "Small fast memories exploiting locality to cut access time",
+   "meta": {
+    "chapter": [
+     12,
+     14
+    ]
+   }
+  },
+  {
+   "id": "ilp",
+   "ja": "命令レベル並列性",
+   "en": "ILP & out-of-order",
+   "gloss_ja": "独立な命令を同時・順不同に実行し IPC を上げる",
+   "gloss_en": "Run independent instructions together and out of order",
+   "meta": {
+    "chapter": [
+     6,
+     7,
+     8,
+     9,
+     10,
+     11
+    ]
+   }
+  },
+  {
+   "id": "ilp-commit",
+   "ja": "コミット",
+   "en": "Commit",
+   "gloss_ja": "先頭が Done なら値をレジスタへ書き RAT を更新",
+   "gloss_en": "If the head is done, write its register, update the RAT",
+   "meta": {
+    "chapter": [
+     8
+    ]
+   }
+  },
+  {
+   "id": "ilp-compiler",
+   "ja": "コンパイラによる ILP",
+   "en": "Compiler ILP",
+   "gloss_ja": "コンパイラが命令を並べ替え・展開して ILP を引き出す",
+   "gloss_en": "The compiler reorders and unrolls code to expose ILP",
+   "meta": {
+    "chapter": [
+     10
+    ]
+   }
+  },
+  {
+   "id": "ilp-dispatch",
+   "ja": "ディスパッチ",
+   "en": "Dispatch",
+   "gloss_ja": "オペランドが揃った命令を実行ユニットへ送る",
+   "gloss_en": "Send an instruction whose operands are ready to a unit",
+   "meta": {
+    "chapter": [
+     7
+    ]
+   }
+  },
+  {
+   "id": "ilp-issue",
+   "ja": "発行",
+   "en": "Issue",
+   "gloss_ja": "命令キュー先頭を空き RS に入れ，RAT で改名",
+   "gloss_en": "Head of the queue goes to a free RS; rename via RAT",
+   "meta": {
+    "chapter": [
+     7
+    ]
+   }
+  },
+  {
+   "id": "ilp-lsq",
+   "ja": "ロードストアキュー",
+   "en": "Load-store queue",
+   "gloss_ja": "メモリを介した依存をプログラム順に追跡する（LSQ）",
+   "gloss_en": "Tracks dependences through memory in program order (LSQ)",
+   "meta": {
+    "chapter": [
+     9
+    ]
+   }
+  },
+  {
+   "id": "ilp-multiissue",
+   "ja": "複数命令の発行",
+   "en": "Multiple issue",
+   "gloss_ja": "1 サイクルに複数命令を実行する 2 つの道",
+   "gloss_en": "Two ways to execute several instructions per cycle",
+   "meta": {
+    "chapter": [
+     8,
+     11
+    ]
+   }
+  },
+  {
+   "id": "ilp-renaming",
+   "ja": "レジスタリネーミング",
+   "en": "Register renaming",
+   "gloss_ja": "RAT で物理レジスタへ改名し WAR・WAW 依存を除く",
+   "gloss_en": "Map to physical registers via the RAT; removes WAR/WAW",
+   "meta": {
+    "chapter": [
+     6
+    ]
+   }
+  },
+  {
+   "id": "ilp-rob",
+   "ja": "リオーダバッファ",
+   "en": "Reorder buffer",
+   "gloss_ja": "結果をプログラム順にコミットし正確な例外を保つ",
+   "gloss_en": "Commits results in program order; precise exceptions",
+   "meta": {
+    "chapter": [
+     8
+    ]
+   }
+  },
+  {
+   "id": "ilp-rob-done",
+   "ja": "Done",
+   "en": "Done",
+   "gloss_ja": "Value が結果を保持すると立つビット",
+   "gloss_en": "Set when Value holds the result",
+   "meta": {
+    "chapter": [
+     8
+    ]
+   }
+  },
+  {
+   "id": "ilp-rob-entry",
+   "ja": "ROB エントリ",
+   "en": "ROB entry",
+   "gloss_ja": "各エントリは Reg・Value・Done の 3 フィールド",
+   "gloss_en": "Each entry has three fields: Reg, Value, Done",
+   "meta": {
+    "chapter": [
+     8
+    ]
+   }
+  },
+  {
+   "id": "ilp-rob-reg",
+   "ja": "Reg",
+   "en": "Reg",
+   "gloss_ja": "命令の宛先レジスタ",
+   "gloss_en": "Destination register of the instruction",
+   "meta": {
+    "chapter": [
+     8
+    ]
+   }
+  },
+  {
+   "id": "ilp-rob-value",
+   "ja": "Value",
+   "en": "Value",
+   "gloss_ja": "計算済みの結果",
+   "gloss_en": "The result, once computed",
+   "meta": {
+    "chapter": [
+     8
+    ]
+   }
+  },
+  {
+   "id": "ilp-stlf",
+   "ja": "ストアロードフォワーディング",
+   "en": "Store-to-load forwarding",
+   "gloss_ja": "同じアドレスへの直前のストアの値をロードが受け取る",
+   "gloss_en": "A load takes the value of the latest earlier store",
+   "meta": {
+    "chapter": [
+     9
+    ]
+   }
+  },
+  {
+   "id": "ilp-superscalar",
+   "ja": "スーパースカラ",
+   "en": "Superscalar",
+   "gloss_ja": "ハードウェアが毎サイクル複数命令を発行・実行",
+   "gloss_en": "Hardware issues and executes several per cycle",
+   "meta": {
+    "chapter": [
+     8
+    ]
+   }
+  },
+  {
+   "id": "ilp-tomasulo",
+   "ja": "Tomasulo のアルゴリズム",
+   "en": "Tomasulo's algorithm",
+   "gloss_ja": "リザベーションステーションと CDB による動的スケジューリング",
+   "gloss_en": "Dynamic scheduling with reservation stations and a CDB",
+   "meta": {
+    "chapter": [
+     7
+    ]
+   }
+  },
+  {
+   "id": "ilp-unroll",
+   "ja": "ループ展開",
+   "en": "Loop unrolling",
+   "gloss_ja": "ループ本体を k 回複製し分岐と依存の制約を減らす",
+   "gloss_en": "Replicate the body k times; fewer branches, more ILP",
+   "meta": {
+    "chapter": [
+     10
+    ]
+   }
+  },
+  {
+   "id": "ilp-vliw",
+   "ja": "VLIW",
+   "en": "VLIW",
+   "gloss_ja": "コンパイラが独立な命令を 1 つの長い命令に詰める",
+   "gloss_en": "The compiler packs independent operations into one word",
+   "meta": {
+    "chapter": [
+     11
+    ]
+   }
+  },
+  {
+   "id": "ilp-writeresult",
+   "ja": "結果書き込み",
+   "en": "Write result",
+   "gloss_ja": "結果を CDB に流し，待つ RS とレジスタへ届ける",
+   "gloss_en": "Broadcast on the CDB to waiting RSs and registers",
+   "meta": {
+    "chapter": [
+     7
+    ]
+   }
+  },
+  {
+   "id": "mp",
+   "ja": "マルチプロセッサ",
+   "en": "Multiprocessors",
+   "gloss_ja": "複数コアがメモリを共有し協調して動く仕組み",
+   "gloss_en": "Several cores sharing memory and working together",
+   "meta": {
+    "chapter": [
+     18,
+     19,
+     20,
+     21,
+     22
+    ]
+   }
+  },
+  {
+   "id": "mp-atomic",
+   "ja": "アトミック命令",
+   "en": "Atomic instructions",
+   "gloss_ja": "ロックを実装するための不可分な読み書き",
+   "gloss_en": "Indivisible read-modify-write to build locks",
+   "meta": {
+    "chapter": [
+     20
+    ]
+   }
+  },
+  {
+   "id": "mp-centralized",
+   "ja": "集中共有メモリ",
+   "en": "Centralized (UMA)",
+   "gloss_ja": "全コアが同じ主記憶に同じ時間で届く。少数コア向き",
+   "gloss_en": "All cores reach one memory at equal cost; few cores",
+   "meta": {
+    "chapter": [
+     18
+    ]
+   }
+  },
+  {
+   "id": "mp-coherence",
+   "ja": "キャッシュコヒーレンス",
+   "en": "Cache coherence",
+   "gloss_ja": "複数のキャッシュが同じブロックの値を食い違わせない",
+   "gloss_en": "Keeps the caches' copies of a block consistent",
+   "meta": {
+    "chapter": [
+     19
+    ]
+   }
+  },
+  {
+   "id": "mp-cohmech",
+   "ja": "コヒーレンスの実現",
+   "en": "Coherence mechanism",
+   "gloss_ja": "書き込みを観測し順序付ける 2 つの方法",
+   "gloss_en": "Two ways to observe and order writes",
+   "meta": {
+    "chapter": [
+     19
+    ]
+   }
+  },
+  {
+   "id": "mp-consistency",
+   "ja": "メモリ一貫性",
+   "en": "Memory consistency",
+   "gloss_ja": "異なるアドレスへのアクセスが他コアにどの順で見えるか",
+   "gloss_en": "In what order other cores see accesses to different addresses",
+   "meta": {
+    "chapter": [
+     21
+    ]
+   }
+  },
+  {
+   "id": "mp-directory",
+   "ja": "ディレクトリ方式",
+   "en": "Directory-based",
+   "gloss_ja": "ブロックごとの保持者をディレクトリが記録する",
+   "gloss_en": "A directory records which caches hold each block",
+   "meta": {
+    "chapter": [
+     19
+    ]
+   }
+  },
+  {
+   "id": "mp-distributed",
+   "ja": "分散共有メモリ",
+   "en": "Distributed (NUMA)",
+   "gloss_ja": "コアごとに主記憶を持ちネットワークでつなぐ",
+   "gloss_en": "Memory per core, joined by a network; scales",
+   "meta": {
+    "chapter": [
+     18
+    ]
+   }
+  },
+  {
+   "id": "mp-fgmt",
+   "ja": "細粒度マルチスレッディング",
+   "en": "Fine-grained MT",
+   "gloss_ja": "サイクルごとに別スレッドの命令を発行する",
+   "gloss_en": "Each cycle issues from one thread, switching often",
+   "meta": {
+    "chapter": [
+     18
+    ]
+   }
+  },
+  {
+   "id": "mp-llsc",
+   "ja": "LL/SC",
+   "en": "LL/SC",
+   "gloss_ja": "LL でリンクし，間に書き込みがなければ SC が成功",
+   "gloss_en": "SC succeeds only if nobody wrote since the LL",
+   "meta": {
+    "chapter": [
+     20
+    ]
+   }
+  },
+  {
+   "id": "mp-msi",
+   "ja": "MSI プロトコル",
+   "en": "MSI protocol",
+   "gloss_ja": "書き込み時無効化の状態機械：M・S・I の 3 状態",
+   "gloss_en": "Write-invalidate state machine with three states",
+   "meta": {
+    "chapter": [
+     19
+    ]
+   }
+  },
+  {
+   "id": "mp-msi-i",
+   "ja": "I（無効）",
+   "en": "I (invalid)",
+   "gloss_ja": "有効ビットが落ちている。どのアクセスもミス",
+   "gloss_en": "Not valid; every access misses",
+   "meta": {
+    "chapter": [
+     19
+    ]
+   }
+  },
+  {
+   "id": "mp-msi-m",
+   "ja": "M（変更）",
+   "en": "M (modified)",
+   "gloss_ja": "有効かつダーティ。唯一のコピー",
+   "gloss_en": "Valid and dirty; the only copy",
+   "meta": {
+    "chapter": [
+     19
+    ]
+   }
+  },
+  {
+   "id": "mp-msi-s",
+   "ja": "S（共有）",
+   "en": "S (shared)",
+   "gloss_ja": "有効でクリーン。他にもコピーがありうる",
+   "gloss_en": "Valid, clean; others may hold copies",
+   "meta": {
+    "chapter": [
+     19
+    ]
+   }
+  },
+  {
+   "id": "mp-mt",
+   "ja": "マルチスレッディング",
+   "en": "Multithreading",
+   "gloss_ja": "1 つのコアで複数スレッドを走らせハードを遊ばせない",
+   "gloss_en": "One core runs several threads to keep units busy",
+   "meta": {
+    "chapter": [
+     18
+    ]
+   }
+  },
+  {
+   "id": "mp-relaxed",
+   "ja": "緩和一貫性",
+   "en": "Relaxed consistency",
+   "gloss_ja": "順序を緩め，必要な所だけフェンス（MSYNC）で守る",
+   "gloss_en": "Order relaxed; fences (MSYNC) enforce it where needed",
+   "meta": {
+    "chapter": [
+     21
+    ]
+   }
+  },
+  {
+   "id": "mp-sc",
+   "ja": "逐次一貫性",
+   "en": "Sequential consistency",
+   "gloss_ja": "全コアのアクセスがある 1 つの順序に並ぶように見える",
+   "gloss_en": "As if all accesses ran in some single interleaving",
+   "meta": {
+    "chapter": [
+     21
+    ]
+   }
+  },
+  {
+   "id": "mp-shmem",
+   "ja": "共有メモリの構成",
+   "en": "Shared-memory layout",
+   "gloss_ja": "主記憶をどこに置くかで決まる 2 つの構成",
+   "gloss_en": "Two organisations by where main memory sits",
+   "meta": {
+    "chapter": [
+     18
+    ]
+   }
+  },
+  {
+   "id": "mp-smt",
+   "ja": "同時マルチスレッディング",
+   "en": "Simultaneous MT (SMT)",
+   "gloss_ja": "同じサイクルに複数スレッドの命令を混ぜて発行",
+   "gloss_en": "Mixes several threads' instructions in one cycle",
+   "meta": {
+    "chapter": [
+     18
+    ]
+   }
+  },
+  {
+   "id": "mp-snoop",
+   "ja": "バススヌーピング",
+   "en": "Bus snooping",
+   "gloss_ja": "全キャッシュがバス上の全操作を監視する",
+   "gloss_en": "Every cache watches every bus operation",
+   "meta": {
+    "chapter": [
+     19
+    ]
+   }
+  },
+  {
+   "id": "mp-tas",
+   "ja": "テストアンドセット",
+   "en": "Test-and-set",
+   "gloss_ja": "値を調べ，条件を満たせば書く操作を不可分に行う",
+   "gloss_en": "Tests a location and sets it, atomically",
+   "meta": {
+    "chapter": [
+     20
+    ]
+   }
+  },
+  {
+   "id": "ms",
+   "ja": "記憶装置と信頼性",
+   "en": "Storage & reliability",
+   "gloss_ja": "DRAM・ディスクの仕組みと，故障に耐える設計",
+   "gloss_en": "How DRAM and disks work, and designing to survive faults",
+   "meta": {
+    "chapter": [
+     15,
+     16,
+     17
+    ]
+   }
+  },
+  {
+   "id": "ms-bus",
+   "ja": "I/O バス時間",
+   "en": "I/O bus time",
+   "gloss_ja": "データを I/O バスで主記憶へ転送する",
+   "gloss_en": "Transfer the data to main memory over the I/O bus",
+   "meta": {
+    "chapter": [
+     16
+    ]
+   }
+  },
+  {
+   "id": "ms-cas",
+   "ja": "列アドレスストローブ",
+   "en": "Column address strobe",
+   "gloss_ja": "CAS でラッチ内のビットを選ぶ",
+   "gloss_en": "CAS selects bits of the latch",
+   "meta": {
+    "chapter": [
+     15
+    ]
+   }
+  },
+  {
+   "id": "ms-controller",
+   "ja": "コントローラ時間",
+   "en": "Controller time",
+   "gloss_ja": "ディスクコントローラが要求を処理し ECC を調べる",
+   "gloss_en": "The controller processes the request, checks ECC",
+   "meta": {
+    "chapter": [
+     16
+    ]
+   }
+  },
+  {
+   "id": "ms-disktime",
+   "ja": "ディスクのアクセス時間",
+   "en": "Disk access time",
+   "gloss_ja": "1 回のアクセス時間を構成する部分の和",
+   "gloss_en": "The parts that add up to one disk access",
+   "meta": {
+    "chapter": [
+     16
+    ]
+   }
+  },
+  {
+   "id": "ms-dram",
+   "ja": "DRAM",
+   "en": "DRAM",
+   "gloss_ja": "1 トランジスタと容量。密だがリフレッシュが必要",
+   "gloss_en": "One transistor and a capacitor; dense, needs refresh",
+   "meta": {
+    "chapter": [
+     15
+    ]
+   }
+  },
+  {
+   "id": "ms-dramaccess",
+   "ja": "DRAM のアクセス",
+   "en": "DRAM access",
+   "gloss_ja": "行アドレスと列アドレスを同じピンで順に渡す",
+   "gloss_en": "Row and column addresses arrive in turn on the same pins",
+   "meta": {
+    "chapter": [
+     15
+    ]
+   }
+  },
+  {
+   "id": "ms-error",
+   "ja": "エラー",
+   "en": "Error",
+   "gloss_ja": "フォールトが活性化し内部状態が誤っている",
+   "gloss_en": "Activated fault: the internal state is wrong",
+   "meta": {
+    "chapter": [
+     17
+    ]
+   }
+  },
+  {
+   "id": "ms-failure",
+   "ja": "故障",
+   "en": "Failure",
+   "gloss_ja": "システムが提供するサービスが仕様からずれる",
+   "gloss_en": "The delivered service deviates from the specification",
+   "meta": {
+    "chapter": [
+     17
+    ]
+   }
+  },
+  {
+   "id": "ms-fault",
+   "ja": "フォールト",
+   "en": "Fault",
+   "gloss_ja": "モジュールが仕様からずれていること（潜在）",
+   "gloss_en": "A module deviates from its specification",
+   "meta": {
+    "chapter": [
+     17
+    ]
+   }
+  },
+  {
+   "id": "ms-fef",
+   "ja": "フォールト・エラー・故障",
+   "en": "Fault, error, failure",
+   "gloss_ja": "モジュール内の問題が利用者に見えるまでの 3 段階",
+   "gloss_en": "Three stages from a module's flaw to a visible failure",
+   "meta": {
+    "chapter": [
+     17
+    ]
+   }
+  },
+  {
+   "id": "ms-memtech",
+   "ja": "メモリ技術",
+   "en": "Memory technology",
+   "gloss_ja": "SRAM と DRAM：速さと密度の対立",
+   "gloss_en": "SRAM versus DRAM: speed against density",
+   "meta": {
+    "chapter": [
+     15
+    ]
+   }
+  },
+  {
+   "id": "ms-raid",
+   "ja": "RAID",
+   "en": "RAID",
+   "gloss_ja": "複数ディスクで性能と信頼性を上げる構成",
+   "gloss_en": "Arrays of disks for performance and reliability",
+   "meta": {
+    "chapter": [
+     17
+    ]
+   }
+  },
+  {
+   "id": "ms-raid1",
+   "ja": "RAID 1：ミラーリング",
+   "en": "RAID 1 (mirroring)",
+   "gloss_ja": "同じデータを 2 台に書く",
+   "gloss_en": "Every block written to two disks",
+   "meta": {
+    "chapter": [
+     17
+    ]
+   }
+  },
+  {
+   "id": "ms-raid4",
+   "ja": "RAID 4：パリティ",
+   "en": "RAID 4 (block parity)",
+   "gloss_ja": "パリティ専用ディスク 1 台。書き込みが集中する",
+   "gloss_en": "One dedicated parity disk; it becomes the write bottleneck",
+   "meta": {
+    "chapter": [
+     17
+    ]
+   }
+  },
+  {
+   "id": "ms-raid5",
+   "ja": "RAID 5：分散パリティ",
+   "en": "RAID 5 (dist. parity)",
+   "gloss_ja": "パリティを全ディスクに分散し書き込みの集中を避ける",
+   "gloss_en": "Parity spread over all disks; no parity bottleneck",
+   "meta": {
+    "chapter": [
+     17
+    ]
+   }
+  },
+  {
+   "id": "ms-ras",
+   "ja": "行アドレスストローブ",
+   "en": "Row address strobe",
+   "gloss_ja": "RAS で行を選びラッチに読み出す",
+   "gloss_en": "RAS opens the row into the latch",
+   "meta": {
+    "chapter": [
+     15
+    ]
+   }
+  },
+  {
+   "id": "ms-read",
+   "ja": "データ読み出し時間",
+   "en": "Data read time",
+   "gloss_ja": "セクタがヘッドの下を通過する間に読む",
+   "gloss_en": "Read while the sector passes under the head",
+   "meta": {
+    "chapter": [
+     16
+    ]
+   }
+  },
+  {
+   "id": "ms-rot",
+   "ja": "回転待ち時間",
+   "en": "Rotational latency",
+   "gloss_ja": "セクタの先頭がヘッドの下に来るまでの時間",
+   "gloss_en": "Wait for the sector to rotate under the head",
+   "meta": {
+    "chapter": [
+     16
+    ]
+   }
+  },
+  {
+   "id": "ms-seek",
+   "ja": "シーク時間",
+   "en": "Seek time",
+   "gloss_ja": "ヘッドを目的のシリンダへ動かす時間",
+   "gloss_en": "Move the heads to the cylinder",
+   "meta": {
+    "chapter": [
+     16
+    ]
+   }
+  },
+  {
+   "id": "ms-sram",
+   "ja": "SRAM",
+   "en": "SRAM",
+   "gloss_ja": "1 ビット 6 トランジスタ。速いが面積が大きい",
+   "gloss_en": "Six transistors per bit; fast but large",
+   "meta": {
+    "chapter": [
+     15
+    ]
+   }
+  },
+  {
+   "id": "os",
+   "ja": "OS のメモリ管理",
+   "en": "OS memory management",
+   "gloss_ja": "OS がプロセスに仮想メモリを与え，物理メモリを配分する",
+   "gloss_en": "How the OS gives processes virtual memory and shares out physical memory",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-alloc",
+   "ja": "メモリ割り当て",
+   "en": "Memory allocation",
+   "gloss_ja": "物理フレームをいつ，どのプロセスに渡すか",
+   "gloss_en": "When and to whom physical frames are given",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-as",
+   "ja": "アドレス空間",
+   "en": "Address spaces",
+   "gloss_ja": "プロセスごとの仮想アドレスの範囲とその切り替え",
+   "gloss_en": "Each process's range of virtual addresses, and switching between them",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-clock",
+   "ja": "クロック方式",
+   "en": "Clock",
+   "gloss_ja": "参照ビットで LRU を近似する",
+   "gloss_en": "Approximates LRU with a reference bit",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-cow",
+   "ja": "コピーオンライト",
+   "en": "Copy-on-write",
+   "gloss_ja": "書き込まれるまでページを共有し，書いたときに複製",
+   "gloss_en": "Share a page until it is written, then copy it",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-ctxsw",
+   "ja": "コンテキストスイッチ",
+   "en": "Context switch",
+   "gloss_ja": "別のプロセスへ切り替えるとき変換も切り替える",
+   "gloss_en": "Switching process also switches the translation",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-demand",
+   "ja": "デマンドページング",
+   "en": "Demand paging",
+   "gloss_ja": "初めて触れたときにだけページを読み込む",
+   "gloss_en": "Load a page only when it is first touched",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-fifo",
+   "ja": "FIFO",
+   "en": "FIFO",
+   "gloss_ja": "最も早く読み込んだページを追い出す",
+   "gloss_en": "Evict the page loaded first",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-layout",
+   "ja": "空間の配置",
+   "en": "Address-space layout",
+   "gloss_ja": "コード，ヒープ，スタックを空間のどこに置くか",
+   "gloss_en": "Where code, heap and stack sit in the space",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-opt",
+   "ja": "最適置換",
+   "en": "Optimal (Belady)",
+   "gloss_ja": "最も遠い将来に使うページを追い出す．比較の基準",
+   "gloss_en": "Evict the page used furthest in the future; a yardstick",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-paging",
+   "ja": "ページング",
+   "en": "Paging",
+   "gloss_ja": "固定長のページ単位で仮想アドレスを物理アドレスへ写す",
+   "gloss_en": "Mapping virtual to physical addresses page by page",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-perm",
+   "ja": "アクセス権ビット",
+   "en": "Permission bits",
+   "gloss_ja": "PTE の読み・書き・実行の許可．違反は例外",
+   "gloss_en": "Read, write, execute bits in the PTE; violations trap",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-policy",
+   "ja": "置換方針",
+   "en": "Replacement policy",
+   "gloss_ja": "追い出すページを選ぶ規則",
+   "gloss_en": "The rule that picks the victim page",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-protect",
+   "ja": "保護",
+   "en": "Protection",
+   "gloss_ja": "プロセスどうし，カーネルとユーザを隔てる",
+   "gloss_en": "Keeping processes, and kernel and user, apart",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-replace",
+   "ja": "ページ置換",
+   "en": "Page replacement",
+   "gloss_ja": "フレームが足りないときどのページを追い出すか",
+   "gloss_en": "Which page to evict when frames run out",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-thrash",
+   "ja": "スラッシング",
+   "en": "Thrashing",
+   "gloss_ja": "フォールトが多発して処理がほとんど進まない状態",
+   "gloss_en": "Faults so frequent that little work gets done",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-translate",
+   "ja": "変換の流れ",
+   "en": "Translation path",
+   "gloss_ja": "TLB，ウォーク，フォールトの順に段階が進む",
+   "gloss_en": "TLB, then walk, then fault: each step only if the previous fails",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "os-walk",
+   "ja": "ページテーブルウォーク",
+   "en": "Page table walk",
+   "gloss_ja": "TLB ミスのとき PTE を段ごとに読んで PFN を得る",
+   "gloss_en": "On a TLB miss, read the PTEs level by level to find the PFN",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "perf",
+   "ja": "性能と評価",
+   "en": "Performance & cost",
+   "gloss_ja": "設計を比べる尺度：実行時間・電力・コスト",
+   "gloss_en": "How designs are compared: time, power and cost",
+   "meta": {
+    "chapter": [
+     1,
+     2
+    ]
+   }
+  },
+  {
+   "id": "perf-amdahl",
+   "ja": "Amdahl の法則",
+   "en": "Amdahl's law",
+   "gloss_ja": "全体の高速化は改善部分の時間比率で制限される",
+   "gloss_en": "Overall speedup is limited by the fraction that is improved",
+   "meta": {
+    "chapter": [
+     2
+    ]
+   }
+  },
+  {
+   "id": "perf-bench",
+   "ja": "ベンチマーク",
+   "en": "Benchmarks",
+   "gloss_ja": "性能測定に使うプログラム。代表性の高い順に選ぶ",
+   "gloss_en": "Programs used to measure; kinds ordered by representativeness",
+   "meta": {
+    "chapter": [
+     2
+    ]
+   }
+  },
+  {
+   "id": "perf-cct",
+   "ja": "クロックサイクル時間",
+   "en": "Clock cycle time",
+   "gloss_ja": "1 サイクルの長さ。回路技術と段数で決まる",
+   "gloss_en": "Length of one cycle; set by circuits and pipeline depth",
+   "meta": {
+    "chapter": [
+     2
+    ]
+   }
+  },
+  {
+   "id": "perf-cpi",
+   "ja": "命令当たりサイクル数",
+   "en": "Cycles per instruction",
+   "gloss_ja": "1 命令に平均何サイクルかかるか（CPI）",
+   "gloss_en": "Average cycles per instruction (CPI)",
+   "meta": {
+    "chapter": [
+     2
+    ]
+   }
+  },
+  {
+   "id": "perf-dynpower",
+   "ja": "動的電力",
+   "en": "Dynamic power",
+   "gloss_ja": "P = ½·C·V²·f·α：スイッチングで消費",
+   "gloss_en": "P = ½·C·V²·f·α, spent by switching",
+   "meta": {
+    "chapter": [
+     1
+    ]
+   }
+  },
+  {
+   "id": "perf-ic",
+   "ja": "命令数",
+   "en": "Instruction count",
+   "gloss_ja": "プログラムが実行する命令の数。ISA とコンパイラで決まる",
+   "gloss_en": "Instructions executed; set by the ISA and the compiler",
+   "meta": {
+    "chapter": [
+     2
+    ]
+   }
+  },
+  {
+   "id": "perf-ironlaw",
+   "ja": "性能の鉄則",
+   "en": "Iron law",
+   "gloss_ja": "CPU 時間 = 命令数 × CPI × サイクル時間",
+   "gloss_en": "CPU time = instructions x CPI x cycle time",
+   "meta": {
+    "chapter": [
+     2
+    ]
+   }
+  },
+  {
+   "id": "perf-kernel",
+   "ja": "カーネル",
+   "en": "Kernels",
+   "gloss_ja": "実アプリの最も時間のかかる部分を切り出したもの",
+   "gloss_en": "The most time-consuming part of an application, run alone",
+   "meta": {
+    "chapter": [
+     2
+    ]
+   }
+  },
+  {
+   "id": "perf-peak",
+   "ja": "ピーク性能",
+   "en": "Peak performance",
+   "gloss_ja": "ハードウェアの理論上の最大値。実プログラムは届かない",
+   "gloss_en": "Theoretical maximum; no real program reaches it",
+   "meta": {
+    "chapter": [
+     2
+    ]
+   }
+  },
+  {
+   "id": "perf-power",
+   "ja": "消費電力",
+   "en": "Power consumption",
+   "gloss_ja": "全消費電力は動的電力と静的電力の和",
+   "gloss_en": "Total power is dynamic plus static power",
+   "meta": {
+    "chapter": [
+     1
+    ]
+   }
+  },
+  {
+   "id": "perf-realapp",
+   "ja": "実アプリケーション",
+   "en": "Real applications",
+   "gloss_ja": "実入力の完全なプログラム。最も代表的だが重い",
+   "gloss_en": "Complete programs with real inputs; most representative",
+   "meta": {
+    "chapter": [
+     2
+    ]
+   }
+  },
+  {
+   "id": "perf-statpower",
+   "ja": "静的電力",
+   "en": "Static power",
+   "gloss_ja": "トランジスタのリーク電流による電力",
+   "gloss_en": "Leakage of imperfect transistor switches",
+   "meta": {
+    "chapter": [
+     1
+    ]
+   }
+  },
+  {
+   "id": "perf-synthetic",
+   "ja": "合成ベンチマーク",
+   "en": "Synthetic benchmarks",
+   "gloss_ja": "実アプリのように振る舞うよう書いた簡単なプログラム",
+   "gloss_en": "Simple programs written to behave like real applications",
+   "meta": {
+    "chapter": [
+     2
+    ]
+   }
+  },
+  {
+   "id": "pipe",
+   "ja": "パイプライン",
+   "en": "Pipelining",
+   "gloss_ja": "命令処理を段に分け重ねて実行しスループットを上げる",
+   "gloss_en": "Overlap instructions in stages to raise throughput",
+   "meta": {
+    "chapter": [
+     3
+    ]
+   }
+  },
+  {
+   "id": "pipe-deep",
+   "ja": "深いパイプライン",
+   "en": "Deep pipeline",
+   "gloss_ja": "周期は短いが予測ミスで捨てる命令と電力が増える",
+   "gloss_en": "Short period, but more flushed work and power",
+   "meta": {
+    "chapter": [
+     3
+    ]
+   }
+  },
+  {
+   "id": "pipe-depth",
+   "ja": "パイプライン段数",
+   "en": "Pipeline depth",
+   "gloss_ja": "段数を増やすとクロックは速くなるが CPI と電力が増す",
+   "gloss_en": "More stages: faster clock, but higher CPI and power",
+   "meta": {
+    "chapter": [
+     3
+    ]
+   }
+  },
+  {
+   "id": "pipe-ex",
+   "ja": "実行",
+   "en": "Execute (EX)",
+   "gloss_ja": "ALU 演算またはアドレス計算",
+   "gloss_en": "ALU operation or address computation",
+   "meta": {
+    "chapter": [
+     3
+    ]
+   }
+  },
+  {
+   "id": "pipe-flush",
+   "ja": "フラッシュ",
+   "en": "Flush",
+   "gloss_ja": "誤って取り込んだ後続命令を捨てる（制御ハザード）",
+   "gloss_en": "Discard wrongly fetched instructions (control hazards)",
+   "meta": {
+    "chapter": [
+     3
+    ]
+   }
+  },
+  {
+   "id": "pipe-forward",
+   "ja": "フォワーディング",
+   "en": "Forwarding",
+   "gloss_ja": "結果をレジスタを経ずに後続命令へ直接渡す",
+   "gloss_en": "Pass a result directly to a later instruction",
+   "meta": {
+    "chapter": [
+     3
+    ]
+   }
+  },
+  {
+   "id": "pipe-hazards",
+   "ja": "ハザードの処理",
+   "en": "Handling hazards",
+   "gloss_ja": "依存が実際に問題になる状況への 3 つの対処",
+   "gloss_en": "Three ways to resolve a hazard",
+   "meta": {
+    "chapter": [
+     3
+    ]
+   }
+  },
+  {
+   "id": "pipe-id",
+   "ja": "命令デコード",
+   "en": "Decode (ID)",
+   "gloss_ja": "命令を解読しレジスタを読む",
+   "gloss_en": "Decode and read registers",
+   "meta": {
+    "chapter": [
+     3
+    ]
+   }
+  },
+  {
+   "id": "pipe-if",
+   "ja": "命令フェッチ",
+   "en": "Instruction fetch (IF)",
+   "gloss_ja": "PC の命令を読み PC を進める",
+   "gloss_en": "Read the instruction at the PC, advance the PC",
+   "meta": {
+    "chapter": [
+     3
+    ]
+   }
+  },
+  {
+   "id": "pipe-mem",
+   "ja": "メモリ",
+   "en": "Memory (MEM)",
+   "gloss_ja": "ロード・ストアがデータメモリにアクセス",
+   "gloss_en": "Loads and stores access data memory",
+   "meta": {
+    "chapter": [
+     3
+    ]
+   }
+  },
+  {
+   "id": "pipe-shallow",
+   "ja": "浅いパイプライン",
+   "en": "Shallow pipeline",
+   "gloss_ja": "CPI と電力は小さいがクロック周期が長い",
+   "gloss_en": "Low CPI and power, but a long clock period",
+   "meta": {
+    "chapter": [
+     3
+    ]
+   }
+  },
+  {
+   "id": "pipe-stages",
+   "ja": "5 段パイプライン",
+   "en": "Five-stage pipeline",
+   "gloss_ja": "古典的な 5 段：IF・ID・EX・MEM・WB の順に進む",
+   "gloss_en": "The classic five stages, in order",
+   "meta": {
+    "chapter": [
+     3
+    ]
+   }
+  },
+  {
+   "id": "pipe-stall",
+   "ja": "ストール",
+   "en": "Stall",
+   "gloss_ja": "値が用意できるまで依存命令を止めバブルを流す",
+   "gloss_en": "Hold the dependent instruction; a bubble moves on",
+   "meta": {
+    "chapter": [
+     3
+    ]
+   }
+  },
+  {
+   "id": "pipe-wb",
+   "ja": "書き戻し",
+   "en": "Write back (WB)",
+   "gloss_ja": "結果をレジスタファイルに書く",
+   "gloss_en": "Write the result into the register file",
+   "meta": {
+    "chapter": [
+     3
+    ]
+   }
+  },
+  {
+   "id": "vm",
+   "ja": "仮想記憶",
+   "en": "Virtual memory",
+   "gloss_ja": "各プログラムに広い仮想アドレス空間を与えページで対応付ける",
+   "gloss_en": "Each program gets its own address space, mapped by pages",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-access",
+   "ja": "変換を伴うアクセス",
+   "en": "Access with translation",
+   "gloss_ja": "2 段ページテーブルでのロードは 4 ステップ",
+   "gloss_en": "A load with a two-level page table takes four steps",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-asid",
+   "ja": "プログラム識別子",
+   "en": "Address-space ID",
+   "gloss_ja": "TLB エントリに付けて切替時のフラッシュを省く（PCID/ASID）",
+   "gloss_en": "Tags TLB entries so a switch needs no flush (PCID/ASID)",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-fault",
+   "ja": "ページフォールト",
+   "en": "Page fault",
+   "gloss_ja": "ページが主記憶になく OS がディスクから読み込む",
+   "gloss_en": "The page is not in memory; the OS loads it from disk",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-fault-frame",
+   "ja": "フレームを選ぶ",
+   "en": "Choose a frame",
+   "gloss_ja": "空きがなければ古いページを追い出す（書き戻し）",
+   "gloss_en": "Evict an unused page if needed, writing it back",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-fault-load",
+   "ja": "ページを読み込む",
+   "en": "Load the page",
+   "gloss_ja": "ディスクから読み，ページテーブルを更新する",
+   "gloss_en": "Read it from disk and update the page table",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-fault-restart",
+   "ja": "命令を再実行",
+   "en": "Restart the instruction",
+   "gloss_ja": "フォールトした命令をやり直す。正確な例外が前提",
+   "gloss_en": "Re-run the faulting instruction; needs precise exceptions",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-intfrag",
+   "ja": "内部断片化",
+   "en": "Internal fragmentation",
+   "gloss_ja": "ページの未使用部分の無駄。ページサイズに比例",
+   "gloss_en": "Unused space inside pages; grows with page size",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-large-page",
+   "ja": "大きいページ",
+   "en": "Large pages",
+   "gloss_ja": "表は小さいが最後のページの無駄が増える",
+   "gloss_en": "Small table, but more waste in the last page",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-pageoffset",
+   "ja": "ページオフセット",
+   "en": "Page offset",
+   "gloss_ja": "変換されずそのまま物理アドレスに付く下位ビット",
+   "gloss_en": "Low bits copied unchanged into the physical address",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-pagesize",
+   "ja": "ページサイズの選択",
+   "en": "Choosing the page size",
+   "gloss_ja": "ページテーブルの大きさと内部断片化の妥協",
+   "gloss_en": "Compromise between table size and fragmentation",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-pt",
+   "ja": "ページテーブル",
+   "en": "Page table",
+   "gloss_ja": "VPN から物理フレーム番号を得る表の 2 つの構成",
+   "gloss_en": "Maps VPN to physical frame number; two organisations",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-pt-flat",
+   "ja": "単一レベルページテーブル",
+   "en": "Flat page table",
+   "gloss_ja": "全 VPN 分のエントリを持つ 1 枚の表。巨大になる",
+   "gloss_en": "One entry per VPN; grows huge",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-pt-multi",
+   "ja": "多段ページテーブル",
+   "en": "Multi-level page table",
+   "gloss_ja": "使う範囲の内側の表だけを置き，表を小さくする",
+   "gloss_en": "Only the inner tables in use exist; much smaller",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-shootdown",
+   "ja": "TLB シュートダウン",
+   "en": "TLB shootdown",
+   "gloss_ja": "対応付けを消すとき全コアの TLB エントリを無効化",
+   "gloss_en": "Unmapping must invalidate the entry on every core",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-small-page",
+   "ja": "小さいページ",
+   "en": "Small pages",
+   "gloss_ja": "無駄は少ないがページテーブルが大きい",
+   "gloss_en": "Little waste, but a large page table",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-step-data",
+   "ja": "データにアクセス",
+   "en": "Access the data",
+   "gloss_ja": "PFN にオフセットを付けキャッシュ経由で読む",
+   "gloss_en": "Append the offset to the PFN, access through the cache",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-step-inner",
+   "ja": "内側の PTE を読む",
+   "en": "Read the inner PTE",
+   "gloss_ja": "外側 PTE の表アドレスと VPN の下位で PTE を読む",
+   "gloss_en": "Table address from the outer PTE plus second field",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-step-outer",
+   "ja": "外側の PTE を読む",
+   "en": "Read the outer PTE",
+   "gloss_ja": "外側の表の先頭と VPN の上位で PTE を読む",
+   "gloss_en": "Outer table address plus first VPN field",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-step-va",
+   "ja": "仮想アドレス計算",
+   "en": "Compute VA and VPN",
+   "gloss_ja": "アドレスを計算し VPN を取り出す",
+   "gloss_en": "Compute the address and take its VPN",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-tlb",
+   "ja": "TLB",
+   "en": "TLB",
+   "gloss_ja": "最近の変換を保持するキャッシュ。ヒットなら即 PFN",
+   "gloss_en": "Cache of recent translations; a hit gives the PFN at once",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-tlb-miss",
+   "ja": "TLB ミス",
+   "en": "TLB miss",
+   "gloss_ja": "ウォークで PTE を読み TLB に登録。フォールトではない",
+   "gloss_en": "Walk the page table, fill the TLB; not a page fault",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-vaddr",
+   "ja": "仮想アドレス",
+   "en": "Virtual address",
+   "gloss_ja": "仮想アドレスはページ番号とページオフセットに分かれる",
+   "gloss_en": "Splits into virtual page number and page offset",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  },
+  {
+   "id": "vm-vpn",
+   "ja": "仮想ページ番号",
+   "en": "Virtual page number",
+   "gloss_ja": "ページテーブルを引く上位ビット（VPN）",
+   "gloss_en": "Upper bits used to look up the page table (VPN)",
+   "meta": {
+    "chapter": [
+     13
+    ]
+   }
+  }
+ ],
+ "maps": [
+  {
+   "id": "ca",
+   "title_ja": "コンピュータアーキテクチャ",
+   "title_en": "Computer Architecture",
+   "arrangement": "hybrid",
+   "hues": {
+    "perf": 255,
+    "pipe": 65,
+    "branch": 165,
+    "ilp": 345,
+    "cache": 110,
+    "vm": 290,
+    "ms": 200,
+    "mp": 25
+   },
+   "placements": [
+    {
+     "item_id": "ca",
+     "parent": "",
+     "group": "plain",
+     "expect": 170
+    },
+    {
+     "item_id": "perf",
+     "parent": "ca",
+     "group": "plain",
+     "expect": 16
+    },
+    {
+     "item_id": "perf-power",
+     "parent": "perf",
+     "group": "parts",
+     "expect": 2
+    },
+    {
+     "item_id": "perf-dynpower",
+     "parent": "perf-power",
+     "group": "plain"
+    },
+    {
+     "item_id": "perf-statpower",
+     "parent": "perf-power",
+     "group": "plain"
+    },
+    {
+     "item_id": "perf-bench",
+     "parent": "perf",
+     "group": "alternatives",
+     "expect": 4
+    },
+    {
+     "item_id": "perf-realapp",
+     "parent": "perf-bench",
+     "group": "plain"
+    },
+    {
+     "item_id": "perf-kernel",
+     "parent": "perf-bench",
+     "group": "plain"
+    },
+    {
+     "item_id": "perf-synthetic",
+     "parent": "perf-bench",
+     "group": "plain"
+    },
+    {
+     "item_id": "perf-peak",
+     "parent": "perf-bench",
+     "group": "plain",
+     "session": 3
+    },
+    {
+     "item_id": "perf-ironlaw",
+     "parent": "perf",
+     "group": "parts",
+     "expect": 3
+    },
+    {
+     "item_id": "perf-ic",
+     "parent": "perf-ironlaw",
+     "group": "plain"
+    },
+    {
+     "item_id": "perf-cpi",
+     "parent": "perf-ironlaw",
+     "group": "plain"
+    },
+    {
+     "item_id": "perf-cct",
+     "parent": "perf-ironlaw",
+     "group": "plain"
+    },
+    {
+     "item_id": "perf-amdahl",
+     "parent": "perf",
+     "group": "plain"
+    },
+    {
+     "item_id": "pipe",
+     "parent": "ca",
+     "group": "plain",
+     "expect": 16
+    },
+    {
+     "item_id": "pipe-stages",
+     "parent": "pipe",
+     "group": "sequence",
+     "expect": 5
+    },
+    {
+     "item_id": "pipe-if",
+     "parent": "pipe-stages",
+     "group": "plain"
+    },
+    {
+     "item_id": "pipe-id",
+     "parent": "pipe-stages",
+     "group": "plain"
+    },
+    {
+     "item_id": "pipe-ex",
+     "parent": "pipe-stages",
+     "group": "plain"
+    },
+    {
+     "item_id": "pipe-mem",
+     "parent": "pipe-stages",
+     "group": "plain"
+    },
+    {
+     "item_id": "pipe-wb",
+     "parent": "pipe-stages",
+     "group": "plain"
+    },
+    {
+     "item_id": "pipe-hazards",
+     "parent": "pipe",
+     "group": "alternatives",
+     "expect": 3
+    },
+    {
+     "item_id": "pipe-flush",
+     "parent": "pipe-hazards",
+     "group": "plain"
+    },
+    {
+     "item_id": "pipe-stall",
+     "parent": "pipe-hazards",
+     "group": "plain"
+    },
+    {
+     "item_id": "pipe-forward",
+     "parent": "pipe-hazards",
+     "group": "plain"
+    },
+    {
+     "item_id": "pipe-depth",
+     "parent": "pipe",
+     "group": "tradeoff",
+     "axis_ja": "クロック周期 ⇄ CPI と電力",
+     "axis_en": "clock period ⇄ CPI & power",
+     "trait_ja": "性能は CPI×周期の積",
+     "trait_en": "performance is CPI x period",
+     "expect": 2
+    },
+    {
+     "item_id": "pipe-shallow",
+     "parent": "pipe-depth",
+     "group": "plain"
+    },
+    {
+     "item_id": "pipe-deep",
+     "parent": "pipe-depth",
+     "group": "plain"
+    },
+    {
+     "item_id": "branch",
+     "parent": "ca",
+     "group": "plain",
+     "expect": 18
+    },
+    {
+     "item_id": "bp-btb",
+     "parent": "branch",
+     "group": "plain"
+    },
+    {
+     "item_id": "bp-dir",
+     "parent": "branch",
+     "group": "alternatives",
+     "expect": 3
+    },
+    {
+     "item_id": "bp-nottaken",
+     "parent": "bp-dir",
+     "group": "plain"
+    },
+    {
+     "item_id": "bp-1bit",
+     "parent": "bp-dir",
+     "group": "plain",
+     "session": 1
+    },
+    {
+     "item_id": "bp-2bit",
+     "parent": "bp-dir",
+     "group": "plain"
+    },
+    {
+     "item_id": "bp-history",
+     "parent": "branch",
+     "group": "tradeoff",
+     "axis_ja": "自分のパターン ⇄ 他の分岐との相関",
+     "axis_en": "own pattern ⇄ correlated branches",
+     "trait_ja": "共有 PHT を履歴と PC で引く",
+     "trait_en": "shared PHT indexed by history and PC",
+     "expect": 2
+    },
+    {
+     "item_id": "bp-pshare",
+     "parent": "bp-history",
+     "group": "plain"
+    },
+    {
+     "item_id": "bp-gshare",
+     "parent": "bp-history",
+     "group": "plain"
+    },
+    {
+     "item_id": "bp-combine",
+     "parent": "branch",
+     "group": "alternatives",
+     "expect": 3
+    },
+    {
+     "item_id": "bp-tournament",
+     "parent": "bp-combine",
+     "group": "plain",
+     "expect": 1
+    },
+    {
+     "item_id": "bp-meta",
+     "parent": "bp-tournament",
+     "group": "plain",
+     "session": 5
+    },
+    {
+     "item_id": "bp-hierarchical",
+     "parent": "bp-combine",
+     "group": "plain"
+    },
+    {
+     "item_id": "bp-ras",
+     "parent": "branch",
+     "group": "plain"
+    },
+    {
+     "item_id": "bp-predication",
+     "parent": "branch",
+     "group": "alternatives",
+     "expect": 2
+    },
+    {
+     "item_id": "bp-cmov",
+     "parent": "bp-predication",
+     "group": "plain"
+    },
+    {
+     "item_id": "bp-fullpred",
+     "parent": "bp-predication",
+     "group": "plain"
+    },
+    {
+     "item_id": "ilp",
+     "parent": "ca",
+     "group": "plain",
+     "expect": 21
+    },
+    {
+     "item_id": "ilp-renaming",
+     "parent": "ilp",
+     "group": "plain"
+    },
+    {
+     "item_id": "ilp-tomasulo",
+     "parent": "ilp",
+     "group": "sequence",
+     "expect": 3
+    },
+    {
+     "item_id": "ilp-issue",
+     "parent": "ilp-tomasulo",
+     "group": "plain"
+    },
+    {
+     "item_id": "ilp-dispatch",
+     "parent": "ilp-tomasulo",
+     "group": "plain"
+    },
+    {
+     "item_id": "ilp-writeresult",
+     "parent": "ilp-tomasulo",
+     "group": "plain"
+    },
+    {
+     "item_id": "ilp-rob",
+     "parent": "ilp",
+     "group": "plain",
+     "expect": 6
+    },
+    {
+     "item_id": "ilp-rob-entry",
+     "parent": "ilp-rob",
+     "group": "parts",
+     "expect": 3
+    },
+    {
+     "item_id": "ilp-rob-reg",
+     "parent": "ilp-rob-entry",
+     "group": "plain"
+    },
+    {
+     "item_id": "ilp-rob-value",
+     "parent": "ilp-rob-entry",
+     "group": "plain"
+    },
+    {
+     "item_id": "ilp-rob-done",
+     "parent": "ilp-rob-entry",
+     "group": "plain"
+    },
+    {
+     "item_id": "ilp-commit",
+     "parent": "ilp-rob",
+     "group": "plain"
+    },
+    {
+     "item_id": "ilp-lsq",
+     "parent": "ilp",
+     "group": "plain",
+     "expect": 2
+    },
+    {
+     "item_id": "ilp-stlf",
+     "parent": "ilp-lsq",
+     "group": "plain"
+    },
+    {
+     "item_id": "ilp-multiissue",
+     "parent": "ilp",
+     "group": "tradeoff",
+     "axis_ja": "ハードウェアが並べる ⇄ コンパイラが並べる",
+     "axis_en": "hardware schedules ⇄ compiler schedules",
+     "trait_ja": "1 サイクルに複数命令",
+     "trait_en": "several instructions per cycle",
+     "expect": 2
+    },
+    {
+     "item_id": "ilp-superscalar",
+     "parent": "ilp-multiissue",
+     "group": "plain"
+    },
+    {
+     "item_id": "ilp-vliw",
+     "parent": "ilp-multiissue",
+     "group": "plain"
+    },
+    {
+     "item_id": "ilp-compiler",
+     "parent": "ilp",
+     "group": "plain",
+     "expect": 3,
+     "session": 1
+    },
+    {
+     "item_id": "ilp-unroll",
+     "parent": "ilp-compiler",
+     "group": "plain",
+     "session": 1
+    },
+    {
+     "item_id": "cache",
+     "parent": "ca",
+     "group": "plain",
+     "expect": 26
+    },
+    {
+     "item_id": "c-amat",
+     "parent": "cache",
+     "group": "plain"
+    },
+    {
+     "item_id": "c-address",
+     "parent": "cache",
+     "group": "parts",
+     "expect": 3
+    },
+    {
+     "item_id": "c-tag",
+     "parent": "c-address",
+     "group": "plain"
+    },
+    {
+     "item_id": "c-index",
+     "parent": "c-address",
+     "group": "plain"
+    },
+    {
+     "item_id": "c-offset",
+     "parent": "c-address",
+     "group": "plain"
+    },
+    {
+     "item_id": "c-placement",
+     "parent": "cache",
+     "group": "alternatives",
+     "expect": 3
+    },
+    {
+     "item_id": "c-dm",
+     "parent": "c-placement",
+     "group": "plain"
+    },
+    {
+     "item_id": "c-sa",
+     "parent": "c-placement",
+     "group": "plain"
+    },
+    {
+     "item_id": "c-fa",
+     "parent": "c-placement",
+     "group": "plain"
+    },
+    {
+     "item_id": "c-replacement",
+     "parent": "cache",
+     "group": "plain"
+    },
+    {
+     "item_id": "c-write",
+     "parent": "cache",
+     "group": "tradeoff",
+     "axis_ja": "毎回書く ⇄ 追い出し時に書く",
+     "axis_en": "every write ⇄ on eviction",
+     "trait_ja": "キャッシュ内のコピーは更新",
+     "trait_en": "both update the cached copy",
+     "expect": 2
+    },
+    {
+     "item_id": "c-wt",
+     "parent": "c-write",
+     "group": "plain"
+    },
+    {
+     "item_id": "c-wb",
+     "parent": "c-write",
+     "group": "plain"
+    },
+    {
+     "item_id": "c-translation",
+     "parent": "cache",
+     "group": "alternatives",
+     "expect": 3
+    },
+    {
+     "item_id": "c-pipt",
+     "parent": "c-translation",
+     "group": "plain"
+    },
+    {
+     "item_id": "c-vivt",
+     "parent": "c-translation",
+     "group": "plain"
+    },
+    {
+     "item_id": "c-vipt",
+     "parent": "c-translation",
+     "group": "plain"
+    },
+    {
+     "item_id": "c-prefetch",
+     "parent": "cache",
+     "group": "plain",
+     "expect": 3
+    },
+    {
+     "item_id": "c-stride",
+     "parent": "c-prefetch",
+     "group": "plain",
+     "session": 5
+    },
+    {
+     "item_id": "c-misses",
+     "parent": "cache",
+     "group": "parts",
+     "expect": 3,
+     "session": 2
+    },
+    {
+     "item_id": "c-compulsory",
+     "parent": "c-misses",
+     "group": "plain",
+     "session": 2
+    },
+    {
+     "item_id": "c-capacity",
+     "parent": "c-misses",
+     "group": "plain",
+     "session": 2
+    },
+    {
+     "item_id": "c-conflict",
+     "parent": "c-misses",
+     "group": "plain",
+     "session": 2
+    },
+    {
+     "item_id": "vm",
+     "parent": "ca",
+     "group": "plain",
+     "expect": 18
+    },
+    {
+     "item_id": "vm-vaddr",
+     "parent": "vm",
+     "group": "parts",
+     "expect": 2
+    },
+    {
+     "item_id": "vm-vpn",
+     "parent": "vm-vaddr",
+     "group": "plain"
+    },
+    {
+     "item_id": "vm-pageoffset",
+     "parent": "vm-vaddr",
+     "group": "plain"
+    },
+    {
+     "item_id": "vm-pt",
+     "parent": "vm",
+     "group": "alternatives",
+     "expect": 2
+    },
+    {
+     "item_id": "vm-pt-flat",
+     "parent": "vm-pt",
+     "group": "plain"
+    },
+    {
+     "item_id": "vm-pt-multi",
+     "parent": "vm-pt",
+     "group": "plain"
+    },
+    {
+     "item_id": "vm-tlb",
+     "parent": "vm",
+     "group": "plain",
+     "expect": 3
+    },
+    {
+     "item_id": "vm-tlb-miss",
+     "parent": "vm-tlb",
+     "group": "plain",
+     "session": 2
+    },
+    {
+     "item_id": "vm-shootdown",
+     "parent": "vm-tlb",
+     "group": "plain",
+     "session": 4
+    },
+    {
+     "item_id": "vm-asid",
+     "parent": "vm-tlb",
+     "group": "plain",
+     "session": 5
+    },
+    {
+     "item_id": "vm-access",
+     "parent": "vm",
+     "group": "sequence",
+     "expect": 4
+    },
+    {
+     "item_id": "vm-step-va",
+     "parent": "vm-access",
+     "group": "plain"
+    },
+    {
+     "item_id": "vm-step-outer",
+     "parent": "vm-access",
+     "group": "plain"
+    },
+    {
+     "item_id": "vm-step-inner",
+     "parent": "vm-access",
+     "group": "plain"
+    },
+    {
+     "item_id": "vm-step-data",
+     "parent": "vm-access",
+     "group": "plain"
+    },
+    {
+     "item_id": "vm-fault",
+     "parent": "vm",
+     "group": "sequence",
+     "expect": 3
+    },
+    {
+     "item_id": "vm-fault-frame",
+     "parent": "vm-fault",
+     "group": "plain",
+     "session": 3
+    },
+    {
+     "item_id": "vm-fault-load",
+     "parent": "vm-fault",
+     "group": "plain",
+     "session": 3
+    },
+    {
+     "item_id": "vm-fault-restart",
+     "parent": "vm-fault",
+     "group": "plain",
+     "session": 3
+    },
+    {
+     "item_id": "vm-pagesize",
+     "parent": "vm",
+     "group": "tradeoff",
+     "axis_ja": "表が大きい ⇄ 断片化が大きい",
+     "axis_en": "large table ⇄ more fragmentation",
+     "trait_ja": "ページ単位で対応付け",
+     "trait_en": "mapping in whole pages",
+     "expect": 3,
+     "session": 1
+    },
+    {
+     "item_id": "vm-small-page",
+     "parent": "vm-pagesize",
+     "group": "plain",
+     "session": 1
+    },
+    {
+     "item_id": "vm-large-page",
+     "parent": "vm-pagesize",
+     "group": "plain",
+     "expect": 1,
+     "session": 1
+    },
+    {
+     "item_id": "vm-intfrag",
+     "parent": "vm-large-page",
+     "group": "plain",
+     "session": 5
+    },
+    {
+     "item_id": "ms",
+     "parent": "ca",
+     "group": "plain",
+     "expect": 23
+    },
+    {
+     "item_id": "ms-memtech",
+     "parent": "ms",
+     "group": "tradeoff",
+     "axis_ja": "速さ ⇄ 密度",
+     "axis_en": "speed ⇄ density",
+     "trait_ja": "ランダムアクセス",
+     "trait_en": "random access",
+     "expect": 2
+    },
+    {
+     "item_id": "ms-sram",
+     "parent": "ms-memtech",
+     "group": "plain"
+    },
+    {
+     "item_id": "ms-dram",
+     "parent": "ms-memtech",
+     "group": "plain"
+    },
+    {
+     "item_id": "ms-dramaccess",
+     "parent": "ms",
+     "group": "sequence",
+     "expect": 2
+    },
+    {
+     "item_id": "ms-ras",
+     "parent": "ms-dramaccess",
+     "group": "plain"
+    },
+    {
+     "item_id": "ms-cas",
+     "parent": "ms-dramaccess",
+     "group": "plain"
+    },
+    {
+     "item_id": "ms-disktime",
+     "parent": "ms",
+     "group": "sequence",
+     "expect": 5
+    },
+    {
+     "item_id": "ms-seek",
+     "parent": "ms-disktime",
+     "group": "plain"
+    },
+    {
+     "item_id": "ms-rot",
+     "parent": "ms-disktime",
+     "group": "plain"
+    },
+    {
+     "item_id": "ms-read",
+     "parent": "ms-disktime",
+     "group": "plain"
+    },
+    {
+     "item_id": "ms-controller",
+     "parent": "ms-disktime",
+     "group": "plain",
+     "session": 2
+    },
+    {
+     "item_id": "ms-bus",
+     "parent": "ms-disktime",
+     "group": "plain"
+    },
+    {
+     "item_id": "ms-fef",
+     "parent": "ms",
+     "group": "sequence",
+     "expect": 3
+    },
+    {
+     "item_id": "ms-fault",
+     "parent": "ms-fef",
+     "group": "plain"
+    },
+    {
+     "item_id": "ms-error",
+     "parent": "ms-fef",
+     "group": "plain"
+    },
+    {
+     "item_id": "ms-failure",
+     "parent": "ms-fef",
+     "group": "plain"
+    },
+    {
+     "item_id": "ms-raid",
+     "parent": "ms",
+     "group": "alternatives",
+     "expect": 4
+    },
+    {
+     "item_id": "ms-raid1",
+     "parent": "ms-raid",
+     "group": "plain"
+    },
+    {
+     "item_id": "ms-raid4",
+     "parent": "ms-raid",
+     "group": "plain",
+     "session": 3
+    },
+    {
+     "item_id": "ms-raid5",
+     "parent": "ms-raid",
+     "group": "plain"
+    },
+    {
+     "item_id": "mp",
+     "parent": "ca",
+     "group": "plain",
+     "expect": 25
+    },
+    {
+     "item_id": "mp-shmem",
+     "parent": "mp",
+     "group": "tradeoff",
+     "axis_ja": "一様なアクセス ⇄ スケーラビリティ",
+     "axis_en": "uniform access ⇄ scalability",
+     "trait_ja": "全コアが 1 つのアドレス空間",
+     "trait_en": "one address space for all cores",
+     "expect": 2
+    },
+    {
+     "item_id": "mp-centralized",
+     "parent": "mp-shmem",
+     "group": "plain"
+    },
+    {
+     "item_id": "mp-distributed",
+     "parent": "mp-shmem",
+     "group": "plain"
+    },
+    {
+     "item_id": "mp-coherence",
+     "parent": "mp",
+     "group": "plain",
+     "expect": 9
+    },
+    {
+     "item_id": "mp-cohmech",
+     "parent": "mp-coherence",
+     "group": "tradeoff",
+     "axis_ja": "バスで簡単 ⇄ 多コアに拡張可能",
+     "axis_en": "simple on a bus ⇄ scales to many cores",
+     "trait_ja": "書き込みを 1 つの順序に並べる",
+     "trait_en": "puts writes in one order",
+     "expect": 2
+    },
+    {
+     "item_id": "mp-snoop",
+     "parent": "mp-cohmech",
+     "group": "plain"
+    },
+    {
+     "item_id": "mp-directory",
+     "parent": "mp-cohmech",
+     "group": "plain"
+    },
+    {
+     "item_id": "mp-msi",
+     "parent": "mp-coherence",
+     "group": "parts",
+     "expect": 5
+    },
+    {
+     "item_id": "mp-msi-m",
+     "parent": "mp-msi",
+     "group": "plain"
+    },
+    {
+     "item_id": "mp-msi-s",
+     "parent": "mp-msi",
+     "group": "plain"
+    },
+    {
+     "item_id": "mp-msi-i",
+     "parent": "mp-msi",
+     "group": "plain"
+    },
+    {
+     "item_id": "mp-atomic",
+     "parent": "mp",
+     "group": "alternatives",
+     "expect": 3
+    },
+    {
+     "item_id": "mp-tas",
+     "parent": "mp-atomic",
+     "group": "plain"
+    },
+    {
+     "item_id": "mp-llsc",
+     "parent": "mp-atomic",
+     "group": "plain"
+    },
+    {
+     "item_id": "mp-consistency",
+     "parent": "mp",
+     "group": "tradeoff",
+     "axis_ja": "直感的な順序 ⇄ 並べ替えの自由",
+     "axis_en": "intuitive order ⇄ freedom to reorder",
+     "trait_ja": "データ競合がなければ同じ結果",
+     "trait_en": "same results without data races",
+     "expect": 2
+    },
+    {
+     "item_id": "mp-sc",
+     "parent": "mp-consistency",
+     "group": "plain"
+    },
+    {
+     "item_id": "mp-relaxed",
+     "parent": "mp-consistency",
+     "group": "plain"
+    },
+    {
+     "item_id": "mp-mt",
+     "parent": "mp",
+     "group": "alternatives",
+     "expect": 3,
+     "session": 4
+    },
+    {
+     "item_id": "mp-fgmt",
+     "parent": "mp-mt",
+     "group": "plain",
+     "session": 4
+    },
+    {
+     "item_id": "mp-smt",
+     "parent": "mp-mt",
+     "group": "plain",
+     "session": 4
+    }
+   ],
+   "links": [
+    {
+     "from": "vm-tlb",
+     "to": "c-vipt",
+     "ja": "並列に引く",
+     "en": "accessed in parallel"
+    },
+    {
+     "from": "vm-fault",
+     "to": "ilp-rob",
+     "ja": "正確な例外が必要",
+     "en": "needs precise exceptions"
+    },
+    {
+     "from": "vm-fault",
+     "to": "ms-disktime",
+     "ja": "ディスクを読む",
+     "en": "reads the disk"
+    },
+    {
+     "from": "bp-dir",
+     "to": "pipe-flush",
+     "ja": "ミスでフラッシュ",
+     "en": "flush on mispredict"
+    },
+    {
+     "from": "pipe-depth",
+     "to": "perf-cpi",
+     "ja": "CPI を上げる",
+     "en": "raises CPI"
+    },
+    {
+     "from": "mp-msi-m",
+     "to": "c-wb",
+     "ja": "M はダーティ",
+     "en": "M is dirty"
+    },
+    {
+     "from": "mp-sc",
+     "to": "ilp-lsq",
+     "ja": "ロードを監視",
+     "en": "watches loads"
+    },
+    {
+     "from": "ms-dram",
+     "to": "c-amat",
+     "ja": "ミスペナルティを決める",
+     "en": "sets miss penalty"
+    },
+    {
+     "from": "ilp-vliw",
+     "to": "bp-fullpred",
+     "ja": "プレディケーションを使う",
+     "en": "uses predication"
+    },
+    {
+     "from": "perf-amdahl",
+     "to": "mp",
+     "ja": "コア数の効果を制限",
+     "en": "limits core scaling"
+    }
+   ]
+  },
+  {
+   "id": "os",
+   "title_ja": "OS のメモリ管理",
+   "title_en": "OS memory management",
+   "arrangement": "hybrid",
+   "hues": {
+    "os-paging": 290,
+    "os-as": 65,
+    "os-replace": 165,
+    "os-alloc": 255,
+    "os-protect": 345
+   },
+   "placements": [
+    {
+     "item_id": "os",
+     "parent": "",
+     "group": "plain",
+     "expect": 36
+    },
+    {
+     "item_id": "os-as",
+     "parent": "os",
+     "group": "plain",
+     "expect": 4
+    },
+    {
+     "item_id": "vm-vaddr",
+     "parent": "os-as",
+     "group": "plain"
+    },
+    {
+     "item_id": "os-layout",
+     "parent": "os-as",
+     "group": "plain"
+    },
+    {
+     "item_id": "os-ctxsw",
+     "parent": "os-as",
+     "group": "plain"
+    },
+    {
+     "item_id": "os-paging",
+     "parent": "os",
+     "group": "plain",
+     "expect": 15
+    },
+    {
+     "item_id": "vm-pt",
+     "parent": "os-paging",
+     "group": "alternatives",
+     "expect": 2
+    },
+    {
+     "item_id": "vm-pt-flat",
+     "parent": "vm-pt",
+     "group": "plain"
+    },
+    {
+     "item_id": "vm-pt-multi",
+     "parent": "vm-pt",
+     "group": "plain"
+    },
+    {
+     "item_id": "os-translate",
+     "parent": "os-paging",
+     "group": "sequence",
+     "expect": 9
+    },
+    {
+     "item_id": "vm-tlb",
+     "parent": "os-translate",
+     "group": "plain",
+     "expect": 3
+    },
+    {
+     "item_id": "vm-tlb-miss",
+     "parent": "vm-tlb",
+     "group": "plain"
+    },
+    {
+     "item_id": "vm-asid",
+     "parent": "vm-tlb",
+     "group": "plain"
+    },
+    {
+     "item_id": "os-walk",
+     "parent": "os-translate",
+     "group": "plain"
+    },
+    {
+     "item_id": "vm-fault",
+     "parent": "os-translate",
+     "group": "sequence",
+     "expect": 3
+    },
+    {
+     "item_id": "vm-fault-frame",
+     "parent": "vm-fault",
+     "group": "plain"
+    },
+    {
+     "item_id": "vm-fault-load",
+     "parent": "vm-fault",
+     "group": "plain"
+    },
+    {
+     "item_id": "vm-fault-restart",
+     "parent": "vm-fault",
+     "group": "plain"
+    },
+    {
+     "item_id": "os-replace",
+     "parent": "os",
+     "group": "plain",
+     "expect": 6
+    },
+    {
+     "item_id": "os-policy",
+     "parent": "os-replace",
+     "group": "alternatives",
+     "expect": 3
+    },
+    {
+     "item_id": "os-fifo",
+     "parent": "os-policy",
+     "group": "plain"
+    },
+    {
+     "item_id": "os-clock",
+     "parent": "os-policy",
+     "group": "plain"
+    },
+    {
+     "item_id": "os-opt",
+     "parent": "os-policy",
+     "group": "plain"
+    },
+    {
+     "item_id": "os-thrash",
+     "parent": "os-replace",
+     "group": "plain"
+    },
+    {
+     "item_id": "os-alloc",
+     "parent": "os",
+     "group": "plain",
+     "expect": 3
+    },
+    {
+     "item_id": "os-demand",
+     "parent": "os-alloc",
+     "group": "plain"
+    },
+    {
+     "item_id": "os-cow",
+     "parent": "os-alloc",
+     "group": "plain"
+    },
+    {
+     "item_id": "os-protect",
+     "parent": "os",
+     "group": "plain",
+     "expect": 3
+    },
+    {
+     "item_id": "os-perm",
+     "parent": "os-protect",
+     "group": "plain"
+    },
+    {
+     "item_id": "vm-shootdown",
+     "parent": "os-protect",
+     "group": "plain"
+    }
+   ],
+   "links": [
+    {
+     "from": "os-ctxsw",
+     "to": "vm-asid",
+     "ja": "フラッシュを省く",
+     "en": "avoids the flush"
+    },
+    {
+     "from": "vm-fault",
+     "to": "os-policy",
+     "ja": "犠牲を選ぶ",
+     "en": "picks a victim"
+    },
+    {
+     "from": "os-thrash",
+     "to": "vm-fault",
+     "ja": "多発する",
+     "en": "too many"
+    },
+    {
+     "from": "os-demand",
+     "to": "vm-fault",
+     "ja": "初回に起きる",
+     "en": "on first touch"
+    },
+    {
+     "from": "vm-shootdown",
+     "to": "vm-tlb",
+     "ja": "エントリを無効化",
+     "en": "invalidates entries"
+    },
+    {
+     "from": "os-cow",
+     "to": "os-perm",
+     "ja": "書き込み禁止で実現",
+     "en": "via read-only"
+    }
+   ]
+  }
+ ],
+ "understanding": [
+  {
+   "item_id": "bp-1bit",
+   "level": "known"
+  },
+  {
+   "item_id": "bp-2bit",
+   "level": "known"
+  },
+  {
+   "item_id": "bp-btb",
+   "level": "known"
+  },
+  {
+   "item_id": "bp-cmov",
+   "level": "known"
+  },
+  {
+   "item_id": "bp-combine",
+   "level": "known"
+  },
+  {
+   "item_id": "bp-dir",
+   "level": "known"
+  },
+  {
+   "item_id": "bp-fullpred",
+   "level": "unknown"
+  },
+  {
+   "item_id": "bp-gshare",
+   "level": "known"
+  },
+  {
+   "item_id": "bp-hierarchical",
+   "level": "vague"
+  },
+  {
+   "item_id": "bp-history",
+   "level": "known"
+  },
+  {
+   "item_id": "bp-meta",
+   "level": "known"
+  },
+  {
+   "item_id": "bp-nottaken",
+   "level": "known"
+  },
+  {
+   "item_id": "bp-predication",
+   "level": "vague"
+  },
+  {
+   "item_id": "bp-pshare",
+   "level": "known"
+  },
+  {
+   "item_id": "bp-ras",
+   "level": "known"
+  },
+  {
+   "item_id": "bp-tournament",
+   "level": "known"
+  },
+  {
+   "item_id": "branch",
+   "level": "known"
+  },
+  {
+   "item_id": "c-address",
+   "level": "known"
+  },
+  {
+   "item_id": "c-amat",
+   "level": "known"
+  },
+  {
+   "item_id": "c-capacity",
+   "level": "known"
+  },
+  {
+   "item_id": "c-compulsory",
+   "level": "known"
+  },
+  {
+   "item_id": "c-conflict",
+   "level": "vague"
+  },
+  {
+   "item_id": "c-dm",
+   "level": "known"
+  },
+  {
+   "item_id": "c-fa",
+   "level": "known"
+  },
+  {
+   "item_id": "c-index",
+   "level": "known"
+  },
+  {
+   "item_id": "c-misses",
+   "level": "known"
+  },
+  {
+   "item_id": "c-offset",
+   "level": "known"
+  },
+  {
+   "item_id": "c-pipt",
+   "level": "known"
+  },
+  {
+   "item_id": "c-placement",
+   "level": "known"
+  },
+  {
+   "item_id": "c-prefetch",
+   "level": "vague"
+  },
+  {
+   "item_id": "c-replacement",
+   "level": "known"
+  },
+  {
+   "item_id": "c-sa",
+   "level": "known"
+  },
+  {
+   "item_id": "c-stride",
+   "level": "vague"
+  },
+  {
+   "item_id": "c-tag",
+   "level": "known"
+  },
+  {
+   "item_id": "c-translation",
+   "level": "known"
+  },
+  {
+   "item_id": "c-vipt",
+   "level": "known"
+  },
+  {
+   "item_id": "c-vivt",
+   "level": "vague"
+  },
+  {
+   "item_id": "c-wb",
+   "level": "known"
+  },
+  {
+   "item_id": "c-write",
+   "level": "known"
+  },
+  {
+   "item_id": "c-wt",
+   "level": "known"
+  },
+  {
+   "item_id": "ca",
+   "level": "vague"
+  },
+  {
+   "item_id": "cache",
+   "level": "known"
+  },
+  {
+   "item_id": "ilp",
+   "level": "known"
+  },
+  {
+   "item_id": "ilp-commit",
+   "level": "known"
+  },
+  {
+   "item_id": "ilp-compiler",
+   "level": "vague"
+  },
+  {
+   "item_id": "ilp-dispatch",
+   "level": "known"
+  },
+  {
+   "item_id": "ilp-issue",
+   "level": "known"
+  },
+  {
+   "item_id": "ilp-lsq",
+   "level": "unknown"
+  },
+  {
+   "item_id": "ilp-multiissue",
+   "level": "unknown"
+  },
+  {
+   "item_id": "ilp-renaming",
+   "level": "known"
+  },
+  {
+   "item_id": "ilp-rob",
+   "level": "known"
+  },
+  {
+   "item_id": "ilp-rob-done",
+   "level": "known"
+  },
+  {
+   "item_id": "ilp-rob-entry",
+   "level": "known"
+  },
+  {
+   "item_id": "ilp-rob-reg",
+   "level": "known"
+  },
+  {
+   "item_id": "ilp-rob-value",
+   "level": "known"
+  },
+  {
+   "item_id": "ilp-stlf",
+   "level": "unknown"
+  },
+  {
+   "item_id": "ilp-superscalar",
+   "level": "unknown"
+  },
+  {
+   "item_id": "ilp-tomasulo",
+   "level": "known"
+  },
+  {
+   "item_id": "ilp-unroll",
+   "level": "vague"
+  },
+  {
+   "item_id": "ilp-vliw",
+   "level": "unknown"
+  },
+  {
+   "item_id": "ilp-writeresult",
+   "level": "known"
+  },
+  {
+   "item_id": "mp",
+   "level": "vague"
+  },
+  {
+   "item_id": "mp-atomic",
+   "level": "unknown"
+  },
+  {
+   "item_id": "mp-centralized",
+   "level": "vague"
+  },
+  {
+   "item_id": "mp-coherence",
+   "level": "vague"
+  },
+  {
+   "item_id": "mp-cohmech",
+   "level": "known"
+  },
+  {
+   "item_id": "mp-consistency",
+   "level": "unknown"
+  },
+  {
+   "item_id": "mp-directory",
+   "level": "vague"
+  },
+  {
+   "item_id": "mp-distributed",
+   "level": "unknown"
+  },
+  {
+   "item_id": "mp-fgmt",
+   "level": "vague"
+  },
+  {
+   "item_id": "mp-llsc",
+   "level": "unknown"
+  },
+  {
+   "item_id": "mp-msi",
+   "level": "known"
+  },
+  {
+   "item_id": "mp-msi-i",
+   "level": "known"
+  },
+  {
+   "item_id": "mp-msi-m",
+   "level": "known"
+  },
+  {
+   "item_id": "mp-msi-s",
+   "level": "known"
+  },
+  {
+   "item_id": "mp-mt",
+   "level": "vague"
+  },
+  {
+   "item_id": "mp-relaxed",
+   "level": "unknown"
+  },
+  {
+   "item_id": "mp-sc",
+   "level": "unknown"
+  },
+  {
+   "item_id": "mp-shmem",
+   "level": "vague"
+  },
+  {
+   "item_id": "mp-smt",
+   "level": "unknown"
+  },
+  {
+   "item_id": "mp-snoop",
+   "level": "known"
+  },
+  {
+   "item_id": "mp-tas",
+   "level": "unknown"
+  },
+  {
+   "item_id": "ms",
+   "level": "vague"
+  },
+  {
+   "item_id": "ms-bus",
+   "level": "vague"
+  },
+  {
+   "item_id": "ms-cas",
+   "level": "vague"
+  },
+  {
+   "item_id": "ms-controller",
+   "level": "known"
+  },
+  {
+   "item_id": "ms-disktime",
+   "level": "known"
+  },
+  {
+   "item_id": "ms-dram",
+   "level": "known"
+  },
+  {
+   "item_id": "ms-dramaccess",
+   "level": "vague"
+  },
+  {
+   "item_id": "ms-error",
+   "level": "known"
+  },
+  {
+   "item_id": "ms-failure",
+   "level": "known"
+  },
+  {
+   "item_id": "ms-fault",
+   "level": "known"
+  },
+  {
+   "item_id": "ms-fef",
+   "level": "known"
+  },
+  {
+   "item_id": "ms-memtech",
+   "level": "known"
+  },
+  {
+   "item_id": "ms-raid",
+   "level": "vague"
+  },
+  {
+   "item_id": "ms-raid1",
+   "level": "known"
+  },
+  {
+   "item_id": "ms-raid4",
+   "level": "vague"
+  },
+  {
+   "item_id": "ms-raid5",
+   "level": "unknown"
+  },
+  {
+   "item_id": "ms-ras",
+   "level": "vague"
+  },
+  {
+   "item_id": "ms-read",
+   "level": "known"
+  },
+  {
+   "item_id": "ms-rot",
+   "level": "known"
+  },
+  {
+   "item_id": "ms-seek",
+   "level": "known"
+  },
+  {
+   "item_id": "ms-sram",
+   "level": "known"
+  },
+  {
+   "item_id": "os",
+   "level": "vague"
+  },
+  {
+   "item_id": "os-alloc",
+   "level": "vague"
+  },
+  {
+   "item_id": "os-as",
+   "level": "known"
+  },
+  {
+   "item_id": "os-clock",
+   "level": "vague"
+  },
+  {
+   "item_id": "os-cow",
+   "level": "unknown"
+  },
+  {
+   "item_id": "os-ctxsw",
+   "level": "known"
+  },
+  {
+   "item_id": "os-demand",
+   "level": "known"
+  },
+  {
+   "item_id": "os-fifo",
+   "level": "known"
+  },
+  {
+   "item_id": "os-layout",
+   "level": "vague"
+  },
+  {
+   "item_id": "os-opt",
+   "level": "unknown"
+  },
+  {
+   "item_id": "os-paging",
+   "level": "known"
+  },
+  {
+   "item_id": "os-perm",
+   "level": "known"
+  },
+  {
+   "item_id": "os-policy",
+   "level": "vague"
+  },
+  {
+   "item_id": "os-protect",
+   "level": "vague"
+  },
+  {
+   "item_id": "os-replace",
+   "level": "vague"
+  },
+  {
+   "item_id": "os-thrash",
+   "level": "unknown"
+  },
+  {
+   "item_id": "os-translate",
+   "level": "known"
+  },
+  {
+   "item_id": "os-walk",
+   "level": "known"
+  },
+  {
+   "item_id": "perf",
+   "level": "known"
+  },
+  {
+   "item_id": "perf-amdahl",
+   "level": "known"
+  },
+  {
+   "item_id": "perf-bench",
+   "level": "known"
+  },
+  {
+   "item_id": "perf-cct",
+   "level": "known"
+  },
+  {
+   "item_id": "perf-cpi",
+   "level": "known"
+  },
+  {
+   "item_id": "perf-dynpower",
+   "level": "known"
+  },
+  {
+   "item_id": "perf-ic",
+   "level": "known"
+  },
+  {
+   "item_id": "perf-ironlaw",
+   "level": "known"
+  },
+  {
+   "item_id": "perf-kernel",
+   "level": "known"
+  },
+  {
+   "item_id": "perf-peak",
+   "level": "known"
+  },
+  {
+   "item_id": "perf-power",
+   "level": "known"
+  },
+  {
+   "item_id": "perf-realapp",
+   "level": "known"
+  },
+  {
+   "item_id": "perf-statpower",
+   "level": "known"
+  },
+  {
+   "item_id": "perf-synthetic",
+   "level": "vague"
+  },
+  {
+   "item_id": "pipe",
+   "level": "known"
+  },
+  {
+   "item_id": "pipe-deep",
+   "level": "known"
+  },
+  {
+   "item_id": "pipe-depth",
+   "level": "known"
+  },
+  {
+   "item_id": "pipe-ex",
+   "level": "known"
+  },
+  {
+   "item_id": "pipe-flush",
+   "level": "known"
+  },
+  {
+   "item_id": "pipe-forward",
+   "level": "known"
+  },
+  {
+   "item_id": "pipe-hazards",
+   "level": "known"
+  },
+  {
+   "item_id": "pipe-id",
+   "level": "known"
+  },
+  {
+   "item_id": "pipe-if",
+   "level": "known"
+  },
+  {
+   "item_id": "pipe-mem",
+   "level": "known"
+  },
+  {
+   "item_id": "pipe-shallow",
+   "level": "known"
+  },
+  {
+   "item_id": "pipe-stages",
+   "level": "known"
+  },
+  {
+   "item_id": "pipe-stall",
+   "level": "known"
+  },
+  {
+   "item_id": "pipe-wb",
+   "level": "known"
+  },
+  {
+   "item_id": "vm",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-access",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-asid",
+   "level": "unknown"
+  },
+  {
+   "item_id": "vm-fault",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-fault-frame",
+   "level": "vague"
+  },
+  {
+   "item_id": "vm-fault-load",
+   "level": "vague"
+  },
+  {
+   "item_id": "vm-fault-restart",
+   "level": "vague"
+  },
+  {
+   "item_id": "vm-intfrag",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-large-page",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-pageoffset",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-pagesize",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-pt",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-pt-flat",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-pt-multi",
+   "level": "vague"
+  },
+  {
+   "item_id": "vm-shootdown",
+   "level": "vague"
+  },
+  {
+   "item_id": "vm-small-page",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-step-data",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-step-inner",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-step-outer",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-step-va",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-tlb",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-tlb-miss",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-vaddr",
+   "level": "known"
+  },
+  {
+   "item_id": "vm-vpn",
+   "level": "known"
+  }
+ ]
+}

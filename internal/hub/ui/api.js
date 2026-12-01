@@ -1,6 +1,8 @@
 // JSON API client (DESIGN §17.5): cookie auth, X-CSRF-Token on every non-GET call.
 // The browser adds the Origin header to same-origin POST/PATCH/DELETE requests.
 
+import { problemText } from "./kb/problems_ja.js";
+
 let csrf = "";
 
 /** @param {string} token */
@@ -61,7 +63,12 @@ export async function api(method, path, body) {
     try { data = JSON.parse(text); } catch (e) { data = null; }
   }
   if (!r.ok) {
-    const msg = (data && data.error) || fallback[r.status] || `request failed (${r.status})`;
+    let msg = (data && data.error) || fallback[r.status] || `request failed (${r.status})`;
+    // a save refused by the page checker: its first problem in Japanese, like the editor
+    if (data && Array.isArray(data.problems) && data.problems.length) {
+      const n = data.problems.length;
+      msg = "ページの検査で保存できない：" + problemText(data.problems[0]) + (n > 1 ? `（ほか ${n - 1} 件）` : "");
+    }
     throw new APIError(r.status, msg, data);
   }
   return data;

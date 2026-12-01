@@ -1,0 +1,71 @@
+/* The offline track (DESIGN §33.22): the freshness indicator, pin controls, the settings
+   view, and what needs the hub hidden or dimmed while offline. */
+
+.kbo-bar {
+  position: fixed; z-index: 40; left: 50%; transform: translateX(-50%);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+  display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; justify-content: center;
+  max-width: min(92vw, 560px); padding: 5px 12px; border-radius: 999px;
+  background: var(--bg-elev); color: var(--fg-soft); border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow); font-size: 12.5px; text-decoration: none; line-height: 1.35;
+}
+.kbo-bar:hover { text-decoration: none; border-color: var(--accent); }
+.kbo-bar-off { background: var(--fg-soft); color: var(--bg); border-color: transparent; border-radius: 14px; }
+.kbo-bar-off .kbo-note { color: var(--bg); opacity: .8; }
+.kbo-pend { color: var(--warn); font-weight: 600; }
+.kbo-bar-off .kbo-pend { color: var(--bg); text-decoration: underline; }
+.kbo-note { flex-basis: 100%; text-align: center; font-size: 11px; color: var(--muted); }
+@media (min-width: 900px) { .kbo-bar { left: auto; right: 16px; transform: none; } }
+@media (max-width: 899.98px) {
+  /* phones: one short line (the note is in the title and on /kb/offline), above the bottom bars */
+  .kbo-bar { font-size: 11.5px; padding: 3px 10px; white-space: nowrap; }
+  .kbo-bar .kbo-note { display: none; }
+  .pg-bar .kbo-pinlabel, .pg-bar .kbo-exbtn { display: none; }
+  .app:has(.kbm-chips) .kbo-bar { bottom: calc(env(safe-area-inset-bottom, 0px) + 64px); }
+  .app:has(.kbm-side) .kbo-bar, .app:has(.pg-resume) .kbo-bar { top: calc(env(safe-area-inset-top, 0px) + 56px); bottom: auto; left: auto; right: 8px; transform: none; }
+}
+
+.kbo-pin { display: inline-flex; gap: 4px; align-items: center; vertical-align: middle; }
+.kbo-pin button {
+  font: inherit; font-size: 12px; padding: 2px 8px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--border-strong); background: var(--bg-elev); color: var(--fg-soft);
+}
+.kbo-pin button:disabled { opacity: .5; cursor: default; }
+.kbo-pin svg { width: 11px; height: 11px; vertical-align: -1px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.kbo-pin.on .kbo-pinbtn { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.kbo-pin.ex .kbo-exbtn { border-color: var(--err); color: var(--err); }
+.kbo-pin.compact .kbo-exbtn { display: none; }
+.kbo-pin.compact button { padding: 1px 6px; }
+.kbo-pinsess { font-size: 13px; margin-left: 8px; }
+.kbo-pinsess.on { border-color: var(--accent); color: var(--accent); }
+
+.kbo section { margin: 1.4rem 0; }
+.kbo h2 { font-size: 1.05rem; margin: 0 0 .5rem; }
+.kbo-dl { display: grid; gap: .35rem; margin: 0; }
+.kbo-dl div { display: grid; grid-template-columns: 7.5em 1fr; gap: .5rem; align-items: baseline; }
+.kbo-dl dt { color: var(--muted); }
+.kbo-dl dd { margin: 0; }
+.kbo-warn { color: var(--err); }
+.kbo meter { width: 10em; vertical-align: middle; margin: 0 .5em; }
+.kbo-table { border-collapse: collapse; font-size: 13px; }
+.kbo-table th, .kbo-table td { padding: 2px 10px 2px 0; text-align: left; font-weight: normal; }
+.kbo-table td { color: var(--muted); white-space: nowrap; }
+.kbo-list { list-style: none; padding: 0; margin: 0; }
+.kbo-list li { padding: 3px 0; display: flex; gap: .6em; align-items: baseline; flex-wrap: wrap; }
+.kbo-kind { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+.kbo-add { display: flex; gap: .5em; margin-top: .5em; }
+.kbo-add input { flex: 1; min-width: 0; }
+.kbo-trnote { margin: .5rem 0 1rem; }
+.boot-err { display: grid; gap: 1rem; place-content: center; text-align: center; font-size: 15px; }
+
+/* While offline, controls that need the hub are hidden; the bar says why. */
+.mado-offline .pg-edbtn, .mado-offline .pg-deskonly, .mado-offline .pg-menu, .mado-offline .pg-att-up,
+.mado-offline .kbh-new, .mado-offline .kbh-newin, .mado-offline .pg-fixing { display: none !important; }
+.mado-offline .side-new a { opacity: .45; pointer-events: none; }
+.pg-offnote { font-size: 12px; align-self: center; }
+.kbm-offline { color: var(--muted); }
+.kbo-pin.kept .kbo-pinbtn { border-style: dashed; color: var(--accent); }
+.topbar .kbo-pinsess { font-size: 12px; margin-left: 4px; white-space: nowrap; }
+@media (max-width: 599.98px) { .topbar .kbo-pinsess { max-width: 9em; overflow: hidden; text-overflow: ellipsis; } }
+.topbar .kbo-pinsess { background: transparent; color: var(--fg-soft); border: 1px solid var(--border-strong); border-radius: 999px; padding: 2px 10px; cursor: pointer; }
+.topbar .kbo-pinsess.on { border-color: var(--accent); color: var(--accent); }

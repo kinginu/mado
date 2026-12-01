@@ -229,9 +229,10 @@ func (h *Hub) newSession(ctx context.Context, ws *WebSession, q newSessionReq) (
 	if err := h.store.CreateSession(s); err != nil {
 		return "", userError("could not create session")
 	}
+	defs, names := h.startToolDefs(&s) // DESIGN §35
 	frame := &proto.StartSession{Header: proto.Header{ID: proto.NewID()}, SessionID: s.ID, CWD: q.Project,
 		Profile: h.resolveProfile(*prof), MainModel: model, PermissionMode: claudeMode(&s, prof), ResumeClaudeSessionID: q.ResumeClaudeSessionID,
-		Tools: h.tools.CodeNames()}
+		Tools: names, ToolDefs: defs}
 	h.mu.Lock()
 	h.starts[frame.ID] = s.ID
 	if q.Ack != nil {

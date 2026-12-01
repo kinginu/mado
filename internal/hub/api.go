@@ -31,10 +31,10 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/sessions/{id}", h.requireAPI(h.apiPatchSession))
 	mux.HandleFunc("DELETE /api/sessions/{id}", h.requireAPI(h.apiDeleteSession))
 	mux.HandleFunc("GET /api/sessions/{id}/blocks", h.requireAPI(h.apiBlocks))
-	mux.HandleFunc("POST /api/sessions/{id}/send", h.requireAPI(h.apiSend))
-	mux.HandleFunc("POST /api/sessions/{id}/approve", h.requireAPI(h.apiApprove))
-	mux.HandleFunc("POST /api/sessions/{id}/interrupt", h.requireAPI(h.apiInterrupt))
-	mux.HandleFunc("POST /api/sessions/{id}/stop", h.requireAPI(h.apiStop))
+	mux.HandleFunc("POST /api/sessions/{id}/send", h.requireAPI(h.writable(h.apiSend)))
+	mux.HandleFunc("POST /api/sessions/{id}/approve", h.requireAPI(h.writable(h.apiApprove)))
+	mux.HandleFunc("POST /api/sessions/{id}/interrupt", h.requireAPI(h.writable(h.apiInterrupt)))
+	mux.HandleFunc("POST /api/sessions/{id}/stop", h.requireAPI(h.writable(h.apiStop)))
 	mux.HandleFunc("POST /api/sessions/{id}/resume", h.requireAPI(h.apiResume))
 	mux.HandleFunc("POST /api/sessions/{id}/plans/{plan_id}", h.requireAPI(h.apiPlanDecision))
 	mux.HandleFunc("GET /api/machines", h.requireAPI(h.apiMachines))
@@ -68,10 +68,21 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/history/rescan", h.requireAdminAPI(h.apiHistoryRescan))
 	mux.HandleFunc("POST /api/admin/enroll", h.requireAdminAPI(h.apiEnroll))
 	h.inboxRoutes(mux)
-	h.fileRoutes(mux) // the file viewer (DESIGN §27)
+	h.recordRoutes(mux) // records (DESIGN §29.6)
+	h.fileRoutes(mux)   // the file viewer (DESIGN §27)
 	// M22 and M23 (DESIGN §25.3, §26.2).
-	mux.HandleFunc("POST /api/sessions/{id}/mode", h.requireAPI(h.apiSetMode))
-	mux.HandleFunc("POST /api/sessions/{id}/auto_resume", h.requireAPI(h.apiAutoResume))
+	mux.HandleFunc("POST /api/sessions/{id}/mode", h.requireAPI(h.writable(h.apiSetMode)))
+	mux.HandleFunc("POST /api/sessions/{id}/auto_resume", h.requireAPI(h.writable(h.apiAutoResume)))
+	// The location history (DESIGN §30.9).
+	h.locationRoutes(mux)
+	// Chat digests as records (DESIGN §29.10).
+	h.chatDigestRoutes(mux)
+	// Approvals for chat tools and Web Push (DESIGN §31.5).
+	h.approvalRoutes(mux)
+	// The knowledge base (DESIGN §33.11).
+	h.kbRoutes(mux)
+	// The complete session record: lookup, storage, ingestion status (DESIGN §34.10).
+	h.sessionRecordRoutes(mux)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -164,7 +175,9 @@ func (h *Hub) apiMe(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 		"is_admin": ws.User.IsAdmin, "csrf": ws.CSRF, "chat_enabled": h.cfg.Chat.Enabled, "currency": h.cfg.Budgets.Currency,
 		"concierge": h.cfg.Chat.Enabled && h.conciergeModel() != "",
 		"inbox":     h.inbox != nil,
-		"budget":    h.userBudgetState(ws.User.Sub)})
+		"records":   h.records != nil, "timezone": h.userTZ(ws.User.Sub), "timezone_default": h.cfg.Records.Timezone,
+		"budget": h.userBudgetState(ws.User.Sub), "push": h.push != nil, "kb": h.kb != nil,
+		"claude_chat": h.claudeChatInfo()}) // DESIGN §35
 }
 
 type apiSessionView struct {
@@ -203,19 +216,39 @@ type apiSessionView struct {
 	LimitedUntil int64           `json:"limited_until"` // always sent: the SPA merges views
 	LimitedType  string          `json:"limited_type"`
 	AutoResume   bool            `json:"auto_resume"`
+	// The complete session record (DESIGN §34): origin "external" for a session
+	// ingested from a Claude Code transcript (read-only), its last line's time and the
+	// bytes its events take on the hub.
+	Origin  string `json:"origin,omitempty"`
+	EndedAt string `json:"ended_at,omitempty"`
+	Bytes   int64  `json:"bytes,omitempty"`
+	// Backend (chats, DESIGN §35): "claude" for a Claude Code chat, "light" for the
+	// hub's runner; Scope is the chat's knowledge scope.
+	Backend string `json:"backend,omitempty"`
+	Scope   *Scope `json:"scope,omitempty"`
 }
 
 func (h *Hub) sessionView(s *Session) apiSessionView {
 	v := apiSessionView{ID: s.ID, Kind: s.Kind, Title: s.Title, State: s.State, LastError: s.LastError, CreatedAt: s.CreatedAt,
-		ResumedBy: s.ResumedBy, ResumedFrom: s.ResumedFrom}
+		ResumedBy: s.ResumedBy, ResumedFrom: s.ResumedFrom, Origin: s.Origin, EndedAt: s.LastTS, Bytes: s.Bytes}
 	if s.IsChat() {
 		v.Model, v.System, v.Running, v.Online, v.Concierge = s.Model, s.System, h.runner.Running(s.ID), true, s.Concierge
+		if s.Kind == KindChat && !s.Concierge {
+			sc := h.store.SessionScope(s.ID)
+			v.Backend, v.Scope = BackendLight, &sc
+		}
 		return v
+	}
+	if s.Kind == KindClaudeChat {
+		sc := h.store.SessionScope(s.ID)
+		v.Backend, v.Scope = BackendClaude, &sc
 	}
 	v.Machine, v.MachineID, v.Online, v.CWD, v.Profile, v.MainModel, v.PermissionMode =
 		s.MachineName, s.MachineID, h.online(s.MachineID), s.CWD, s.ProfileName, s.MainModel, s.PermissionMode
 	v.Running = s.State == proto.StateRunning || s.State == proto.StateWaitingApproval
-	v.Models = h.sessionModels(s.ID).Short()
+	if s.Origin != OriginExternal { // a recorded session has its model in main_model
+		v.Models = h.sessionModels(s.ID).Short()
+	}
 	v.MadoAuto = h.madoAuto(s)
 	v.Resumable = canResume(s)
 	if p, err := h.store.Profile(s.ProfileName); err == nil {
@@ -257,6 +290,10 @@ func (h *Hub) apiCreateSession(w http.ResponseWriter, r *http.Request, ws *WebSe
 		System         string `json:"system"`
 		Title          string `json:"title"`
 		Concierge      bool   `json:"concierge"` // with kind chat: mado's concierge (DESIGN §20)
+		// Backend (kind chat, DESIGN §35): "claude" or "light" (the default for the
+		// API; the SPA's form preselects claude); Scope applies to both.
+		Backend string `json:"backend"`
+		Scope   Scope  `json:"scope"`
 	}
 	if !decodeBody(w, r, &q) {
 		return
@@ -264,11 +301,21 @@ func (h *Hub) apiCreateSession(w http.ResponseWriter, r *http.Request, ws *WebSe
 	var id string
 	var err error
 	switch q.Kind {
-	case KindChat:
-		if q.Concierge {
+	case KindChat, KindClaudeChat:
+		switch {
+		case q.Concierge:
 			id, err = h.newConciergeSession(ws, q.Title)
-		} else {
-			id, err = h.newChatSession(ws, q.Model, q.System, q.Title)
+		case q.Kind == KindClaudeChat || q.Backend == BackendClaude:
+			id, err = h.newClaudeChat(r.Context(), ws, claudeChatReq{Profile: q.Profile, Model: q.MainModel, Title: q.Title, Scope: q.Scope})
+		case q.Backend != "" && q.Backend != BackendLight:
+			err = userError(`backend must be "claude" or "light"`)
+		default:
+			if err = q.Scope.Normalize(); err == nil {
+				id, err = h.newChatSession(ws, q.Model, q.System, q.Title)
+			}
+			if err == nil {
+				err = h.store.SetSessionScope(id, q.Scope)
+			}
 		}
 	case KindCode, "":
 		req := newSessionReq{Project: q.CWD, Profile: q.Profile, Model: q.MainModel, Mode: q.PermissionMode, Title: q.Title}
@@ -297,6 +344,9 @@ func (h *Hub) apiSession(w http.ResponseWriter, r *http.Request, ws *WebSession)
 		return
 	}
 	out := map[string]any{"session": h.sessionView(s), "usage": h.store.SessionUsage(s.ID)}
+	if s.Kind == KindClaudeChat {
+		h.claudeChatDetail(s, ws, out) // DESIGN §35
+	}
 	if s.IsChat() {
 		out["month_usage"] = h.store.MonthUsage(ws.User.Sub, monthOf(time.Now()))
 		fs, _ := h.store.ReferencedSessionFiles(s.ID)
@@ -305,13 +355,8 @@ func (h *Hub) apiSession(w http.ResponseWriter, r *http.Request, ws *WebSession)
 			list = append(list, fileJSON(&f))
 		}
 		out["files"] = list
-		out["tools"] = h.chatTools()
+		out["tools"] = h.toolsFor(h.sessionToolCtx(s)).Names() // the registry (DESIGN §35)
 		if s.Concierge {
-			names := []string{toolListMachines, toolListProjects, toolInspectDir, toolListProfiles, toolPropose, toolSessionStatus}
-			if h.inbox != nil {
-				names = append(names, inbox.ChatToolNames...)
-			}
-			out["tools"] = names
 			out["spawned"] = h.spawnedViews(s)
 		}
 		if s.Kind == KindDigest {
@@ -324,6 +369,9 @@ func (h *Hub) apiSession(w http.ResponseWriter, r *http.Request, ws *WebSession)
 		}
 		pending, _ := h.store.PendingApprovals(s.ID)
 		out["pending_approvals"] = len(pending)
+		if s.Origin == OriginExternal {
+			out["summary"] = h.summary(s, true) // DESIGN §34.10
+		}
 		if h.autoSwitchable(s) {
 			out["auto"] = h.autoView(s)
 		}
@@ -340,6 +388,7 @@ func (h *Hub) apiPatchSession(w http.ResponseWriter, r *http.Request, ws *WebSes
 		Title *string `json:"title"`
 		Model *string `json:"model"` // chat only: the composer's model picker
 		Auto  *bool   `json:"auto"`  // router code sessions only: the policy switch (§18.1, §18.6)
+		Scope *Scope  `json:"scope"` // chats: the knowledge scope (DESIGN §35)
 	}
 	if !decodeBody(w, r, &q) {
 		return
@@ -364,6 +413,12 @@ func (h *Hub) apiPatchSession(w http.ResponseWriter, r *http.Request, ws *WebSes
 		}
 		h.store.Audit(ws.User.Sub, "session_auto", s.ID+" "+strconv.FormatBool(*q.Auto))
 		s.AutoPolicy = *q.Auto
+	}
+	if q.Scope != nil {
+		if err := h.setChatScope(r.Context(), ws, s, *q.Scope); err != nil {
+			apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "internal error"))
+			return
+		}
 	}
 	if q.Model != nil && *q.Model != s.Model {
 		if !s.IsChat() {
@@ -412,6 +467,7 @@ func (h *Hub) apiDeleteSession(w http.ResponseWriter, r *http.Request, ws *WebSe
 		apiError(w, http.StatusConflict, "stop the session first")
 		return
 	}
+	h.store.deleteSessionOpts(s.ID) // DESIGN §35
 	orphans, err := h.store.DeleteSession(s.ID)
 	if err != nil {
 		apiError(w, http.StatusInternalServerError, "internal error")
@@ -451,15 +507,37 @@ type apiBlock struct {
 	Origin   string `json:"origin,omitempty"`  // file: "generated" for a tool's image
 	PlanID   string `json:"plan_id,omitempty"` // plan: the concierge's plan card (DESIGN §20.3)
 	Plan     any    `json:"plan,omitempty"`    // plan: its current state
+	// record_type: a proposed record type card and its current state (DESIGN §29.5).
+	ProposalID string `json:"proposal_id,omitempty"`
+	Proposal   any    `json:"proposal,omitempty"`
+	// tool_approval: a chat tool's approval card and its current state (DESIGN §31).
+	ApprovalID string `json:"approval_id,omitempty"`
+	Approval   any    `json:"approval,omitempty"`
+	// Elided: the event's large bodies are previews; GET .../events/{seq} has them (§34.6).
+	Elided bool `json:"elided,omitempty"`
+	// Full: detail is cut; GET .../events/{seq}/body?part= pages the whole body (§34.10).
+	Full *apiFull `json:"full,omitempty"`
+}
+
+// apiFull points at a cut detail: the block's index in the event's render, the whole
+// length and the length shown, both in characters.
+type apiFull struct {
+	Part  int `json:"part"`
+	Chars int `json:"chars"`
+	Shown int `json:"shown"`
 }
 
 func blocksJSON(seq int64, raw []byte) []apiBlock {
 	bs := render.Blocks(raw)
 	out := make([]apiBlock, 0, len(bs))
-	for _, b := range bs {
+	for i, b := range bs {
 		a := apiBlock{Seq: seq, Kind: b.Kind, Label: b.Label, Text: b.Text, Detail: b.Detail, IsError: b.IsError,
 			Subagent: b.Subagent, Parent: b.Parent, ToolID: b.ToolID, Agent: b.Agent, Model: b.Model, Noise: b.Noise,
-			Delta: b.Delta, FileID: b.FileID, Mime: b.Mime, Origin: b.Origin, PlanID: b.PlanID}
+			Delta: b.Delta, FileID: b.FileID, Mime: b.Mime, Origin: b.Origin, PlanID: b.PlanID, ProposalID: b.ProposalID,
+			ApprovalID: b.ApprovalID}
+		if b.DetailChars > 0 {
+			a.Full = &apiFull{Part: i, Chars: b.DetailChars, Shown: render.MaxDetail}
+		}
 		if b.Kind == render.KindUser || b.Kind == render.KindAssistant || b.Kind == render.KindNote {
 			a.HTML = string(render.Markdown(b.Text))
 		}
@@ -469,8 +547,8 @@ func blocksJSON(seq int64, raw []byte) []apiBlock {
 }
 
 // eventJSON is the SSE form: the JSON list of one event's blocks, "" for none.
-func (h *Hub) eventJSON(seq int64, raw []byte) string {
-	bs := h.fillPlans(blocksJSON(seq, raw))
+func (h *Hub) eventJSON(sessionID string, seq int64, raw []byte) string {
+	bs := h.fillCards(sessionID, blocksJSON(seq, raw))
 	if len(bs) == 0 {
 		return ""
 	}
@@ -539,7 +617,7 @@ func (h *Hub) apiBlocks(w http.ResponseWriter, r *http.Request, ws *WebSession) 
 	// ?before=<seq> (DESIGN §17.14): the newest page before seq, empty or 0 for the end.
 	if q.Has("before") {
 		before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
-		evs, moreBefore, err := h.store.EventsBefore(s.ID, before, blocksPage)
+		evs, moreBefore, err := h.store.EventsBeforeLite(s.ID, before, blocksPage)
 		if err != nil {
 			apiError(w, http.StatusInternalServerError, "internal error")
 			return
@@ -547,7 +625,7 @@ func (h *Hub) apiBlocks(w http.ResponseWriter, r *http.Request, ws *WebSession) 
 		blocks := []apiBlock{}
 		var first, last int64
 		for _, e := range evs {
-			blocks = append(blocks, h.fillPlans(blocksJSON(e.Seq, e.Raw))...)
+			blocks = append(blocks, h.fillCards(s.ID, liteBlocks(e))...)
 		}
 		if len(evs) > 0 {
 			first, last = evs[0].Seq, evs[len(evs)-1].Seq
@@ -557,7 +635,7 @@ func (h *Hub) apiBlocks(w http.ResponseWriter, r *http.Request, ws *WebSession) 
 		return
 	}
 	after, _ := strconv.ParseInt(q.Get("after"), 10, 64)
-	evs, err := h.store.Events(s.ID, max(after, 0), blocksPage)
+	evs, err := h.store.EventsLite(s.ID, max(after, 0), blocksPage)
 	if err != nil {
 		apiError(w, http.StatusInternalServerError, "internal error")
 		return
@@ -565,7 +643,7 @@ func (h *Hub) apiBlocks(w http.ResponseWriter, r *http.Request, ws *WebSession) 
 	blocks := []apiBlock{}
 	last := after
 	for _, e := range evs {
-		blocks = append(blocks, h.fillPlans(blocksJSON(e.Seq, e.Raw))...)
+		blocks = append(blocks, h.fillCards(s.ID, liteBlocks(e))...)
 		last = e.Seq
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"blocks": blocks, "last": last, "more": len(evs) == blocksPage,
@@ -596,6 +674,14 @@ func (h *Hub) apiSend(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 	}
 	if s.Kind == KindDigest {
 		apiError(w, http.StatusBadRequest, "a digest session takes no messages")
+		return
+	}
+	if s.Kind == KindClaudeChat { // DESIGN §35
+		if err := h.claudeChatSend(r.Context(), ws, s, q.Text, q.FileIDs); err != nil {
+			apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "could not send"))
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]any{})
 		return
 	}
 	if s.IsChat() {
@@ -707,7 +793,7 @@ func (h *Hub) apiStop(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 // canResume: a stopped code session that still knows its claude conversation and has
 // not been continued already (the newest session of a chain is the one to resume).
 func canResume(s *Session) bool {
-	return !s.IsChat() && s.Kind != KindDigest && s.ClaudeSessionID != "" && s.ResumedBy == "" && (s.State == proto.StateExited || s.State == proto.StateDetached)
+	return !s.IsChat() && s.Kind != KindDigest && s.Origin != OriginExternal && s.ClaudeSessionID != "" && s.ResumedBy == "" && (s.State == proto.StateExited || s.State == proto.StateDetached)
 }
 
 // apiResume continues a stopped code session's conversation in a new session (new shim,
@@ -751,8 +837,13 @@ func (h *Hub) resumeSession(ctx context.Context, ws *WebSession, s *Session) (id
 	if o := h.liveConversation(s); o != "" {
 		return "", o, userError("this conversation is already running in another session")
 	}
-	id, err = h.newSession(ctx, ws, newSessionReq{MachineID: s.MachineID, Project: s.CWD, Profile: s.ProfileName,
-		Model: s.MainModel, Mode: s.PermissionMode, Title: s.Title, ResumeClaudeSessionID: s.ClaudeSessionID, ResumedFrom: s.ID})
+	if s.Kind == KindClaudeChat { // on its machine, with its scope (DESIGN §35)
+		id, err = h.newClaudeChat(ctx, ws, claudeChatReq{Profile: s.ProfileName, Model: s.MainModel, Title: s.Title,
+			Scope: h.store.SessionScope(s.ID), ResumeClaudeSessionID: s.ClaudeSessionID, ResumedFrom: s.ID, MachineID: s.MachineID})
+	} else {
+		id, err = h.newSession(ctx, ws, newSessionReq{MachineID: s.MachineID, Project: s.CWD, Profile: s.ProfileName,
+			Model: s.MainModel, Mode: s.PermissionMode, Title: s.Title, ResumeClaudeSessionID: s.ClaudeSessionID, ResumedFrom: s.ID})
+	}
 	if err != nil {
 		return "", "", err
 	}

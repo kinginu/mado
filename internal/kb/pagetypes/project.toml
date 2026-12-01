@@ -1,0 +1,61 @@
+name = "project"
+title = "計画"
+description = "A project note: why, what is in and out, what must hold, the designs considered, risks, milestones and progress."
+properties = ["状態", "期間"]
+
+[roles]
+scope = "範囲"
+requirements = "要件"
+design = "設計案"
+risks = "リスク"
+milestones = "マイルストーン"
+progress = "進捗"
+references = "参照"
+
+[[skeleton]]
+role = "summary"
+required = true
+lead = true
+
+[[skeleton]]
+role = "checkpoints"
+required = true
+lead = true
+
+[[skeleton]]
+role = "goal"
+required = true
+nest = ["part", "example"]
+
+[[skeleton]]
+role = "scope"
+nest = ["part", "example"]
+hint = "what is in and what is out"
+
+[[skeleton]]
+role = "requirements"
+nest = ["part", "example"]
+hint = "requirements or guarantees the result must meet, one list item or part each"
+
+[[skeleton]]
+role = "design"
+repeat = true
+nest = ["part", "example"]
+hint = "one part section per alternative when several designs compete"
+
+[[skeleton]]
+role = "risks"
+nest = ["part", "example"]
+
+[[skeleton]]
+role = "milestones"
+nest = ["part"]
+
+[[skeleton]]
+role = "progress"
+nest = ["part"]
+
+[[skeleton]]
+role = "references"
+cites = true
+hint = "links to pages and items, typed references (issues, PRs, papers, sessions)"

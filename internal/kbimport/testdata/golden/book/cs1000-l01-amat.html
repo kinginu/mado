@@ -1,0 +1,51 @@
+<article data-type="note" data-item="cs1000-l01-amat">
+<header>
+  <h1>平均アクセス時間</h1>
+  <dl>
+    <dt>章</dt><dd>1</dd>
+  </dl>
+</header>
+
+<section id="summary" data-role="summary">
+  <h2>概要</h2>
+  <p>平均アクセス時間は次の式で表す（式）．</p>
+</section>
+
+<section id="amat-def" data-role="part">
+  <h2>定義</h2>
+  <p>平均アクセス時間は次の式で表す（<a href="#amat-def">式</a>）．</p>
+  <aside data-kind="tip"><p>ヒット時間は 1 ns 程度である．</p></aside>
+  <div class="math">{\mathrm{AMAT}} = t_h + {m_{1}} \times t_p</div>
+  <p>ヒット率は 0.95，帯域は 25.6 GB/s とする．</p>
+
+  <section id="ex-amat" data-role="example">
+    <h3>例</h3>
+    <p><strong>AMAT の計算</strong></p>
+    <p>ヒット時間 1 サイクル，ミス率 5 %，ミスペナルティ 20 サイクルなら<span class="math">{\mathrm{AMAT}} = 1 + 0.05 \times 20 = 2</span> サイクルである．</p>
+  </section>
+</section>
+
+<section id="measure" data-role="part">
+  <h2>測定</h2>
+  <p><a href="page:cs1000-l01-locality">「局所性」</a> の考え方を使って測る．「ミス」の種類を<a href="#measure">表（ミスの 3 分類）</a>に示す．</p>
+  <aside data-kind="caution"><p>測定には <code>perf</code> を使う．</p></aside>
+  <table><caption>ミスの 3 分類．</caption><thead><tr><th scope="col">分類</th><th scope="col">原因</th><th scope="col">対策</th></tr></thead><tbody><tr><td>初期参照</td><td>初めてのアクセス</td><td>プリフェッチ</td></tr><tr><td>容量</td><td>キャッシュが小さい</td><td></td></tr><tr><td>競合</td><td>同じセット</td><td>連想度を上げる</td></tr></tbody></table>
+  <dl><dt>ヒット</dt><dd>要求したブロックがある．</dd><dt>ミス</dt><dd>要求したブロックがない．<ul><li>下位の記憶から読む．</li></ul></dd></dl>
+  <p><strong>コード</strong>　配列の走査．</p>
+  <pre><code data-lang="c">for (int i = 0; i &lt; n; i++)
+    sum += a[i];</code></pre>
+  <p><strong>図</strong>　記憶階層．上ほど速く小さい．（図は取り込まれていない）</p><p>記憶階層．上ほど速く小さい． この図 は記憶階層を示す．</p>
+  <p><a href="#measure">図（記憶階層）</a> は記憶階層を示す．</p>
+  <aside data-kind="note"><p>詳しくは example.org/memory<a href="#sources">[1]</a> を参照．</p></aside>
+  <p><strong>注意点</strong></p>
+  <aside data-kind="note"><p><strong>注</strong>　ミス率は<em>プログラム</em>によって大きく変わる．</p></aside>
+  <aside data-kind="note"><p><strong>要点 — まとめ</strong>　AMAT はヒット時間とミス率とミスペナルティで決まる．ミス率を下げるには局所性を活かす．</p></aside>
+</section>
+
+<section id="sources" data-role="sources">
+  <h2>出典</h2>
+  <ul>
+    <li><cite data-kind="web" data-ref="https://example.org/memory">example.org/memory</cite></li>
+  </ul>
+</section>
+</article>

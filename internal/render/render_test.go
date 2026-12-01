@@ -182,3 +182,24 @@ func TestPlanAndNoteBlocks(t *testing.T) {
 		t.Fatalf("note %+v", bs)
 	}
 }
+
+// A detail past the cap is cut with its whole length noted; BlocksUncut keeps it whole
+// in the same order, and short details are untouched.
+func TestDetailCapAndUncut(t *testing.T) {
+	long := strings.Repeat("漢字🙂", 3000) // 9000 runes
+	raw := []byte(`{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"short"},` +
+		`{"type":"thinking","thinking":"` + long + `"},{"type":"tool_use","id":"t","name":"Bash","input":{"command":"ls"}}]}}`)
+	cut, whole := Blocks(raw), BlocksUncut(raw)
+	if len(cut) != 3 || len(whole) != 3 {
+		t.Fatalf("blocks %d %d", len(cut), len(whole))
+	}
+	if cut[0].DetailChars != 0 || cut[0].Detail != "short" || cut[2].DetailChars != 0 {
+		t.Fatalf("short details %+v %+v", cut[0], cut[2])
+	}
+	if cut[1].DetailChars != 9000 || cut[1].Detail != string([]rune(long)[:MaxDetail])+"…" {
+		t.Fatalf("cut detail: %d chars", cut[1].DetailChars)
+	}
+	if whole[1].Detail != long || whole[1].DetailChars != 0 || whole[2].Detail != cut[2].Detail {
+		t.Fatal("uncut blocks differ")
+	}
+}

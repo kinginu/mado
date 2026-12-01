@@ -1,0 +1,10 @@
+% !TEX program = lualatex
+\documentclass[ja]{lnotes}
+\addbibresource{\subfix{../references.bib}}
+\addbibresource{\subfix{../bib/01-caches.bib}}
+\title{Test Architecture}
+\subtitle{講義ノート}
+\coursecode{CS 1000}
+\begin{document}
+\IfFileExists{lessons/01-caches.tex}{\subfile{lessons/01-caches}}{}
+\end{document}

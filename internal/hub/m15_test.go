@@ -394,18 +394,23 @@ func TestTasksAPI(t *testing.T) {
 	}
 }
 
+// waitDigestState waits for the digest goroutine, not the stored state: the row is final
+// before the audit and the release of the owner's running flag.
 func waitDigestState(t *testing.T, x *inboxHub, id int64) apiDigest {
 	t.Helper()
-	for i := 0; i < 300; i++ {
-		var d apiDigest
-		x.getJSON(t, fmt.Sprintf("/api/inbox/digests/%d", id), &d)
-		if d.Digest != nil && d.State != "running" {
-			return d
-		}
-		time.Sleep(20 * time.Millisecond)
+	finished := make(chan struct{})
+	go func() { x.h.inbox.digest.Wait(); close(finished) }()
+	select {
+	case <-finished:
+	case <-time.After(15 * time.Second):
+		t.Fatal("digest still running")
 	}
-	t.Fatal("digest still running")
-	return apiDigest{}
+	var d apiDigest
+	x.getJSON(t, fmt.Sprintf("/api/inbox/digests/%d", id), &d)
+	if d.Digest == nil || d.State == "running" {
+		t.Fatalf("digest %d after its run: %+v", id, d.Digest)
+	}
+	return d
 }
 
 func errorStream(msg string) string {

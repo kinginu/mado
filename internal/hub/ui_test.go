@@ -89,7 +89,7 @@ func TestUIModulesHaveNoBareImports(t *testing.T) {
 			if !strings.HasPrefix(m[1], "./") && !strings.HasPrefix(m[1], "../") {
 				t.Errorf("%s imports %q", p, m[1])
 			}
-			if !strings.HasSuffix(m[1], ".js") {
+			if !strings.HasSuffix(m[1], ".js") && !strings.HasSuffix(m[1], ".mjs") {
 				t.Errorf("%s imports %q without .js", p, m[1])
 			}
 		}

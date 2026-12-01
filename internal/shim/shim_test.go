@@ -253,16 +253,25 @@ func TestShimEndToEndWithFakeClaude(t *testing.T) {
 	// The updated input (DESIGN §21.1) reaches claude in place of its own.
 	d.lc.Write(proto.Local{T: proto.LApprovalResponse, RequestID: req.RequestID, Decision: proto.DecisionAllow,
 		UpdatedInput: json.RawMessage(`{"file_path":"/x/answered.txt"}`)})
-	got = append(got, d.until("result", func(m proto.Local) bool { return m.T == proto.LEvent && rawType(m) == "result" })...)
-	updatedSeen := false
+	// The fake reports the updated input on stderr, a separate pipe with no ordering
+	// against stdout, so it may be spooled after the result: wait for both, and for idle.
+	resultSeen, updatedSeen, idleSeen := false, false, false
+	got = append(got, d.until("result, updated input and idle", func(m proto.Local) bool {
+		switch {
+		case m.T == proto.LEvent && rawType(m) == "result":
+			resultSeen = true
+		case m.T == proto.LEvent && strings.Contains(string(m.Raw), `updatedInput {\"file_path\":\"/x/answered.txt\"}`):
+			updatedSeen = true
+		case m.T == proto.LState && m.State == proto.StateIdle && resultSeen:
+			idleSeen = true
+		}
+		return resultSeen && updatedSeen && idleSeen
+	})...)
 	var types []string
 	var claudeSID string
 	for _, m := range got {
 		if m.T == proto.LEvent && rawType(m) != "mado_stderr" {
 			types = append(types, rawType(m))
-		}
-		if m.T == proto.LEvent && strings.Contains(string(m.Raw), `updatedInput {\"file_path\":\"/x/answered.txt\"}`) {
-			updatedSeen = true
 		}
 		if m.T == proto.LState && m.ClaudeSessionID != "" {
 			claudeSID = m.ClaudeSessionID
@@ -271,13 +280,9 @@ func TestShimEndToEndWithFakeClaude(t *testing.T) {
 	if strings.Join(types, ",") != "user,system,assistant,user,rate_limit_event,assistant,result" {
 		t.Fatalf("event order: %v", types)
 	}
-	if !updatedSeen {
-		t.Errorf("the updated input did not reach claude: %+v", got)
-	}
 	if claudeSID != "ef4d08a3-0fb3-45bf-927f-28034415014c" {
 		t.Errorf("claude session id not tracked: %q", claudeSID)
 	}
-	d.until("idle after result", func(m proto.Local) bool { return m.T == proto.LState && m.State == proto.StateIdle })
 
 	// Turn 2: denied; the deny message must reach claude.
 	d.lc.Write(proto.Local{T: proto.LUserMessage, Text: "again"})
@@ -608,4 +613,66 @@ func sockDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(d) })
 	return d
+}
+
+// A tool call whose daemon connections all close is answered at once with an error
+// that says the outcome is unknown; a late answer through a new daemon is ignored.
+func TestToolCallFailsWhenDaemonLeaves(t *testing.T) {
+	dir := sockDir(t)
+	sid := proto.NewID()
+	d, cancel, done := startCat(t, Config{SessionID: sid, RuntimeDir: dir})
+	defer func() { cancel(nil); <-done }()
+	sock := SockPath(dir, sid)
+	d2 := dialDaemon(t, sock, 0)
+	d2.until("state", func(m proto.Local) bool { return m.T == proto.LState })
+	type answer struct {
+		text  string
+		isErr bool
+		after time.Duration
+	}
+	got := make(chan answer, 1)
+	go func() {
+		start := time.Now()
+		text, isErr := approve.SocketToolCaller(sock, time.Minute)(context.Background(), "record_add", json.RawMessage(`{}`))
+		got <- answer{text, isErr, time.Since(start)}
+	}()
+	frames := d.until("tool_call", func(m proto.Local) bool { return m.T == proto.LToolCall })
+	call := frames[len(frames)-1]
+	d2.until("tool_call", func(m proto.Local) bool { return m.T == proto.LToolCall })
+
+	// One of the two connections that carry the call goes away: the other may answer.
+	d.c.Close()
+	select {
+	case a := <-got:
+		t.Fatalf("answered while a daemon still carries the call: %+v", a)
+	case <-time.After(300 * time.Millisecond):
+	}
+	d2.c.Close()
+	select {
+	case a := <-got:
+		if !a.isErr || a.text != ErrDaemonLost || a.after > 5*time.Second {
+			t.Fatalf("answer %+v", a)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call was not failed when its daemon left")
+	}
+
+	// The real answer arriving later through a reattached daemon changes nothing.
+	d3 := dialDaemon(t, sock, 0)
+	d3.lc.Write(proto.Local{T: proto.LToolResult, CallID: call.CallID, Text: "late", Raw: json.RawMessage(`{"type":"system","subtype":"mado_approval"}`)})
+	for _, m := range d3.drain() {
+		if m.T == proto.LEvent && strings.Contains(string(m.Raw), "mado_approval") {
+			t.Fatalf("late card stored: %s", m.Raw)
+		}
+	}
+	// The session still relays new calls.
+	go func() {
+		text, isErr := approve.SocketToolCaller(sock, 5*time.Second)(context.Background(), "web_search", nil)
+		got <- answer{text: text, isErr: isErr}
+	}()
+	frames = d3.until("tool_call", func(m proto.Local) bool { return m.T == proto.LToolCall })
+	d3.lc.Write(proto.Local{T: proto.LToolResult, CallID: frames[len(frames)-1].CallID, Text: "ok"})
+	if a := <-got; a.text != "ok" || a.isErr {
+		t.Fatalf("next call %+v", a)
+	}
 }

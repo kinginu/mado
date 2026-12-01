@@ -183,7 +183,7 @@ func TestConciergePlanFlow(t *testing.T) {
 	for _, tl := range r0["tools"].([]any) {
 		names = append(names, tl.(map[string]any)["name"].(string))
 	}
-	if strings.Join(names, ",") != "list_machines,list_projects,inspect_dir,list_profiles,propose,session_status" {
+	if strings.Join(names, ",") != "inspect_dir,list_machines,list_profiles,list_projects,propose,session_status" { // sorted by the registry
 		t.Errorf("tools %v", names)
 	}
 	if u := lastUserText(x.llm.req(1)); !strings.Contains(u, `\"name\":\"box\"`) || !strings.Contains(u, "/proj") {

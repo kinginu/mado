@@ -25,5 +25,36 @@
     "sonnet",
     "--append-system-prompt",
     "You are mado's inbox summarizer."
+  ],
+  "hub_tools": [
+    {
+      "name": "propose_task",
+      "description": "Propose a task for the user's todo list, derived from inbox items. The task is stored as a proposal that the user accepts or dismisses; it does nothing else.",
+      "input_schema": {
+        "properties": {
+          "body": {
+            "description": "One line: why, and what the item asks for.",
+            "type": "string"
+          },
+          "item_ids": {
+            "description": "The ids of the items the task comes from (the numbers in [#…]).",
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Short imperative title, e.g. \"Review PR #42 in o/r\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "item_ids"
+        ],
+        "type": "object"
+      },
+      "timeout_ms": 15000
+    }
   ]
 }

@@ -46,6 +46,8 @@ func init() {
 		sum.Write([]byte(n + "\x00"))
 		sum.Write(b)
 	}
+	// the widget host is served from Go but cached under the UI version (?v=), so it counts
+	sum.Write([]byte(kbWidgetHostCSP + kbWidgetHostHTML))
 	uiVersion = hex.EncodeToString(sum.Sum(nil))[:12]
 	shell, err := fs.ReadFile(uiFiles, "index.html")
 	if err != nil {
@@ -56,7 +58,8 @@ func init() {
 
 // shellRoutes are the SPA's pages (ui/app.js routes the same list).
 var shellRoutes = []string{"GET /{$}", "GET /s/{id}", "GET /new", "GET /usage", "GET /settings", "GET /admin/users",
-	"GET /profiles", "GET /history", "GET /history/{id}", "GET /audit", "GET /admin/enroll", "GET /admin/machines", "GET /inbox"}
+	"GET /profiles", "GET /history", "GET /history/{id}", "GET /audit", "GET /admin/enroll", "GET /admin/machines", "GET /inbox",
+	"GET /sessions", "GET /machines/{name}"} // DESIGN §34.11
 
 func (h *Hub) uiRoutes(mux *http.ServeMux) {
 	for _, p := range shellRoutes {
@@ -65,7 +68,7 @@ func (h *Hub) uiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ui/{ver}/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		p := r.PathValue("path")
 		b, err := fs.ReadFile(uiFiles, p) // a directory or a missing file is an error
-		if p == "index.html" || err != nil {
+		if isShellFile(p) || err != nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -82,5 +85,6 @@ func (h *Hub) uiRoutes(mux *http.ServeMux) {
 func (h *Hub) handleShell(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Mado-Shell", uiVersion) // the service worker stores only this page
 	_, _ = w.Write(uiShell)
 }

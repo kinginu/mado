@@ -9,15 +9,19 @@ import { openStream } from "../sse.js";
 import { Transcript, PathContext } from "../components/transcript.js";
 import { Composer } from "../components/composer.js";
 import { Panel } from "../components/panel.js";
+import { mergeApproval } from "../components/toolapproval.js";
 import { toast } from "../components/toast.js";
 import { IconInfo, IconMenu, IconPanel } from "../components/icons.js";
 import { baseState, cx, fmtClock, fmtUntil, tzName, windowName } from "../util.js";
+import { BodyContext, ExpandContext, ExternalNotice, isExternal, replaceSeq } from "../components/sessionrecord.js";
+import { PinSession } from "../kb/offline_ui.js"; // the transcript kept for offline reading (DESIGN §33.22)
 
 const runningStates = new Set(["running", "waiting_approval"]);
 
 export function SessionView({ id, app }) {
   const [s, setS] = useState(null);
   const [detail, setDetail] = useState(null);
+  const [digest, setDigest] = useState(/** @type {any} */ (null));
   const [models, setModels] = useState(null);
   const [blocks, setBlocks] = useState([]);
   const [approvals, setApprovals] = useState([]);
@@ -34,6 +38,10 @@ export function SessionView({ id, app }) {
   const [moreBefore, setMoreBefore] = useState(false);
   const [earlier, setEarlier] = useState(false); // a "Load earlier" request is running
   const [plans, setPlans] = useState({}); // concierge plan id -> its latest state (SSE "plan")
+  const [proposals, setProposals] = useState({}); // record type proposal id -> its latest state (SSE "record_type")
+  const [toolApprovals, setToolApprovals] = useState({}); // approval id -> its latest state (SSE "tool_approval")
+  const [grants, setGrants] = useState(/** @type {any[]} */ ([]));
+  const focused = useRef(""); // the card a notification opened, scrolled to once
   const [restart, setRestart] = useState(false); // a mode change waits for a restart (DESIGN §25.3)
   const last = useRef(0);
   const scroller = useRef(null);
@@ -70,21 +78,26 @@ export function SessionView({ id, app }) {
   useEffect(() => {
     let close = () => {};
     let cancelled = false;
-    setS(null); setDetail(null); setModels(null); setBlocks([]); setApprovals([]); setDrafts({});
+    setS(null); setDetail(null); setDigest(null); setModels(null); setBlocks([]); setApprovals([]); setDrafts({});
     setLoaded(false); setMissing(false); setRenaming(false);
-    setFirst(0); setMoreBefore(false); setEarlier(false); setPlans({}); setRestart(false);
+    setFirst(0); setMoreBefore(false); setEarlier(false); setPlans({}); setRestart(false); setToolApprovals({}); setGrants([]);
+    focused.current = "";
     last.current = 0;
     atBottom.current = true;
     anchor.current = null;
     busy.current = false;
     gen.current++;
+    // A deep link /s/{id}?seq=N (DESIGN §34.10) loads the page that holds event N.
+    const target = Number(new URLSearchParams(location.search).get("seq")) || 0;
     (async () => {
       const [d, r] = await Promise.all([
         loadDetail(),
-        get(`/api/sessions/${id}/blocks?before=0`).catch((e) => { if (e.status !== 404) toast(e.message); return null; }),
+        get(`/api/sessions/${id}/blocks?before=${target > 0 ? target + 200 : 0}`).catch((e) => { if (e.status !== 404) toast(e.message); return null; }),
       ]);
       if (!d || cancelled) return;
       if (d.session.kind === "chat") get("/api/chat/models").then((r) => setChatModels(r.models || []), () => {});
+      if (d.session.kind === "chat" || d.session.kind === "claude_chat") loadGrants(); // DESIGN §31.10, §35
+      loadDigest(d.session);
       if (r) {
         last.current = r.last;
         setBlocks(r.blocks);
@@ -129,6 +142,13 @@ export function SessionView({ id, app }) {
         models: (m) => setModels(m),
         // The session's view changed on the hub (mode, rate limit; DESIGN §25.3, §26.1).
         session: (v) => { setS((x) => x && { ...x, ...v }); loadDetail(); },
+        record_type: (p) => setProposals((ps) => ({ ...ps, [p.id]: p })),
+        // A chat tool's approval changed (DESIGN §31.10).
+        tool_approval: (a) => {
+          setToolApprovals((m) => mergeApproval(m, a));
+          if (a.scope && a.scope !== "once") loadGrants();
+          if (app.refreshApprovals) app.refreshApprovals();
+        },
         plan: (p) => {
           setPlans((ps) => ({ ...ps, [p.id]: p }));
           if (p.state === "done" || p.state === "failed") { loadDetail(); app.refreshSessions(); }
@@ -137,6 +157,44 @@ export function SessionView({ id, app }) {
     })();
     return () => { cancelled = true; close(); };
   }, [id]);
+
+  // The session's grants (DESIGN §31.10), for the panel.
+  const loadGrants = useCallback(() => {
+    get(`/api/sessions/${id}/grants`).then((r) => setGrants(r.grants || []), () => {});
+  }, [id]);
+  const revokeGrant = useCallback(async (/** @type {string} */ gid) => {
+    try {
+      await api("DELETE", `/api/sessions/${id}/grants/${encodeURIComponent(gid)}`);
+      toast("Grant revoked: the next call asks again", "info");
+    } catch (e) { toast(/** @type {any} */ (e).message); }
+    loadGrants();
+  }, [id]);
+  const onToolApproval = useCallback((/** @type {any} */ a) => {
+    setToolApprovals((m) => mergeApproval(m, a));
+    if (a.scope && a.scope !== "once") loadGrants();
+    if (app.refreshApprovals) app.refreshApprovals();
+  }, [loadGrants]);
+
+  // A notification or the pending list opens /s/{id}?approval=… (or ?plan=…): bring
+  // that card into view once it is loaded.
+  useEffect(() => {
+    if (!loaded) return;
+    const q = new URLSearchParams(location.search);
+    const target = q.get("approval") ? "approval-" + q.get("approval") : q.get("plan") ? "plan-" + q.get("plan")
+      : q.get("seq") ? "seq-" + q.get("seq") : "";
+    if (!target || focused.current === target) return;
+    let el = target.startsWith("seq-") ? seqElement(Number(q.get("seq"))) : document.getElementById(target);
+    if (!el) return;
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      if (p.tagName === "DETAILS" && !(/** @type {HTMLDetailsElement} */ (p)).open) (/** @type {HTMLDetailsElement} */ (p)).open = true;
+    }
+    focused.current = target;
+    atBottom.current = false;
+    el.scrollIntoView({ block: "center" });
+    el.classList.add("flash");
+    setTimeout(() => el.classList.remove("flash"), 1600);
+    history.replaceState(null, "", location.pathname);
+  }, [loaded, blocks]);
 
   // The page before the oldest loaded seq, prepended with the viewport kept in place.
   const loadEarlier = useCallback(async () => {
@@ -185,6 +243,14 @@ export function SessionView({ id, app }) {
     : approvals), [approvals, moreBefore, first]);
 
   const onPlan = useCallback((p) => setPlans((ps) => ({ ...ps, [p.id]: p })), []);
+  // "Show full" (DESIGN §34.6): one event's original bodies replace its previews.
+  const expand = useCallback(async (/** @type {number} */ seq) => {
+    try {
+      const r = await get(`/api/sessions/${id}/events/${seq}`);
+      setBlocks((xs) => replaceSeq(xs, seq, r.blocks));
+    } catch (e) { toast(/** @type {any} */ (e).message); }
+  }, [id]);
+  const onProposal = useCallback((p) => setProposals((ps) => ({ ...ps, [p.id]: p })), []);
 
   const onDecided = useCallback((a) => {
     setApprovals((xs) => xs.map((x) => (x.request_id === a.request_id ? { ...a, afterSeq: x.afterSeq } : x)));
@@ -211,8 +277,24 @@ export function SessionView({ id, app }) {
       if (e.data && e.data.id) app.navigate("/s/" + e.data.id);
     }
   };
+  // Chat digests of this session (DESIGN §29.10), for the panel's "Summarise now".
+  const loadDigest = (/** @type {any} */ ses) => {
+    if (!app.me || !app.me.records || ses.concierge || !["chat", "code", "claude_chat"].includes(ses.kind)) return;
+    get(`/api/sessions/${id}/digests`).then(setDigest, () => setDigest(null));
+  };
   const actions = {
     rename: () => setRenaming(true),
+    digest: async () => {
+      try {
+        const r = await api("POST", `/api/sessions/${id}/digest`);
+        toast(r && r.queued ? "Summarising this session; the digest appears on its day" : "Nothing new to summarise", "info");
+      } catch (e) {
+        if (e.status === 409) toast("A summary of this session is already queued or running", "info");
+        else if (e.status === 402) toast("Not summarised: " + e.message);
+        else toast(e.message);
+      }
+      if (s) loadDigest(s);
+    },
     interrupt,
     stop: async () => {
       try { await api("POST", `/api/sessions/${id}/stop`); toast("stop sent", "info"); } catch (e) { toast(e.message); }
@@ -305,7 +387,8 @@ export function SessionView({ id, app }) {
   const pending = approvals.filter((a) => a.state === "pending");
   const noiseToggle = html`<label class="noise-toggle" title="Show hidden diagnostics such as [claude-code:unrecognized_model] and auto-allowed approvals">
     <input type="checkbox" checked=${showNoise} onChange=${(e) => setShowNoise(e.currentTarget.checked)} /> diagnostics</label>`;
-  const isChat = s && s.kind === "chat";
+  const isChat = s && (s.kind === "chat" || s.kind === "claude_chat"); // both take files (DESIGN §35)
+  const unrecorded = s && s.scope && s.scope.mode === "unrecorded";
 
   const dragProps = isChat ? {
     onDragOver: (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); setDragging(true); } },
@@ -320,35 +403,57 @@ export function SessionView({ id, app }) {
   return html`
     <div class=${cx("main", dragging && "dragging")} ...${dragProps}>
       <${TopBar} app=${app} title=${s ? s.title || "Untitled" : ""} renaming=${renaming} onRename=${saveTitle}
-        onStartRename=${() => setRenaming(true)} state=${s && s.state} connected=${connected}
-        extra=${noiseToggle} />
+        onStartRename=${() => setRenaming(true)} state=${s && (isExternal(s) ? "recorded" : s.state)} connected=${connected}
+        extra=${html`${app.me && app.me.kb && s && html`<${PinSession} id=${s.id} />`}${noiseToggle}`} />
       <div class="scroller" ref=${scroller} onScroll=${onScroll}>
         ${s && s.resumed_by && html`<div class="notice continued">
           This session continues in <a href=${"/s/" + s.resumed_by}>a newer session</a>.
           <button type="button" class="secondary" onClick=${openLatest}>Open latest</button></div>`}
         ${s && s.limited_until > 0 && html`<${LimitBanner} s=${s} setAutoResume=${actions.setAutoResume} />`}
+        ${unrecorded && html`<div class="notice unrecorded-note" role="note">Unrecorded chat: no digest, no knowledge tools,
+          and other chats cannot search it.</div>`}
         ${!loaded && html`<div class="muted loading">Loading…</div>`}
         ${loaded && moreBefore && html`<div class="load-earlier">
           <button type="button" class="secondary" disabled=${earlier} onClick=${loadEarlier}>${earlier ? "Loading…" : "Load earlier"}</button></div>`}
         ${loaded && blocks.length === 0 && !Object.keys(drafts).length && html`<div class="empty-state small muted">
           ${s && s.concierge ? "Tell mado what you want to start: the machine, the project, the goal. It looks around, then proposes a plan for you to approve."
+            : s && s.kind === "claude_chat" ? "Say something to start. This chat runs on Claude Code on " + s.machine + "."
             : isChat ? "Say something to start." : "The session is ready. Messages go to claude on " + (s ? s.machine : "the machine") + "."}</div>`}
-        <${PathContext.Provider} value=${s && s.kind !== "chat" && s.machine_id ? fileView.open : null}>
+        <${PathContext.Provider} value=${s && !isChat && s.machine_id ? fileView.open : null}>
+        <${ExpandContext.Provider} value=${expand}>
+        <${BodyContext.Provider} value=${id}>
         <${Transcript} sessionID=${id} blocks=${blocks} approvals=${shown} drafts=${drafts}
-          running=${running} showNoise=${showNoise} onDecided=${onDecided} plans=${plans} onPlan=${onPlan} />
+          running=${running} showNoise=${showNoise} onDecided=${onDecided} plans=${plans} onPlan=${onPlan}
+            proposals=${proposals} onProposal=${onProposal} toolApprovals=${toolApprovals} onToolApproval=${onToolApproval} />
+        <//>
+        <//>
         <//>
       </div>
       <div class="composer-wrap">
-        ${s && s.kind === "digest" ? html`<div class="notice digest-note">An inbox digest run; it takes no messages.
+        ${isExternal(s) ? html`<${ExternalNotice} s=${s} />`
+          : s && s.kind === "digest" ? html`<div class="notice digest-note">An inbox digest run; it takes no messages.
             <a href="/inbox?tab=digests">Inbox → Digests</a>
             ${running && html`<button type="button" class="secondary" onClick=${interrupt}>Stop</button>`}</div>`
           : s && html`<${Composer} s=${s} chatModels=${chatModels} running=${running} onSent=${onSent}
           onInterrupt=${interrupt} onModel=${onModel} dropFiles=${drop} clearDrop=${() => setDrop(null)} />`}
       </div>
     </div>
-    <${Panel} s=${s} detail=${detail} models=${models} pending=${pending} actions=${actions} restart=${restart}
+    <${Panel} s=${s} detail=${detail} digest=${digest} models=${models} pending=${pending} actions=${actions} restart=${restart}
       onDecided=${onDecided} onClose=${() => app.setSheet(false)} noise=${noiseToggle} currency=${app.me.currency}
-      file=${fileView.file} />`;
+      file=${fileView.file} grants=${grants} onRevoke=${revokeGrant} records=${app.me.records}
+      onScope=${(/** @type {any} */ v) => { setS((x) => x && { ...x, ...v }); app.refreshSessions(); loadDetail(); }} />`;
+}
+
+/** The first rendered block at or after seq (a deep link's target). */
+function seqElement(/** @type {number} */ seq) {
+  let best = null;
+  let bestSeq = Infinity;
+  document.querySelectorAll(".log [class*='seq-'], .log [data-seq]").forEach((el) => {
+    const m = /(?:^|\s)seq-(\d+)/.exec(el.className) || [null, el.getAttribute("data-seq")];
+    const n = Number(m[1]);
+    if (n >= seq && n < bestSeq) { best = el; bestSeq = n; }
+  });
+  return /** @type {HTMLElement|null} */ (best);
 }
 
 /**

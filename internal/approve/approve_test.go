@@ -144,7 +144,7 @@ func TestServeHubTools(t *testing.T) {
 	if r2["isError"] != false || r2["content"].([]any)[0].(map[string]any)["text"] != "1. Sea otter" {
 		t.Errorf("web_search %v", r2)
 	}
-	if byID["3"]["error"] == nil {
+	if r3, _ := byID["3"]["result"].(map[string]any); r3 == nil || r3["isError"] != true {
 		t.Errorf("generate_image was callable: %v", byID["3"])
 	}
 	if r4 := byID["4"]["result"].(map[string]any); r4["isError"] != true {

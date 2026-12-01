@@ -1,5 +1,6 @@
-// /new (and /): three tabs. Chat: model and an optional system prompt (and first
-// message). Code: machine, a project from the machine's reported roots, profile and
+// /new (and /): three tabs. Chat: the backend, its model or profile, the knowledge
+// scope (DESIGN §35; views/newchat.js) and an optional first
+// message. Code: machine, a project from the machine's reported roots, profile and
 // main model (the profile's alias and role tables read-only, DESIGN §15), permission
 // mode. Plan: the concierge (DESIGN §20), an optional first message. On success the
 // app navigates to /s/{id}.
@@ -8,6 +9,7 @@ import { api, get } from "../api.js";
 import { toast } from "../components/toast.js";
 import { TopBar } from "./session.js";
 import { cx } from "../util.js";
+import { ChatForm } from "./newchat.js";
 
 const modeHelp = {
   default: "ask me",
@@ -19,55 +21,6 @@ const modeHelp = {
 function modeLabel(mode, profile) {
   if (mode === "auto" && profile && profile.kind === "router") return "auto (mado decides): edits pass, mado's rules and classifier decide the rest";
   return modeHelp[mode] ? `${mode} (${modeHelp[mode]})` : mode;
-}
-
-function ChatForm({ app }) {
-  const [models, setModels] = useState(null);
-  const [model, setModel] = useState("");
-  const [system, setSystem] = useState("");
-  const [first, setFirst] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    get("/api/chat/models").then((r) => {
-      setModels(r.models || []);
-      const d = (r.models || []).find((m) => m.default) || (r.models || [])[0];
-      if (d) setModel(d.name);
-    }, (e) => toast(e.message));
-  }, []);
-  const submit = async (e) => {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      const r = await api("POST", "/api/sessions", { kind: "chat", model, system });
-      if (first.trim()) {
-        try { await api("POST", `/api/sessions/${r.id}/send`, { text: first }); } catch (err) { toast(err.message); }
-      }
-      app.refreshSessions();
-      app.navigate("/s/" + r.id);
-    } catch (err) {
-      toast(err.message);
-      setBusy(false);
-    }
-  };
-  if (!models) return html`<div class="muted">Loading…</div>`;
-  if (!models.length) return html`<p class="muted">No chat models are configured on this hub.</p>`;
-  const m = models.find((x) => x.name === model);
-  return html`<form class="stack" onSubmit=${submit} autocomplete="off">
-    <label>Model
-      <select value=${model} onChange=${(e) => setModel(e.currentTarget.value)}>
-        ${models.map((x) => html`<option key=${x.name} value=${x.name}>${x.label || x.name}${x.default ? " (default)" : ""}</option>`)}
-      </select>
-    </label>
-    ${m && html`<p class="muted hint">${Math.round(m.context_window / 1000)}k context · ${m.vision ? "sees images" : "text only"}${m.documents ? " · native PDFs" : ""}</p>`}
-    <label>System prompt (optional)
-      <textarea rows="3" maxlength="4000" value=${system} onInput=${(e) => setSystem(e.currentTarget.value)}
-        placeholder="e.g. Answer briefly."></textarea>
-    </label>
-    <label>First message (optional)
-      <textarea rows="3" value=${first} onInput=${(e) => setFirst(e.currentTarget.value)}></textarea>
-    </label>
-    <div><button type="submit" disabled=${busy || !model}>Start chat</button></div>
-  </form>`;
 }
 
 function CodeForm({ app, preset }) {

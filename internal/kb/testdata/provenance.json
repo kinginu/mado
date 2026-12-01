@@ -1,0 +1,317 @@
+{
+ "sessions": [
+  {
+   "session_id": "s-1020a",
+   "source": "claude-code",
+   "title": "キャッシュの章を取り込み",
+   "actor_kind": "model",
+   "model": "Claude Opus",
+   "provider": "anthropic",
+   "started_at": 1792455120000,
+   "ended_at": 1792458300000
+  },
+  {
+   "session_id": "e-1022",
+   "source": "editor",
+   "title": "エディタで確認",
+   "actor_kind": "person",
+   "model": "",
+   "provider": "",
+   "started_at": 1792672800000,
+   "ended_at": 1792674600000
+  },
+  {
+   "session_id": "s-1024a",
+   "source": "claude-code",
+   "title": "分岐予測の章を取り込み",
+   "actor_kind": "model",
+   "model": "Claude Opus",
+   "provider": "anthropic",
+   "started_at": 1792798200000,
+   "ended_at": 1792801200000
+  },
+  {
+   "session_id": "s-1025a",
+   "source": "claude-code",
+   "title": "Tomasulo の章を取り込み",
+   "actor_kind": "model",
+   "model": "Claude Opus",
+   "provider": "anthropic",
+   "started_at": 1792900800000,
+   "ended_at": 1792905000000
+  },
+  {
+   "session_id": "s-1026a",
+   "source": "claude-code",
+   "title": "実行例の対話図を追加",
+   "actor_kind": "model",
+   "model": "Claude Sonnet",
+   "provider": "anthropic",
+   "started_at": 1792977300000,
+   "ended_at": 1792982400000
+  },
+  {
+   "session_id": "e-1028",
+   "source": "editor",
+   "title": "エディタで修正と確認",
+   "actor_kind": "person",
+   "model": "",
+   "provider": "",
+   "started_at": 1793192700000,
+   "ended_at": 1793194800000
+  },
+  {
+   "session_id": "s-1030a",
+   "source": "claude-code",
+   "title": "計算例を 8 ウェイに拡張",
+   "actor_kind": "model",
+   "model": "Claude Sonnet",
+   "provider": "anthropic",
+   "started_at": 1793354400000,
+   "ended_at": 1793355900000
+  },
+  {
+   "session_id": "s-1102a",
+   "source": "claude-code",
+   "title": "仮想記憶の章を取り込み",
+   "actor_kind": "model",
+   "model": "Claude Opus",
+   "provider": "anthropic",
+   "started_at": 1793577600000,
+   "ended_at": 1793583000000
+  },
+  {
+   "session_id": "s-1108a",
+   "source": "claude-code",
+   "title": "TLB ページに性能の例を追加",
+   "actor_kind": "model",
+   "model": "Claude Sonnet",
+   "provider": "anthropic",
+   "started_at": 1794136200000,
+   "ended_at": 1794138000000
+  },
+  {
+   "session_id": "e-1110",
+   "source": "editor",
+   "title": "エディタで修正と確認",
+   "actor_kind": "person",
+   "model": "",
+   "provider": "",
+   "started_at": 1794315600000,
+   "ended_at": 1794317400000
+  },
+  {
+   "session_id": "s-1120a",
+   "source": "claude-code",
+   "title": "OS のメモリ管理の地図を作る",
+   "actor_kind": "model",
+   "model": "Claude Opus",
+   "provider": "anthropic",
+   "started_at": 1795150800000,
+   "ended_at": 1795156200000
+  },
+  {
+   "session_id": "s-1125a",
+   "source": "claude-code",
+   "title": "TLB シュートダウンの費用を質問",
+   "actor_kind": "model",
+   "model": "Claude Sonnet",
+   "provider": "anthropic",
+   "started_at": 1795560300000,
+   "ended_at": 1795561200000
+  }
+ ],
+ "events": [
+  {
+   "page_id": "address-fields",
+   "kind": "created",
+   "actor_kind": "model",
+   "model": "Claude Opus",
+   "session_id": "s-1020a",
+   "summary": "第12章から作成",
+   "sections": [
+    "*"
+   ],
+   "at": 1792458300000
+  },
+  {
+   "page_id": "address-fields",
+   "kind": "reviewed",
+   "actor_kind": "person",
+   "model": "",
+   "session_id": "e-1022",
+   "summary": "全体を通読して確認",
+   "sections": [
+    "*"
+   ],
+   "at": 1792674600000
+  },
+  {
+   "page_id": "address-fields",
+   "kind": "edited",
+   "actor_kind": "model",
+   "model": "Claude Sonnet",
+   "session_id": "s-1030a",
+   "summary": "8 ウェイの値を追記",
+   "sections": [
+    "example"
+   ],
+   "at": 1793355900000
+  },
+  {
+   "page_id": "tournament-vs-hierarchical",
+   "kind": "created",
+   "actor_kind": "model",
+   "model": "Claude Opus",
+   "session_id": "s-1024a",
+   "summary": "第4章から作成",
+   "sections": [
+    "*"
+   ],
+   "at": 1792801200000
+  },
+  {
+   "page_id": "tomasulo",
+   "kind": "created",
+   "actor_kind": "model",
+   "model": "Claude Opus",
+   "session_id": "s-1025a",
+   "summary": "第7章から作成",
+   "sections": [
+    "*"
+   ],
+   "at": 1792905000000
+  },
+  {
+   "page_id": "tomasulo",
+   "kind": "edited",
+   "actor_kind": "model",
+   "model": "Claude Sonnet",
+   "session_id": "s-1026a",
+   "summary": "実行例に対話図を追加",
+   "sections": [
+    "trace"
+   ],
+   "at": 1792982400000
+  },
+  {
+   "page_id": "tomasulo",
+   "kind": "edited",
+   "actor_kind": "person",
+   "model": "",
+   "session_id": "e-1028",
+   "summary": "例外の用語を本に合わせて修正",
+   "sections": [
+    "exceptions"
+   ],
+   "at": 1793194800000
+  },
+  {
+   "page_id": "tomasulo",
+   "kind": "reviewed",
+   "actor_kind": "person",
+   "model": "",
+   "session_id": "e-1028",
+   "summary": "概要から手順まで確認",
+   "sections": [
+    "summary",
+    "checkpoints",
+    "goal",
+    "steps",
+    "issue",
+    "dispatch",
+    "write-result"
+   ],
+   "at": 1793194800000
+  },
+  {
+   "page_id": "tlb",
+   "kind": "created",
+   "actor_kind": "model",
+   "model": "Claude Opus",
+   "session_id": "s-1102a",
+   "summary": "第13章から作成",
+   "sections": [
+    "*"
+   ],
+   "at": 1793583000000
+  },
+  {
+   "page_id": "tlb",
+   "kind": "edited",
+   "actor_kind": "model",
+   "model": "Claude Sonnet",
+   "session_id": "s-1108a",
+   "summary": "性能の例とリーチ，TLB の階層を追加",
+   "sections": [
+    "example",
+    "organization"
+   ],
+   "at": 1794138000000
+  },
+  {
+   "page_id": "tlb",
+   "kind": "edited",
+   "actor_kind": "person",
+   "model": "",
+   "session_id": "e-1110",
+   "summary": "TLB ミスの説明を言い直し",
+   "sections": [
+    "tlb-miss"
+   ],
+   "at": 1794317400000
+  },
+  {
+   "page_id": "tlb",
+   "kind": "reviewed",
+   "actor_kind": "person",
+   "model": "",
+   "session_id": "e-1110",
+   "summary": "概要から参照の流れまで確認",
+   "sections": [
+    "summary",
+    "checkpoints",
+    "definition",
+    "why",
+    "mechanism",
+    "lookup"
+   ],
+   "at": 1794317400000
+  },
+  {
+   "page_id": "tlb",
+   "kind": "read",
+   "actor_kind": "model",
+   "model": "Claude Opus",
+   "session_id": "s-1120a",
+   "summary": "OS の地図を作るために参照",
+   "sections": [
+    "lookup",
+    "consistency"
+   ],
+   "at": 1795152000000
+  },
+  {
+   "page_id": "tlb",
+   "kind": "discussed",
+   "actor_kind": "model",
+   "model": "Claude Sonnet",
+   "session_id": "s-1125a",
+   "summary": "シュートダウンの費用について回答",
+   "sections": [
+    "consistency"
+   ],
+   "at": 1795560600000
+  },
+  {
+   "map_id": "os",
+   "kind": "created",
+   "actor_kind": "model",
+   "model": "Claude Opus",
+   "session_id": "s-1120a",
+   "summary": "地図 os を作成",
+   "sections": [],
+   "at": 1795156200000
+  }
+ ]
+}

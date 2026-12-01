@@ -130,6 +130,10 @@ func (d *Digester) Stop() {
 	d.wg.Wait()
 }
 
+// Wait blocks until every started digest has recorded its outcome and released its
+// owner, without cancelling anything (tests use it).
+func (d *Digester) Wait() { d.wg.Wait() }
+
 // Running reports whether a digest of the owner runs.
 func (d *Digester) Running(owner string) bool {
 	d.mu.Lock()

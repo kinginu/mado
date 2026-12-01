@@ -58,6 +58,15 @@ type Local struct {
 	// note (DESIGN §26.2): a mado note with this name and Text. user_message may
 	// carry one too (its text in Message), stored just before the message.
 	Note string `json:"note,omitempty"`
+
+	// tools (M31, DESIGN §35): the hub's tools of the session (daemon -> shim replaces
+	// them, shim -> MCP server lists them). tool_result may carry an event in Raw.
+	Tools []ToolDef `json:"tools,omitempty"`
+	// user_message (M31): Content replaces the text block claude gets, Echo the stored
+	// content, EchoNote marks the stored message as a mado note.
+	Content  json.RawMessage `json:"content,omitempty"`
+	Echo     json.RawMessage `json:"echo,omitempty"`
+	EchoNote string          `json:"echo_note,omitempty"`
 }
 
 // Local frame types.
@@ -74,6 +83,7 @@ const (
 	LApprovalResponse = "approval_response"
 	LToolCall         = "tool_call"
 	LToolResult       = "tool_result"
+	LTools            = "tools"
 )
 
 // Spawn describes the claude child. Built and validated by the daemon.
@@ -85,6 +95,8 @@ type Spawn struct {
 	// RouterToken is persisted by the shim (mode 0600) so a restarted daemon can
 	// re-register the session with its router.
 	RouterToken string `json:"router_token,omitempty"`
+	// HubTools are the hub's tools the mado MCP server lists (M31, DESIGN §35).
+	HubTools []ToolDef `json:"hub_tools,omitempty"`
 }
 
 // LineConn reads and writes JSON lines. Writes are serialised.

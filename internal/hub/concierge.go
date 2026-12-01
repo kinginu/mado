@@ -829,6 +829,7 @@ func (h *Hub) propose(sessionID, owner string, raw json.RawMessage) (tools.Resul
 	}
 	ev, _ := json.Marshal(map[string]any{"type": "system", "subtype": "mado_plan", "plan_id": rec.ID, "plan": rec.Plan,
 		"state": PlanProposed, "session_id": sessionID})
+	h.notifyWaiting(owner, sessionID, "/s/"+sessionID+"?plan="+rec.ID, "plan-"+rec.ID) // DESIGN §31.9
 	return tools.Result{Text: "plan_id: " + rec.ID + "\nThe plan is shown to the user as a card with Approve and Reject. Nothing has run yet. " +
 		"End your turn now with one short sentence; mado sends you the outcome when the user decides.", Event: ev}, nil
 }
@@ -973,10 +974,13 @@ func (h *Hub) apiPlanDecision(w http.ResponseWriter, r *http.Request, ws *WebSes
 }
 
 // appendNote stores a mado note for the model without running a turn.
-func (h *Hub) appendNote(sessionID, text string) {
+func (h *Hub) appendNote(sessionID, text string) { h.appendNoteAs(sessionID, text, "plan") }
+
+// appendNoteAs stores a note of a kind ("plan", "record_type") without running a turn.
+func (h *Hub) appendNoteAs(sessionID, text, kind string) {
 	raw, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user",
 		"content": []any{messages.Block{Type: "text", Text: text}}}, "parent_tool_use_id": nil, "session_id": sessionID,
-		"mado_note": "plan"})
+		"mado_note": kind})
 	_, _ = chatHost{h}.Append(sessionID, raw)
 }
 
@@ -1136,7 +1140,10 @@ func planOutcome(p *planRecord) string {
 
 // conciergeNote stores the outcome for the model and runs a turn on it once the
 // session is free. Over the budget, or when the session is gone, the note is only stored.
-func (h *Hub) conciergeNote(sessionID, text string) {
+func (h *Hub) conciergeNote(sessionID, text string) { h.noteTurn(sessionID, text, "plan") }
+
+// noteTurn runs a chat turn on a note of a kind once the session is free.
+func (h *Hub) noteTurn(sessionID, text, kind string) {
 	for i := 0; i < 120; i++ {
 		h.runner.Wait(sessionID)
 		s, err := h.store.Session(sessionID)
@@ -1144,16 +1151,16 @@ func (h *Hub) conciergeNote(sessionID, text string) {
 			return
 		}
 		if h.checkBudget(s.OwnerSub) != nil {
-			h.appendNote(sessionID, text)
+			h.appendNoteAs(sessionID, text, kind)
 			return
 		}
-		_, err = h.chatTurn(s, text, nil, "plan")
+		_, err = h.chatTurn(s, text, nil, kind)
 		if err == nil {
 			return
 		}
 		if !errors.Is(err, chat.ErrBusy) {
-			h.log.Warn("concierge note turn", "session", sessionID, "err", err)
-			h.appendNote(sessionID, text)
+			h.log.Warn("note turn", "session", sessionID, "err", err)
+			h.appendNoteAs(sessionID, text, kind)
 			return
 		}
 		select {
@@ -1162,7 +1169,7 @@ func (h *Hub) conciergeNote(sessionID, text string) {
 		case <-time.After(time.Second):
 		}
 	}
-	h.appendNote(sessionID, text)
+	h.appendNoteAs(sessionID, text, kind)
 }
 
 // spawnedViews are the right panel's list of the sessions a concierge started.
