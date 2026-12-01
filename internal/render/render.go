@@ -34,6 +34,12 @@ const (
 	// KindPlan is a concierge plan card (system/mado_plan, DESIGN §20.3); the hub
 	// adds the plan's current state by PlanID.
 	KindPlan = "plan"
+	// KindRecordType is a proposed record type card (system/mado_record_type, DESIGN
+	// §29.5); the hub adds the proposal's current state by ProposalID.
+	KindRecordType = "record_type"
+	// KindToolApproval is a chat tool's approval card (system/mado_approval, DESIGN
+	// §31); the hub adds the request's current state by ApprovalID.
+	KindToolApproval = "tool_approval"
 	// KindNote is a message mado wrote into a chat for the model (a user event with
 	// mado_note, e.g. the outcome of a plan); shown as a notice, not as the user's.
 	KindNote = "note"
@@ -41,12 +47,14 @@ const (
 
 // Block is one readable unit.
 type Block struct {
-	Kind     string
-	Label    string // short heading, e.g. tool name
-	Text     string // main body, already abbreviated where needed
-	Detail   string // longer content shown collapsed
-	IsError  bool
-	Subagent bool // from a subagent (parent_tool_use_id set)
+	Kind   string
+	Label  string // short heading, e.g. tool name
+	Text   string // main body, already abbreviated where needed
+	Detail string // longer content shown collapsed
+	// DetailChars is the whole detail's length in runes when Detail was cut to the cap.
+	DetailChars int
+	IsError     bool
+	Subagent    bool // from a subagent (parent_tool_use_id set)
 
 	// Grouping hints for the hub (DESIGN §15).
 	Parent string // parent_tool_use_id, or the tool_use_id a task status belongs to
@@ -63,6 +71,10 @@ type Block struct {
 	Origin string
 
 	PlanID string // KindPlan
+
+	ProposalID string // KindRecordType
+
+	ApprovalID string // KindToolApproval
 }
 
 // IsImage reports a file block the page can show inline.
@@ -71,7 +83,7 @@ func (b Block) IsImage() bool { return b.Kind == KindFile && strings.HasPrefix(b
 const (
 	maxInput  = 300
 	maxResult = 600
-	maxDetail = 8000
+	MaxDetail = 8000 // the cap on a Block's Detail, in runes
 )
 
 type contentBlock struct {
@@ -125,6 +137,14 @@ type envelope struct {
 	Plan           *struct {
 		Summary string `json:"summary"`
 	} `json:"plan"`
+	ProposalID string `json:"proposal_id"` // system/mado_record_type
+	ApprovalID string `json:"approval_id"` // system/mado_approval
+	Title      string `json:"title"`       // system/mado_approval
+	Notice     string `json:"text"`        // system/mado_budget_stop
+	Definition *struct {
+		Name  string `json:"name"`
+		Title string `json:"title"`
+	} `json:"definition"`
 	MadoNote     string          `json:"mado_note"` // a user event mado wrote for the model
 	ToolUseID    string          `json:"tool_use_id"`
 	Description  string          `json:"description"`
@@ -146,10 +166,36 @@ type envelope struct {
 // Blocks renders one stream-json object. It never fails: bad input yields a raw block.
 // Events that carry no user-visible content (rate limit info, partial stream events)
 // yield no blocks.
-func Blocks(raw []byte) []Block {
+func Blocks(raw []byte) []Block { return blocks(raw, MaxDetail) }
+
+// BlocksUncut is Blocks with every Detail whole, in the same order (a body past the cap).
+func BlocksUncut(raw []byte) []Block { return blocks(raw, 0) }
+
+// cut is the cap on a Detail in runes; 0 keeps it whole.
+type cut int
+
+// detail sets b.Detail to s, cut to the cap, and notes the whole length when cut.
+func (c cut) detail(b *Block, s string) {
+	b.Detail = s
+	if c > 0 {
+		if n := utf8.RuneCountInString(s); n > int(c) {
+			b.Detail, b.DetailChars = Abbrev(s, int(c)), n
+		}
+	}
+}
+
+// detailIfLonger is detail for a body that is shown only when longer than n runes.
+func (c cut) detailIfLonger(b *Block, s string, n int) {
+	if utf8.RuneCountInString(s) > n {
+		c.detail(b, s)
+	}
+}
+
+func blocks(raw []byte, dc int) []Block {
+	c := cut(dc)
 	var e envelope
 	if err := json.Unmarshal(raw, &e); err != nil {
-		return []Block{rawBlock("unparsable", raw)}
+		return []Block{c.rawBlock("unparsable", raw)}
 	}
 	if len(e.MessageRaw) > 0 && e.MessageRaw[0] == '{' {
 		var m message
@@ -166,12 +212,12 @@ func Blocks(raw []byte) []Block {
 	var out []Block
 	switch e.Type {
 	case "system":
-		out = systemBlocks(e, raw)
+		out = c.systemBlocks(e, raw)
 	case "assistant", "user":
 		if e.Message == nil {
-			return []Block{rawBlock(e.Type, raw)}
+			return []Block{c.rawBlock(e.Type, raw)}
 		}
-		out = messageBlocks(e.Type, e.Message.Content, raw)
+		out = c.messageBlocks(e.Type, e.Message.Content, raw)
 		if e.Type == "user" && e.MadoNote != "" {
 			for i := range out {
 				if out[i].Kind == KindUser {
@@ -183,7 +229,7 @@ func Blocks(raw []byte) []Block {
 			model = e.Message.Model
 		}
 	case "result":
-		out = []Block{resultBlock(e)}
+		out = []Block{c.resultBlock(e)}
 	case "rate_limit_event", "stream_event", "keep_alive", "mado_spawn":
 		return nil
 	case "mado_stderr", "mado_stdout":
@@ -200,7 +246,7 @@ func Blocks(raw []byte) []Block {
 		_ = json.Unmarshal(raw, &l)
 		return []Block{{Kind: KindSystem, Label: "error", Text: l.Message, IsError: true}}
 	default:
-		return []Block{rawBlock(e.Type, raw)}
+		return []Block{c.rawBlock(e.Type, raw)}
 	}
 	for i := range out {
 		out[i].Subagent = sub
@@ -214,7 +260,7 @@ func Blocks(raw []byte) []Block {
 	return out
 }
 
-func systemBlocks(e envelope, raw []byte) []Block {
+func (c cut) systemBlocks(e envelope, raw []byte) []Block {
 	switch e.Subtype {
 	case "init":
 		parts := []string{"session started"}
@@ -231,7 +277,7 @@ func systemBlocks(e envelope, raw []byte) []Block {
 	case "thinking_tokens":
 		return []Block{{Kind: KindThinkingTokens, Label: "thinking", Delta: e.EstimatedDelta}}
 	case "task_started", "task_progress", "task_updated", "task_notification", "background_tasks_changed":
-		return []Block{taskStatus(e)}
+		return []Block{c.taskStatus(e)}
 	case "mado_trimmed":
 		return []Block{{Kind: KindSystem, Label: "trimmed",
 			Text: fmt.Sprintf("%d earlier exchange(s) dropped from the model's context to fit its window", e.Dropped)}}
@@ -241,6 +287,16 @@ func systemBlocks(e envelope, raw []byte) []Block {
 			b.Text = e.Plan.Summary
 		}
 		return []Block{b}
+	case "mado_record_type":
+		b := Block{Kind: KindRecordType, Label: "record type", ProposalID: e.ProposalID}
+		if d := e.Definition; d != nil {
+			b.Text = "proposed record type: " + d.Title + " (" + d.Name + ")"
+		}
+		return []Block{b}
+	case "mado_budget_stop":
+		return []Block{{Kind: KindSystem, Label: "budget", IsError: true, Text: "stopped: " + e.Notice}}
+	case "mado_approval":
+		return []Block{{Kind: KindToolApproval, Label: "approval", ApprovalID: e.ApprovalID, Text: "approval requested: " + e.Title}}
 	case "mado_tool_limit":
 		return []Block{{Kind: KindSystem, Label: "tools", IsError: true,
 			Text: fmt.Sprintf("stopped after %d tool rounds (the per-message limit); send a message to continue", e.Rounds)}}
@@ -252,13 +308,13 @@ func systemBlocks(e envelope, raw []byte) []Block {
 		return []Block{{Kind: KindSystem, Label: "retry", IsError: true,
 			Text: fmt.Sprintf("API retry %d/%d (%s, %s)", e.Attempt, e.MaxRetries, status, unquote(e.Error))}}
 	}
-	b := rawBlock("system/"+e.Subtype, raw)
+	b := c.rawBlock("system/"+e.Subtype, raw)
 	b.Kind = KindSystem
 	return []Block{b}
 }
 
 // taskStatus is the one-line form of a background-task event.
-func taskStatus(e envelope) Block {
+func (c cut) taskStatus(e envelope) Block {
 	who := e.SubagentType
 	if who == "" {
 		who = "task"
@@ -288,7 +344,7 @@ func taskStatus(e envelope) Block {
 		b.Text = who + " " + e.Status
 		if e.Summary != "" {
 			b.Text += ": " + Abbrev(strings.Join(strings.Fields(e.Summary), " "), 160)
-			b.Detail = detailIfLonger(e.Summary, 160)
+			c.detailIfLonger(&b, e.Summary, 160)
 		}
 	case "background_tasks_changed":
 		if len(e.Tasks) == 0 {
@@ -316,7 +372,7 @@ func Thousands(n int) string {
 	return fmt.Sprint(n)
 }
 
-func messageBlocks(role string, content json.RawMessage, raw []byte) []Block {
+func (c cut) messageBlocks(role string, content json.RawMessage, raw []byte) []Block {
 	// content may be a plain string.
 	var s string
 	if json.Unmarshal(content, &s) == nil {
@@ -324,28 +380,30 @@ func messageBlocks(role string, content json.RawMessage, raw []byte) []Block {
 	}
 	var cbs []contentBlock
 	if err := json.Unmarshal(content, &cbs); err != nil {
-		return []Block{rawBlock(role, raw)}
+		return []Block{c.rawBlock(role, raw)}
 	}
 	var out []Block
-	for _, c := range cbs {
-		switch c.Type {
+	for _, cb := range cbs {
+		switch cb.Type {
 		case "text":
-			out = append(out, textBlock(role, c.Text))
+			out = append(out, textBlock(role, cb.Text))
 		case "thinking":
-			if strings.TrimSpace(c.Thinking) != "" {
-				out = append(out, Block{Kind: KindThinking, Label: "thinking", Text: Abbrev(c.Thinking, 120), Detail: Abbrev(c.Thinking, maxDetail)})
+			if strings.TrimSpace(cb.Thinking) != "" {
+				b := Block{Kind: KindThinking, Label: "thinking", Text: Abbrev(cb.Thinking, 120)}
+				c.detail(&b, cb.Thinking)
+				out = append(out, b)
 			}
 		case "redacted_thinking":
 			out = append(out, Block{Kind: KindThinking, Label: "thinking", Text: "(redacted)"})
 		case "tool_use", "server_tool_use":
-			b := Block{Kind: KindToolUse, Label: c.Name, Text: ToolInputSummary(c.Name, c.Input),
-				Detail: Abbrev(prettyJSON(c.Input), maxDetail), ToolID: c.ID}
-			if c.Name == "Agent" || c.Name == "Task" {
+			b := Block{Kind: KindToolUse, Label: cb.Name, Text: ToolInputSummary(cb.Name, cb.Input), ToolID: cb.ID}
+			c.detail(&b, prettyJSON(cb.Input))
+			if cb.Name == "Agent" || cb.Name == "Task" {
 				var in struct {
 					SubagentType string `json:"subagent_type"`
 					Model        string `json:"model"`
 				}
-				_ = json.Unmarshal(c.Input, &in)
+				_ = json.Unmarshal(cb.Input, &in)
 				b.Agent, b.Model = in.SubagentType, in.Model
 				if b.Agent == "" {
 					b.Agent = "general-purpose"
@@ -353,17 +411,18 @@ func messageBlocks(role string, content json.RawMessage, raw []byte) []Block {
 			}
 			out = append(out, b)
 		case "tool_result":
-			text := toolResultText(c.Content)
-			out = append(out, Block{Kind: KindToolResult, Label: "result", Text: Abbrev(text, maxResult),
-				Detail: detailIfLonger(text, maxResult), IsError: c.IsError, ToolID: c.ToolUseID})
+			text := toolResultText(cb.Content)
+			b := Block{Kind: KindToolResult, Label: "result", Text: Abbrev(text, maxResult), IsError: cb.IsError, ToolID: cb.ToolUseID}
+			c.detailIfLonger(&b, text, maxResult)
+			out = append(out, b)
 		case "image":
 			out = append(out, Block{Kind: KindSystem, Label: role, Text: "(image)"})
 		case "mado_file":
-			out = append(out, Block{Kind: KindFile, Label: c.Name, Text: c.Name, Detail: c.Mime, FileID: c.FileID, Mime: c.Mime,
-				Origin: c.Origin})
+			out = append(out, Block{Kind: KindFile, Label: cb.Name, Text: cb.Name, Detail: cb.Mime, FileID: cb.FileID, Mime: cb.Mime,
+				Origin: cb.Origin})
 		default:
-			b, _ := json.Marshal(c)
-			out = append(out, rawBlock(role+"/"+c.Type, b))
+			b, _ := json.Marshal(cb)
+			out = append(out, c.rawBlock(role+"/"+cb.Type, b))
 		}
 	}
 	return out
@@ -377,7 +436,7 @@ func textBlock(role, s string) Block {
 	return Block{Kind: k, Label: role, Text: s}
 }
 
-func resultBlock(e envelope) Block {
+func (c cut) resultBlock(e envelope) Block {
 	parts := []string{}
 	if e.Subtype != "" && e.Subtype != "success" {
 		parts = append(parts, e.Subtype)
@@ -396,12 +455,15 @@ func resultBlock(e envelope) Block {
 	case e.TotalCostUSD > 0:
 		parts = append(parts, fmt.Sprintf("$%.4f", e.TotalCostUSD)) // claude's own estimate
 	}
-	return Block{Kind: KindResult, Label: "result", Text: strings.Join(parts, " · "), IsError: e.IsError,
-		Detail: detailIfLonger(e.Result, 0)}
+	b := Block{Kind: KindResult, Label: "result", Text: strings.Join(parts, " · "), IsError: e.IsError}
+	c.detailIfLonger(&b, e.Result, 0)
+	return b
 }
 
-func rawBlock(label string, raw []byte) Block {
-	return Block{Kind: KindRaw, Label: label, Text: label, Detail: Abbrev(prettyJSON(raw), maxDetail)}
+func (c cut) rawBlock(label string, raw []byte) Block {
+	b := Block{Kind: KindRaw, Label: label, Text: label}
+	c.detail(&b, prettyJSON(raw))
+	return b
 }
 
 // ToolInputSummary picks the most telling field of a tool input.
@@ -472,13 +534,6 @@ func Abbrev(s string, n int) string {
 	}
 	r := []rune(s)
 	return string(r[:n]) + "…"
-}
-
-func detailIfLonger(s string, n int) string {
-	if utf8.RuneCountInString(s) > n {
-		return Abbrev(s, maxDetail)
-	}
-	return ""
 }
 
 func prettyJSON(b []byte) string {

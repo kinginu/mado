@@ -25,10 +25,12 @@ import (
 	"github.com/kinginu/mado/internal/hub"
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/shim"
+	"github.com/kinginu/mado/internal/vault/vaulttest"
 )
 
 // The test binary doubles as `mado shim`, as the approve-tool and as a fake claude.
 func TestMain(m *testing.M) {
+	vaulttest.MaybeMain()
 	if len(os.Args) > 1 && os.Args[1] == "shim" {
 		if err := shim.Main(os.Args[2:], slog.New(slog.NewTextHandler(os.Stderr, nil))); err != nil {
 			fmt.Fprintln(os.Stderr, "shim:", err)
@@ -37,16 +39,14 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "approve-tool" {
-		o := approve.Options{Decide: approve.SocketDecider(os.Args[3])}
-		if len(os.Args) > 5 && os.Args[4] == "--tools" {
-			o.Tools = strings.Split(os.Args[5], ",")
-			o.Call = approve.SocketToolCaller(os.Args[3], approve.ToolTimeout)
-		}
-		_ = approve.ServeWith(context.Background(), os.Stdin, os.Stdout, o)
+		_ = approve.RunCLI(context.Background(), os.Args[2:], os.Stdin, os.Stdout)
 		os.Exit(0)
 	}
 	if os.Getenv("MADO_FAKE") == "claude" {
 		os.Exit(fakeClaude())
+	}
+	if os.Getenv("MADO_FAKE") == "chatclaude" {
+		os.Exit(fakeChatClaude())
 	}
 	if os.Getenv("MADO_FAKE") == "jobclaude" {
 		os.Exit(fakeJobClaude())
@@ -189,7 +189,10 @@ func freePort(t *testing.T) string {
 	return ln.Addr().String()
 }
 
-func newRig(t *testing.T, up *upstream) *rig {
+func newRig(t *testing.T, up *upstream) *rig { return newRigWith(t, up, nil) }
+
+// newRigWith lets a test change the hub config before the hub starts.
+func newRigWith(t *testing.T, up *upstream, hubCfg func(*hub.Config)) *rig {
 	if _, err := os.Stat("/usr/bin/tmux"); err != nil {
 		t.Skip("no tmux")
 	}
@@ -222,6 +225,9 @@ func newRig(t *testing.T, up *upstream) *rig {
 		Name: "r", Kind: "router", Main: "oc-a",
 		Upstreams: map[string]hub.UpstreamConfig{"oc-a": {BaseURL: up.srv.URL, Model: "org/A", KeyRef: "k", ContextWindow: 65536}},
 	}}}
+	if hubCfg != nil {
+		hubCfg(hcfg)
+	}
 	h, err := hub.New(hcfg, store, &hub.Secrets{Keys: map[string]string{"k": "upstream-key"}},
 		hub.Options{LocalLogin: true, ResumeEvery: time.Second, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
@@ -241,7 +247,8 @@ func newRig(t *testing.T, up *upstream) *rig {
 	r.cfg = &Config{HubURL: "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/worker", MachineName: "box",
 		TokenFile: tokFile, ProjectRoots: []string{filepath.Join(base, "proj")}, ClaudeBin: self,
 		TmuxSocket: "mado-it", RouterListen: freePort(t), RuntimeDir: filepath.Join(base, "run"),
-		SpoolDir: filepath.Join(base, "spool"), ClaudeConfigBase: filepath.Join(base, "cfg"), ShimBin: self}
+		SpoolDir: filepath.Join(base, "spool"), ClaudeConfigBase: filepath.Join(base, "cfg"), ShimBin: self,
+		ClaudeHome: filepath.Join(base, "claude"), Ingest: IngestConfig{Enabled: new(bool)}} // never the real ~/.claude
 	if err := r.cfg.normalize(); err != nil {
 		t.Fatal(err)
 	}

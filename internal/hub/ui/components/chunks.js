@@ -27,7 +27,8 @@ import { shortModel } from "../util.js";
 
 /** @param {ChunkNode} c */
 export function chunkSummary(c) {
-  const parts = c.order.map((n) => `${n} ×${c.counts[n]}`);
+  // mado's own tools read as in a light chat, without Claude Code's MCP prefix
+  const parts = c.order.map((n) => `${n.replace(/^mcp__mado__/, "")} ×${c.counts[n]}`);
   let text = parts.length ? parts.join(", ") : "activity";
   if (c.denied) text += ` · ${c.denied} auto-denied`; // visible while the chunk is closed (DESIGN §18.3)
   return c.label ? `${c.label} · ${text}` : text;
@@ -151,6 +152,8 @@ export function buildTree(blocks, approvals) {
       case "assistant":
       case "note":
       case "plan":
+      case "record_type":
+      case "tool_approval":
         cur = null;
         top.push(n);
         return;

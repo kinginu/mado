@@ -1,0 +1,20 @@
+# The roles of docs/page-vocabulary.md with their fixed headings. A page type may add
+# roles in its own [roles] table; a role's heading is defined once across all files.
+# `part` has no fixed heading (the author writes it) and is not listed.
+
+[roles]
+summary = "概要"
+checkpoints = "要点"
+definition = "定義"
+why = "背景"
+mechanism = "仕組み"
+example = "例"
+pitfalls = "注意点"
+subjects = "対象"
+axes = "比較の軸"
+choosing = "使い分け"
+goal = "目的"
+steps = "手順"
+trace = "実行例"
+exceptions = "例外"
+sources = "出典"

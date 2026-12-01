@@ -1,0 +1,101 @@
+name = "trip"
+title = "Trip"
+icon = "🧭"
+description = "Movement between two stays, from the location history. The record time is the departure; end is the arrival."
+summary = '{mode}[ · {distance_m} m] · {duration}[ · {from_place} → {to_place}]'
+
+[[fields]]
+key = "mode"
+label = "Mode"
+type = "enum"
+values = ["walking", "running", "cycling", "driving", "transit", "flying", "boat", "unknown"]
+required = true
+
+[[fields]]
+key = "distance_m"
+label = "Distance"
+type = "number"
+unit = "m"
+min = 0
+
+[[fields]]
+key = "start_lat"
+label = "From latitude"
+type = "number"
+min = -90
+max = 90
+
+[[fields]]
+key = "start_lon"
+label = "From longitude"
+type = "number"
+min = -180
+max = 180
+
+[[fields]]
+key = "end_lat"
+label = "To latitude"
+type = "number"
+min = -90
+max = 90
+
+[[fields]]
+key = "end_lon"
+label = "To longitude"
+type = "number"
+min = -180
+max = 180
+
+[[fields]]
+key = "end"
+label = "Until"
+type = "text"
+required = true
+description = "Arrival time, RFC 3339."
+
+[[fields]]
+key = "duration"
+label = "Duration"
+type = "duration"
+required = true
+min = 0
+
+[[fields]]
+key = "from_place"
+label = "From"
+type = "text"
+
+[[fields]]
+key = "to_place"
+label = "To"
+type = "text"
+
+[[fields]]
+key = "from_place_id"
+label = "From place id"
+type = "integer"
+min = 1
+
+[[fields]]
+key = "to_place_id"
+label = "To place id"
+type = "integer"
+min = 1
+
+[[fields]]
+key = "source"
+label = "Source"
+type = "enum"
+values = ["detected", "google", "manual"]
+
+[[fields]]
+key = "note"
+label = "Note"
+type = "text"
+
+[views]
+columns = ["mode", "distance_m", "duration", "from_place", "to_place", "note"]
+
+[views.chart]
+fields = ["distance_m"]
+agg = "sum"

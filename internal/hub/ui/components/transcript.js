@@ -7,6 +7,9 @@ import { buildTree, chunkSummary } from "./chunks.js";
 import { api } from "../api.js";
 import { fmtTokens, cx } from "../util.js";
 import { toast } from "./toast.js";
+import { RecordTypeCard } from "./rectype.js";
+import { ToolApprovalCard } from "./toolapproval.js";
+import { CutDetails, FullBody } from "./sessionrecord.js";
 
 /** Copies text; the Clipboard API needs a secure context, so fall back to a selection. */
 async function copyText(/** @type {string} */ text) {
@@ -69,8 +72,10 @@ export function Markdown({ html: content, onPath }) {
   return html`<div class=${cx("text md", open && "paths")} ref=${ref} onClick=${onClick} dangerouslySetInnerHTML=${{ __html: content || "" }}></div>`;
 }
 
-function Details({ summary, text }) {
+/** A collapsed body; b (the block) pages one the hub cut to its cap. */
+function Details({ summary, text, b = null }) {
   if (!text) return null;
+  if (b && b.full) return html`<${CutDetails} summary=${summary} text=${text} b=${b} />`;
   return html`<details class="more"><summary>${summary}</summary><pre>${text}</pre></details>`;
 }
 
@@ -97,7 +102,7 @@ function SearchResults({ items }) {
 
 function BlockView({ node }) {
   const b = node.b;
-  const cls = cx("blk", "k-" + b.kind, b.is_error && "err", b.subagent && "sub", b.noise && "noise");
+  const cls = cx("blk", "k-" + b.kind, b.is_error && "err", b.subagent && "sub", b.noise && "noise", "seq-" + b.seq);
   switch (b.kind) {
     case "user":
       return html`<div class=${cls}><${Markdown} html=${b.html} /></div>`;
@@ -106,17 +111,17 @@ function BlockView({ node }) {
     case "tool_use":
       return html`<div class=${cls}>
         <div class="tool"><span class="name">${b.label}</span> <code>${b.text}</code></div>
-        <${Details} summary="input" text=${b.detail} />
+        <${Details} summary="input" text=${b.detail} b=${b} />
       </div>`;
     case "tool_result": {
       const hits = !b.is_error && isSearch(node.tool) ? parseSearchResults(b.detail || b.text) : [];
       if (hits.length) {
         return html`<div class=${cls}><${SearchResults} items=${hits} />
-          <${Details} summary="as text" text=${b.detail || b.text} /></div>`;
+          <${Details} summary="as text" text=${b.detail || b.text} b=${b} /></div>`;
       }
       return html`<div class=${cls}>
         <pre class="result">${b.text}</pre>
-        <${Details} summary="full result" text=${b.detail} />
+        <${Details} summary="full result" text=${b.detail} b=${b} />
       </div>`;
     }
     case "file": {
@@ -136,13 +141,13 @@ function BlockView({ node }) {
     case "note":
       return html`<div class=${cls}><div class="note-head muted">mado</div><${Markdown} html=${b.html} /></div>`;
     case "raw":
-      return html`<div class=${cls}><${Details} summary=${b.label} text=${b.detail} /></div>`;
+      return html`<div class=${cls}><${Details} summary=${b.label} text=${b.detail} b=${b} /></div>`;
     case "thinking":
-      return html`<div class=${cls}><details class="more"><summary>thinking</summary><pre>${b.text}</pre></details></div>`;
+      return html`<div class=${cls}><${Details} summary="thinking" text=${b.detail || b.text} b=${b} /></div>`;
     default:
       return html`<div class=${cls}>
         <div class="text muted">${b.text}${node.thinking ? ` · thinking ${fmtTokens(node.thinking)} tokens` : ""}</div>
-        <${Details} summary="details" text=${b.detail} />
+        <${Details} summary="details" text=${b.detail} b=${b} />
       </div>`;
   }
 }
@@ -358,7 +363,7 @@ export function PlanCard({ p, sessionID, onPlan }) {
       setBusy(false);
     }
   };
-  return html`<div class=${cx("blk", "plan-card", "p-" + p.state)}>
+  return html`<div id=${"plan-" + p.id} class=${cx("blk", "plan-card", "p-" + p.state)}>
     <div class="plan-head"><span class="plan-title">Plan</span>
       <span class=${"state s-plan-" + p.state}>${planStateText[p.state] || p.state}</span></div>
     <div class="plan-summary">${plan.summary}</div>
@@ -392,6 +397,17 @@ function Nodes({ nodes, ctx }) {
         if (n.b.kind === "plan") {
           return html`<${PlanCard} key=${n.key} p=${(ctx.plans && ctx.plans[n.b.plan_id]) || n.b.plan} sessionID=${ctx.sessionID} onPlan=${ctx.onPlan} />`;
         }
+        if (n.b.kind === "record_type") { // DESIGN §29.5
+          const p = (ctx.proposals && ctx.proposals[n.b.proposal_id]) || n.b.proposal;
+          if (p) return html`<${RecordTypeCard} key=${n.key} p=${p} onDecided=${ctx.onProposal} />`;
+        }
+        if (n.b.kind === "tool_approval") { // DESIGN §31.10
+          const a = (ctx.toolApprovals && ctx.toolApprovals[n.b.approval_id]) || n.b.approval;
+          if (a) return html`<${ToolApprovalCard} key=${n.key} a=${a} onDecided=${ctx.onToolApproval} />`;
+        }
+        if (n.b.elided) { // DESIGN §34.6: a preview; the full body loads on demand
+          return html`<div key=${n.key} class="elided" data-seq=${n.b.seq}><${BlockView} node=${n} /><${FullBody} seq=${n.b.seq} /></div>`;
+        }
         return html`<${BlockView} key=${n.key} node=${n} />`;
       case "approval": return html`<${ApprovalCard} key=${n.key} a=${n.a} sessionID=${ctx.sessionID} onDecided=${ctx.onDecided} />`;
       case "chunk": return html`<${ChunkView} key=${n.key} c=${n} ctx=${ctx} />`;
@@ -417,9 +433,11 @@ function ChunkView({ c, ctx }) {
 
 /**
  * @param {{sessionID:string, blocks:any[], approvals:any[], drafts:Record<string,string>,
- *   running:boolean, showNoise:boolean, onDecided:(a:any)=>void, plans?:Record<string,any>, onPlan?:(p:any)=>void}} props
+ *   running:boolean, showNoise:boolean, onDecided:(a:any)=>void, plans?:Record<string,any>, onPlan?:(p:any)=>void,
+ *   proposals?:Record<string,any>, onProposal?:(p:any)=>void, toolApprovals?:Record<string,any>, onToolApproval?:(a:any)=>void}} props
  */
-export function Transcript({ sessionID, blocks, approvals, drafts, running, showNoise, onDecided, plans, onPlan }) {
+export function Transcript({ sessionID, blocks, approvals, drafts, running, showNoise, onDecided, plans, onPlan, proposals, onProposal,
+  toolApprovals, onToolApproval }) {
   const tree = useMemo(() => buildTree(blocks, approvals), [blocks, approvals]);
   const [overrides, setOverrides] = useState({});
   useEffect(() => setOverrides({}), [sessionID]);
@@ -431,7 +449,7 @@ export function Transcript({ sessionID, blocks, approvals, drafts, running, show
       return n;
     });
   }, []);
-  const ctx = { sessionID, onDecided, overrides, setOverride, plans, onPlan };
+  const ctx = { sessionID, onDecided, overrides, setOverride, plans, onPlan, proposals, onProposal, toolApprovals, onToolApproval };
   const draftSeqs = Object.keys(drafts).map(Number).sort((a, b) => a - b);
   return html`<div class=${cx("log", showNoise && "show-noise")}>
     <${Nodes} nodes=${tree} ctx=${ctx} />

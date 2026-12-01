@@ -19,7 +19,10 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/kinginu/mado/internal/inbox"
+	"github.com/kinginu/mado/internal/kb"
+	"github.com/kinginu/mado/internal/location"
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/records"
 )
 
 const schema = `
@@ -108,6 +111,8 @@ var migrations = []string{
 	// profile or chat model, kept next to a ui override so the admin can revert.
 	`ALTER TABLE profiles ADD COLUMN config_json TEXT DEFAULT ''`,
 	`ALTER TABLE chat_models ADD COLUMN config_json TEXT DEFAULT ''`,
+	// Records (M26, §29.3): the user's time zone, '' = [records] timezone.
+	`ALTER TABLE users ADD COLUMN timezone TEXT DEFAULT ''`,
 }
 
 type Store struct{ db *sql.DB }
@@ -132,6 +137,22 @@ func OpenStore(path string) (*Store, error) {
 		}
 	}
 	if err := inbox.Migrate(db); err != nil { // DESIGN §23.2
+		db.Close()
+		return nil, err
+	}
+	if err := records.Migrate(db); err != nil { // DESIGN §29.3
+		db.Close()
+		return nil, err
+	}
+	if err := location.Migrate(db); err != nil { // DESIGN §30.2
+		db.Close()
+		return nil, err
+	}
+	if err := kb.Migrate(db); err != nil { // DESIGN §33.4
+		db.Close()
+		return nil, err
+	}
+	if err := migrateSessionRecord(db); err != nil { // DESIGN §34
 		db.Close()
 		return nil, err
 	}
@@ -279,6 +300,19 @@ func (s *Store) AuditFor(sub string, limit int) ([]AuditRow, error) {
 }
 
 // --- users and web sessions
+
+// UserTimezone is the user's own zone setting, "" when none (DESIGN §29.3).
+func (s *Store) UserTimezone(sub string) string {
+	var tz string
+	_ = s.db.QueryRow(`SELECT COALESCE(timezone,'') FROM users WHERE sub=?`, sub).Scan(&tz)
+	return tz
+}
+
+// SetUserTimezone stores the user's zone; "" returns to the hub default.
+func (s *Store) SetUserTimezone(sub, tz string) error {
+	_, err := s.db.Exec(`UPDATE users SET timezone=? WHERE sub=?`, tz, sub)
+	return err
+}
 
 type User struct {
 	Sub, Email, Name string
@@ -685,6 +719,11 @@ type Session struct {
 	LimitedType              string
 	AutoResume               bool
 	ResumeAttempts           int
+	// The complete session record (DESIGN §34): Origin is OriginExternal for a session
+	// ingested from a transcript, "" for mado's own; LastTS the newest line's time;
+	// Bytes what its events take on the hub (inline and blobs), BytesRaw their original size.
+	Origin, LastTS  string
+	Bytes, BytesRaw int64
 }
 
 // Session kinds.
@@ -713,7 +752,7 @@ func (s *Store) CreateSession(x Session) error {
 	if x.State == "" {
 		x.State = proto.StateStarting
 	}
-	_, err := s.db.Exec(`INSERT INTO sessions(id,machine_id,owner_sub,cwd,profile_name,main_model,state,title,created_at,permission_mode,claude_session_id,kind,model,system,auto_policy,concierge,resumed_from) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)`,
+	_, err := s.db.Exec(`INSERT INTO sessions(id,machine_id,owner_sub,cwd,profile_name,main_model,state,title,created_at,permission_mode,claude_session_id,kind,model,system,auto_policy,concierge,resumed_from,storage_v) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,1)`,
 		x.ID, x.MachineID, x.OwnerSub, x.CWD, x.ProfileName, x.MainModel, x.State, x.Title, now(), x.PermissionMode, x.ClaudeSessionID,
 		x.Kind, x.Model, x.System, x.Concierge, x.ResumedFrom)
 	return err
@@ -723,13 +762,15 @@ const sessionCols = `s.id, s.machine_id, s.owner_sub, s.cwd, s.profile_name, s.m
 	COALESCE(s.kind,'code'), COALESCE(s.model,''), COALESCE(s.system,''), COALESCE(s.auto_policy,1), COALESCE(s.concierge,0),
 	COALESCE(s.resumed_by,''), COALESCE(s.resumed_from,''),
 	COALESCE(s.rate_limit,''), COALESCE(s.limited_until,0), COALESCE(s.limited_seq,0), COALESCE(s.limited_type,''),
-	COALESCE(s.auto_resume,1), COALESCE(s.resume_attempts,0)`
+	COALESCE(s.auto_resume,1), COALESCE(s.resume_attempts,0),
+	COALESCE(s.origin,''), COALESCE(s.last_ts,''), COALESCE(s.bytes_inline,0)+COALESCE(s.bytes_blob,0), COALESCE(s.bytes_raw,0)`
 
 func scanSession(sc interface{ Scan(...any) error }) (*Session, error) {
 	var x Session
 	err := sc.Scan(&x.ID, &x.MachineID, &x.OwnerSub, &x.CWD, &x.ProfileName, &x.MainModel, &x.State, &x.ClaudeSessionID, &x.Title, &x.CreatedAt, &x.LastError, &x.MachineName, &x.PermissionMode,
 		&x.Kind, &x.Model, &x.System, &x.AutoPolicy, &x.Concierge, &x.ResumedBy, &x.ResumedFrom,
-		&x.RateLimit, &x.LimitedUntil, &x.LimitedSeq, &x.LimitedType, &x.AutoResume, &x.ResumeAttempts)
+		&x.RateLimit, &x.LimitedUntil, &x.LimitedSeq, &x.LimitedType, &x.AutoResume, &x.ResumeAttempts,
+		&x.Origin, &x.LastTS, &x.Bytes, &x.BytesRaw)
 	return &x, err
 }
 
@@ -834,12 +875,16 @@ func (s *Store) SessionMachine(id string) (string, error) {
 
 // InsertEvent stores an event; duplicates (resync) report inserted=false.
 func (s *Store) InsertEvent(sessionID string, seq int64, raw []byte) (bool, error) {
-	res, err := s.db.Exec(`INSERT OR IGNORE INTO events(session_id,seq,ts,raw) VALUES(?,?,?,?)`, sessionID, seq, now(), string(raw))
+	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
 	}
-	n, _ := res.RowsAffected()
-	return n == 1, nil
+	defer tx.Rollback()
+	inline, err := insertEventTx(tx, sessionID, seq, now(), raw) // large bodies go to event_blobs (DESIGN §34.6)
+	if err != nil || inline == nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 type StoredEvent struct {
@@ -847,23 +892,26 @@ type StoredEvent struct {
 	Raw []byte
 }
 
+// Events returns events in their original form; EventsLite keeps large bodies elided
+// (DESIGN §34.6).
 func (s *Store) Events(sessionID string, afterSeq int64, limit int) ([]StoredEvent, error) {
+	evs, err := s.EventsLite(sessionID, afterSeq, limit)
+	return s.rehydrateAll(evs), err
+}
+
+func (s *Store) EventsLite(sessionID string, afterSeq int64, limit int) ([]StoredEvent, error) {
 	rows, err := s.db.Query(`SELECT seq, raw FROM events WHERE session_id=? AND seq>? ORDER BY seq LIMIT ?`, sessionID, afterSeq, limit)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []StoredEvent
-	for rows.Next() {
-		var e StoredEvent
-		var raw string
-		if err := rows.Scan(&e.Seq, &raw); err != nil {
-			return nil, err
-		}
-		e.Raw = []byte(raw)
-		out = append(out, e)
+	return scanEvents(rows)
+}
+
+func (s *Store) rehydrateAll(evs []StoredEvent) []StoredEvent {
+	for i := range evs {
+		evs[i].Raw = s.rehydrate(evs[i].Raw)
 	}
-	return out, rows.Err()
+	return evs
 }
 
 // beforeExtendPages caps how far EventsBefore looks back for a user turn (DESIGN §17.14).
@@ -875,6 +923,12 @@ const beforeExtendPages = 3
 // backwards to the nearest one, looking at most beforeExtendPages pages back; past
 // that the page is cut at its original boundary. moreBefore reports older events.
 func (s *Store) EventsBefore(sessionID string, before int64, limit int) (evs []StoredEvent, moreBefore bool, err error) {
+	evs, moreBefore, err = s.EventsBeforeLite(sessionID, before, limit)
+	return s.rehydrateAll(evs), moreBefore, err
+}
+
+// EventsBeforeLite is EventsBefore with large bodies left elided (the transcript view).
+func (s *Store) EventsBeforeLite(sessionID string, before int64, limit int) (evs []StoredEvent, moreBefore bool, err error) {
 	if before <= 0 {
 		before = 1<<63 - 1
 	}
@@ -1182,7 +1236,7 @@ func (s *Store) LastEvents(sessionID string, n int) ([][]byte, error) {
 		if err := rows.Scan(&raw); err != nil {
 			return nil, err
 		}
-		out = append(out, []byte(raw))
+		out = append(out, s.rehydrate([]byte(raw)))
 	}
 	return out, rows.Err()
 }

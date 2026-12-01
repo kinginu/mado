@@ -1,0 +1,14 @@
+/* session styles (DESIGN §33.12, §33.18): owned by the page-ui track. */
+.kbs-nav { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; }
+.kbs-nav a { color: var(--muted); }
+.kbs h1 { font-size: 22px; margin: 14px 0 2px; }
+.kbs-meta { font-size: 13px; margin: 0 0 12px; }
+.kbs-note { font-size: 13px; }
+.kbs h2 { font-size: 15px; margin: 22px 0 6px; }
+.kbs-table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.kbs-table th, .kbs-table td { text-align: left; vertical-align: top; padding: 6px 8px; border: 0; border-bottom: 1px solid var(--border); background: none; }
+.kbs-table thead th { font-size: 12px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+.kbs { max-width: 860px; margin: 0 auto; }
+.kbs-table a { color: var(--fg); }
+.kbs-table tbody th { white-space: nowrap; }
+.kbs-read th, .kbs-discussed th { font-weight: 500; color: var(--muted); }

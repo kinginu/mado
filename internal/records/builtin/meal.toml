@@ -1,0 +1,73 @@
+name = "meal"
+title = "Meal"
+icon = "🍽️"
+description = "A meal or snack: what was eaten, with energy and protein when known."
+summary = '{meal}[: {items.name}][ · {kcal} kcal]'
+
+[[fields]]
+key = "meal"
+label = "Meal"
+type = "enum"
+values = ["breakfast", "lunch", "dinner", "snack"]
+required = true
+
+[[fields]]
+key = "items"
+label = "Items"
+type = "list"
+description = "One entry per dish or food."
+
+  [[fields.fields]]
+  key = "name"
+  label = "Name"
+  type = "text"
+  required = true
+
+  [[fields.fields]]
+  key = "amount"
+  label = "Amount"
+  type = "text"
+  description = "Free text, e.g. 1 bowl, 200 g."
+
+  [[fields.fields]]
+  key = "kcal"
+  label = "Energy"
+  type = "number"
+  unit = "kcal"
+  min = 0
+  max = 10000
+
+  [[fields.fields]]
+  key = "protein_g"
+  label = "Protein"
+  type = "number"
+  unit = "g"
+  min = 0
+  max = 1000
+
+[[fields]]
+key = "kcal"
+label = "Total energy"
+type = "number"
+unit = "kcal"
+min = 0
+max = 20000
+
+[[fields]]
+key = "photo_file_ids"
+label = "Photos"
+type = "list"
+of = "text"
+description = "Ids of files the user uploaded in mado."
+
+[[fields]]
+key = "note"
+label = "Note"
+type = "text"
+
+[views]
+columns = ["meal", "items", "kcal", "note"]
+
+[views.chart]
+fields = ["kcal"]
+agg = "sum"

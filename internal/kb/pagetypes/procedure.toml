@@ -1,0 +1,44 @@
+name = "procedure"
+title = "手順"
+description = "A procedure or algorithm: its goal, its steps, worked traces and exceptions."
+properties = ["章"]
+
+[[skeleton]]
+role = "summary"
+required = true
+lead = true
+
+[[skeleton]]
+role = "checkpoints"
+required = true
+lead = true
+
+[[skeleton]]
+role = "goal"
+required = true
+nest = ["part", "example"]
+
+[[skeleton]]
+role = "steps"
+required = true
+nest = ["part", "example"]
+min_parts = 1
+hint = "one part section per step; the renderer numbers them, so headings are bare nouns"
+
+[[skeleton]]
+role = "trace"
+repeat = true
+nest = ["part"]
+
+[[skeleton]]
+role = "exceptions"
+nest = ["part", "example"]
+
+[[skeleton]]
+role = "pitfalls"
+nest = ["part", "example"]
+
+[[skeleton]]
+role = "sources"
+required = true
+cites = true

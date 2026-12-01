@@ -1,0 +1,105 @@
+\documentclass[../main.tex]{subfiles}
+\newcommand{\amat}{\mathrm{AMAT}}
+\newcommand{\miss}[1]{m_{#1}}
+\begin{document}
+
+\chapter{キャッシュ}
+\label{chap:l01}
+\lessoninfo{
+  video={Lesson 1，動画 1--9},
+  textbook={H\&P \cite{hp2017} §B.1},
+  keywords={キャッシュ，ブロック，AMAT},
+}
+
+この章では，キャッシュがなぜ速いかと，その性能を
+どう測るかを述べる．第2章はこれを仮想記憶と組み合わせる．
+
+\section{局所性}
+\label{sec:l01-locality}
+
+プログラムは最近使ったデータを再び使う．\source{Lesson 1，動画 1--2；\cite{denning1968}．}
+これを\term[きょくしょせい]{局所性}[locality]という．%
+\margin{局所性は時間的と空間的の 2 種類に分けられる．}
+
+\begin{definition}[時間的局所性]
+  \label{def:l01-temporal}
+  最近アクセスしたアドレスに再びアクセスする傾向を
+  \term[じかんてききょくしょせい]{時間的局所性}[temporal locality]という．
+\end{definition}
+
+\begin{keypoint}
+  局所性があるので，小さく速い記憶が大部分のアクセスに答えられる．
+\end{keypoint}
+
+\section{平均アクセス時間}
+\label{sec:l01-amat}
+
+\subsection{定義}
+\label{sec:l01-amat-def}
+
+平均アクセス時間は次の式で表す（\cref{eq:l01-amat}）．\tip{ヒット時間は \SI{1}{\nano\second} 程度である．}
+\begin{equation}
+  \label{eq:l01-amat}
+  \amat = t_h + \miss{1} \times t_p
+\end{equation}
+ヒット率は \num{0.95}，帯域は \SI{25.6}{\giga\byte\per\second} とする．
+
+\begin{example}[AMAT の計算]
+  \label{ex:l01-amat}
+  ヒット時間 1 サイクル，ミス率 5~\%，ミスペナルティ 20 サイクルなら
+  $\amat = 1 + 0.05 \times 20 = 2$ サイクルである．
+\end{example}
+
+\subsection{測定}
+\label{sec:l01-measure}
+
+\cref{sec:l01-locality} の考え方を使って測る．\enquote{ミス}の種類を\cref{tab:l01-misses}に示す．\caution{測定には~\texttt{perf}~を使う．}
+
+\begin{table}[htbp]
+  \centering\small
+  \caption{ミスの 3 分類．}
+  \label{tab:l01-misses}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    分類 & 原因 & 対策 \\
+    \midrule
+    初期参照 & 初めてのアクセス & プリフェッチ \\
+    容量 & \multicolumn{2}{l}{キャッシュが小さい} \\
+    競合 & 同じセット & 連想度を上げる \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{description}
+  \item[ヒット] 要求したブロックがある．
+  \item[ミス] 要求したブロックがない．
+    \begin{itemize}
+      \item 下位の記憶から読む．
+    \end{itemize}
+\end{description}
+
+\begin{lstlisting}[language=C, numbers=none, caption={配列の走査．}]
+for (int i = 0; i < n; i++)
+    sum += a[i];
+\end{lstlisting}
+
+\begin{figure}[htbp]
+  \centering
+  \input{figures/l01-hierarchy}
+  \caption{記憶階層．上ほど速く小さい．}
+  \label{fig:l01-hierarchy}
+\end{figure}
+
+\cref{fig:l01-hierarchy} は記憶階層を示す．\sidenote{詳しくは \url{https://example.org/memory} を参照．}
+
+\paragraph{注意点}
+\begin{note}
+  ミス率は\emph{プログラム}によって大きく変わる．
+\end{note}
+
+\begin{keypoint}[まとめ]
+  AMAT はヒット時間とミス率とミスペナルティで決まる．
+  ミス率を下げるには局所性を活かす．
+\end{keypoint}
+
+\end{document}

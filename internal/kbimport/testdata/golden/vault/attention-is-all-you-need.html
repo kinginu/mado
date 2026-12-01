@@ -1,0 +1,33 @@
+<article data-type="note">
+<header>
+  <h1>Attention Is All You Need</h1>
+</header>
+
+<section id="summary" data-role="summary">
+  <h2>概要</h2>
+  <p>The Transformer replaces recurrence with self-attention. Every position attends to every other position in one step, so the path length between any two tokens is constant.</p>
+</section>
+
+<section id="scaled-dot-product-attention" data-role="part">
+  <h2>Scaled dot-product attention</h2>
+  <div class="math">\mathrm{Attention}(Q,K,V) = \mathrm{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V</div>
+  <p>The scaling by <span class="math">\sqrt{d_k}</span> keeps the softmax out of its flat regions when <span class="math">d_k</span> is large.</p>
+  <aside data-kind="note"><p>Attention is all you need, but positional encodings are all you forget.
+— a reviewer, probably</p></aside>
+</section>
+
+<section id="meta" data-role="part">
+  <h2>メタデータ</h2>
+  <dl><dt>authors</dt><dd>Vaswani, Shazeer, Parmar</dd><dt>year</dt><dd>2017</dd><dt>タグ</dt><dd><a href="item:tag-ml">#ml</a>，<a href="item:tag-paper">#paper</a></dd></dl>
+</section>
+
+<section id="sources" data-role="sources">
+  <h2>出典</h2>
+  <ul>
+    <li>Paper: <cite data-kind="paper" data-ref="arxiv:1706.03762">arXiv 1706.03762</cite></li>
+    <li>The annotated version: <cite data-kind="web" data-ref="https://nlp.seas.harvard.edu/annotated-transformer/">https://nlp.seas.harvard.edu/annotated-transformer/</cite></li>
+    <li>DOI of the NeurIPS proceedings: <cite data-kind="paper" data-ref="doi:10.5555/3295222.3295349">https://doi.org/10.5555/3295222.3295349</cite></li>
+    <li>An old mirror without TLS: http://example.com/attention.html（http://example.com/attention.html）</li>
+  </ul>
+</section>
+</article>

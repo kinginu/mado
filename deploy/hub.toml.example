@@ -28,7 +28,7 @@ name = "glm-pair"
 kind = "router"
 main = "oc-strong"
 # auto_allow_all = true                  # mado auto mode allows every request of this
-#                                         # profile, no rules or classifier (DESIGN §29)
+#                                         # profile, no rules or classifier (DESIGN §18.7)
 [profiles.aliases]
 fable = "oc-strong"
 opus = "oc-worker"
@@ -73,7 +73,9 @@ enabled = true
 data_dir = "~/.local/share/mado/files"    # uploads and generated images, by sha256
 max_file_mb = 20                          # per upload
 user_quota_mb = 1024                      # per user, all files
-max_tool_rounds = 8                       # tool rounds per user message, then a notice
+max_tool_rounds = 8                       # tool rounds per user message; at the limit the user gets a
+                                          # notice and the model one call without tools to say where it
+                                          # stopped. A tool set may raise it for the turns that offer it.
 
 # Tools (DESIGN §17.7, §17.12). Chat models get every enabled tool; code sessions get
 # web_search and fetch_url through the worker's mado MCP server. A tool whose backend is
@@ -93,6 +95,20 @@ max_tool_rounds = 8                       # tool rounds per user message, then a
 # [chat.tools.search]
 # kind = "brave"                          # Brave Search API, X-Subscription-Token
 # key_ref = "brave"
+
+# Chats backed by Claude Code (DESIGN §35): the default new chat when a worker with
+# chat = true is online; "Light" in the form is the hub's own runner.
+# [chat.claude]
+# enabled = true
+# machine = ""                            # pin chats to one worker; "" = the first online chat worker
+# profile = "subscription"                # the form's default profile
+
+# A harmless tool that asks for approval before it writes a line into a scratch table
+# (DESIGN §31.8): for trying the approval card. Off by default; do not leave it on.
+# [chat.tools.demo_approval]
+# enabled = true
+# risk = "other"                          # payment | credential | irreversible | other
+# max_tool_rounds = 0                     # a tool set's own limit; 0 = [chat] max_tool_rounds
 
 # generate_image: kind = "none" (default) or "openai" (the Images API, b64 answers)
 # [chat.tools.image]
@@ -172,6 +188,91 @@ classifier = "glm-5.3-flash"             # a [[chat.models]] name; omit = rules 
 # worktree) and starts code sessions from a plan you approve. Optional.
 # [concierge]
 # model = "glm-5.3-flash"                # a [[chat.models]] name; omit = the chat default
+# max_tool_rounds = 12                   # the concierge's own limit; 0 = [chat] max_tool_rounds
+
+# Web Push (DESIGN §31.9): notifies a user's devices that an approval waits. On by
+# default; nothing is sent until a device subscribes under Settings. The VAPID keys are
+# generated on first start and kept in the database.
+# Credential broker (DESIGN §32): site_logins and site_login appear for a user only while a
+# worker with their vault account and a browser is online. Every sign-in needs an approval.
+# [vault]
+# enabled = true                         # default
+# releases_per_hour = 10                 # per user
+
+# The complete session record (DESIGN §34): workers ship every Claude Code transcript on
+# their machine (sessions started in a terminal too); the hub keeps them as read-only
+# sessions of their machine's owner. A machine's owner: set on its page (/machines/<name>),
+# else this map, else the hub's only user; without one its transcripts wait on the worker.
+# [ingest]
+# enabled = true                         # default
+# retention_days = 0                     # delete recorded sessions idle this long; 0 = keep everything
+# [ingest.owners]
+# gpu1 = "me@example.org"                # machine name = user e-mail (or sub)
+
+# Importing notes into the knowledge base (DESIGN §33.20): the CLI (`mado hub kb-import`)
+# reads any directory; the import routes read only below `allow` (uploaded zips always work).
+# [kb_import]
+# allow = ["/srv/notes"]                 # server directories an import may read; [] = none
+# tex_image = "latex-lecture-notes:tl2025"  # Docker image that compiles TikZ figures; "" = no figures
+# max_upload_mb = 200                    # an uploaded vault zip
+# scratch = ""                           # unpacked uploads and figure builds; default the system temp
+
+# [push]
+# enabled = true
+# subject = "https://mado.example.ts.net"  # VAPID contact (mailto: or https:); default base_url
+# endpoint_hosts = ["fcm.googleapis.com", "*.push.apple.com"]  # replaces the built-in list
+#                                         # of browser push services
+# allow_any_host = false                  # drop the host list; https and public addresses
+#                                         # are still required
+
+# Records (DESIGN §29): the life log chat sessions write through record_* tools. On by
+# default; timezone is the zone of users who have not set their own.
+# [records]
+# enabled = true
+# timezone = "Asia/Tokyo"                # default UTC
+
+# Chat digests (DESIGN §29.10): every chat and code session gets a chat_digest record per
+# local day of activity, written by this model once the session is quiet. Off without
+# model; the other values are the defaults. The session owner pays (usage kind chat_digest).
+# [records.digest]
+# model = "glm-5.3-flash"                # a [[chat.models]] name; omit = no digests
+# enabled = true
+# idle = "30m"                           # quiet this long before a session is digested
+# daily_at = "03:00"                     # each owner's local time: digest whatever is pending
+# max_input_tokens = 24000               # per day of a session; head and tail kept beyond it
+# include_code_sessions = true
+# include_external_sessions = true       # sessions recorded from Claude Code transcripts (DESIGN §34)
+# min_user_messages = 1                  # skip rule: fewer user messages, or fewer bytes of
+# min_bytes = 200                        #   user and assistant text, get no call and no record
+# backfill_days = 3                      # at start, older events of unseen sessions are skipped
+# max_attempts = 5                       # failures in a row before retries stop until new activity
+
+# Location history (DESIGN §30): phones post points (OwnTracks, Overland) with a device
+# token, Google Timeline exports are imported, and the hub derives stay and trip records.
+# On by default when [records] is on; every value below is the default.
+# [location]
+# enabled = true
+# min_interval = "10s"                   # a point is stored when at least this long
+# min_distance_m = 15                    #   or this far from the last stored one
+# max_accuracy_m = 200                   # detection ignores fixes less accurate than this
+# stay_radius_m = 100                    # a stay's points are within this of its centre
+# stay_min = "5m"                        # a stay lasts at least this long
+# merge_gap = "15m"                      # stays at one place closer than this merge
+# silence = "60m"                        # no points for this long ends a stay
+# detect_delay = "30s"                   # detection runs this long after the last upload
+# max_import_mb = 1024                   # per uploaded Google file
+# max_body_kb = 4096                     # per phone request
+# path_max_points = 2000                 # per day of GET /api/loc/days
+# The day page's map (DESIGN §30.12): raster tiles through the hub's own cache, so the
+# browser never contacts the tile server. tiles = "" turns the map off.
+# [location.map]
+# tiles = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+# attribution = "© OpenStreetMap contributors"
+# max_zoom = 19
+# cache_mb = 300                         # on-disk cap; least recently used tiles go first
+# cache_ttl = "168h"                     # at least 168h for tile.openstreetmap.org
+# concurrency = 2                        # parallel requests to the tile server
+# user_agent = "mado-tile-proxy/1.0 (self-hosted personal hub; on-disk tile cache)"
 
 # The inbox (DESIGN §23): read-only collection of feeds, chat, mail and notifications
 # into mado, with scheduled digests and task proposals. Items are visible to the

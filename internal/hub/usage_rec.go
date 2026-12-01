@@ -91,8 +91,8 @@ func (h *Hub) recordCodeUsage(sessionID string, seq int64, raw []byte) {
 		return
 	}
 	kind := KindCode
-	if s.Kind == KindDigest {
-		kind = KindDigest // a claude digest job (DESIGN §23.6)
+	if s.Kind == KindDigest || s.Kind == KindClaudeChat {
+		kind = s.Kind // a claude digest job (DESIGN §23.6), a Claude Code chat (§35)
 	}
 	var prof *proto.Profile
 	if p, err := h.store.Profile(s.ProfileName); err == nil && p.Kind == proto.KindRouter {
@@ -178,7 +178,7 @@ func (a modelTokens) minus(b modelTokens) modelTokens {
 // publishEvent sends a newly stored event to the session's viewers: its blocks as
 // JSON and, when it can change the model usage, the Models panel.
 func (h *Hub) publishEvent(sessionID string, seq int64, raw []byte) {
-	if data := h.eventJSON(seq, raw); data != "" {
+	if data := h.eventJSON(sessionID, seq, raw); data != "" {
 		h.broker.publish(sessionID, sseMsg{event: "block", id: fmt.Sprint(seq), data: data})
 	}
 	if h.noteModelEvent(sessionID, raw) {

@@ -223,7 +223,9 @@ func TestDigestClaudeFallback(t *testing.T) {
 	x.llm.mu.Lock()
 	x.llm.script = []string{chatStream("msg_e", "## angel\n- third")}
 	x.llm.mu.Unlock()
-	x.do(t, "POST", "/api/inbox/digests", nil, &started)
+	if st := x.do(t, "POST", "/api/inbox/digests", nil, &started); st != 202 {
+		t.Fatalf("start %d", st)
+	}
 	ss = core.next(proto.TStartSession).(*proto.StartSession)
 	core.send(&proto.Ack{Ref: ss.ID, OK: true})
 	core.next(proto.TUserMessage)
@@ -239,7 +241,9 @@ func TestDigestClaudeFallback(t *testing.T) {
 	x.llm.mu.Lock()
 	x.llm.script = []string{chatStream("msg_f", "## angel\n- fourth")}
 	x.llm.mu.Unlock()
-	x.do(t, "POST", "/api/inbox/digests", nil, &started)
+	if st := x.do(t, "POST", "/api/inbox/digests", nil, &started); st != 202 {
+		t.Fatalf("start %d", st)
+	}
 	ss = core.next(proto.TStartSession).(*proto.StartSession)
 	core.send(&proto.Ack{Ref: ss.ID, OK: false, Error: "job: cwd must be the worker's job_dir"})
 	d = waitDigestState(t, x, started.ID)

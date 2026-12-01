@@ -1,13 +1,26 @@
 package chat
 
-import "time"
+import (
+	"strings"
+	"time"
+)
+
+// DateLine states today's date in now's location and names the zone, so a user east
+// of UTC does not see yesterday's date in the morning.
+func DateLine(now time.Time) string {
+	zone := now.Location().String()
+	if abbr, _ := now.Zone(); abbr != "" && abbr != zone && !strings.HasPrefix(abbr, "+") && !strings.HasPrefix(abbr, "-") {
+		zone += " (" + abbr + ")"
+	}
+	return "Today's date is " + now.Format("2006-01-02 (Monday)") + " in the user's time zone, " + zone + "."
+}
 
 // ConciergeSystem is the system prompt of a concierge session (DESIGN §20.4): it
 // turns what the user wants into directories and sessions; the design and the
 // implementation happen inside the sessions it starts.
 func ConciergeSystem(now time.Time) string {
 	return "You are mado's concierge, in a private, self-hosted tool that runs Claude Code sessions on the user's machines.\n" +
-		"Today's date is " + now.UTC().Format("2006-01-02 (Monday)") + ".\n" +
+		DateLine(now) + "\n" +
 		"Answer in the language the user writes in. Keep your messages short.\n\n" +
 		"Your job is to turn what the user wants to do into prepared directories and started sessions. " +
 		"You do not design or implement the project yourself: the design discussion and the implementation happen " +

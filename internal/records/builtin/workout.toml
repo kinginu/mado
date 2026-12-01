@@ -1,0 +1,69 @@
+name = "workout"
+title = "Workout"
+icon = "🏋️"
+description = "A training session: gym, run, swim and so on."
+summary = '{kind}[ · {duration}][: {exercises.name}]'
+
+[[fields]]
+key = "kind"
+label = "Kind"
+type = "text"
+required = true
+description = "e.g. gym, run, swim, yoga."
+
+[[fields]]
+key = "exercises"
+label = "Exercises"
+type = "list"
+
+  [[fields.fields]]
+  key = "name"
+  label = "Exercise"
+  type = "text"
+  required = true
+
+  [[fields.fields]]
+  key = "sets"
+  label = "Sets"
+  type = "list"
+
+    [[fields.fields.fields]]
+    key = "reps"
+    label = "Reps"
+    type = "integer"
+    min = 0
+    max = 10000
+
+    [[fields.fields.fields]]
+    key = "weight_kg"
+    label = "Weight"
+    type = "number"
+    unit = "kg"
+    min = 0
+    max = 1000
+
+    [[fields.fields.fields]]
+    key = "duration_s"
+    label = "Duration"
+    type = "duration"
+    min = 0
+    max = 86400
+
+[[fields]]
+key = "duration"
+label = "Duration"
+type = "duration"
+min = 0
+max = 86400
+
+[[fields]]
+key = "note"
+label = "Note"
+type = "text"
+
+[views]
+columns = ["kind", "exercises", "duration", "note"]
+
+[views.chart]
+fields = ["duration"]
+agg = "sum"

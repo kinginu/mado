@@ -117,7 +117,7 @@ func (h *Hub) apiSetMode(w http.ResponseWriter, r *http.Request, ws *WebSession)
 	if s == nil {
 		return
 	}
-	if s.IsChat() || s.Kind == KindDigest {
+	if s.IsChat() || s.Kind == KindDigest || s.Kind == KindClaudeChat { // a Claude Code chat stays in default (DESIGN §35)
 		apiError(w, http.StatusBadRequest, "only a code session has a permission mode")
 		return
 	}

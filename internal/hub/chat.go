@@ -10,9 +10,9 @@ import (
 
 	"github.com/kinginu/mado/internal/chat"
 	"github.com/kinginu/mado/internal/files"
-	"github.com/kinginu/mado/internal/inbox"
 	"github.com/kinginu/mado/internal/messages"
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/records"
 	"github.com/kinginu/mado/internal/tools"
 )
 
@@ -46,6 +46,7 @@ func (h *Hub) setupChat() error {
 	h.runner.MaxToolRounds = h.cfg.Chat.MaxToolRounds
 	h.runner.Tools = h.tools
 	h.runner.Currency = h.cfg.Budgets.Currency
+	h.runner.Budget = h.checkBudget // between the rounds of a turn (DESIGN §31.7)
 	// A hub that stopped mid-turn left chat sessions "running"; no runner survives it.
 	h.store.ResetChatStates()
 	return nil
@@ -56,6 +57,10 @@ func (h *Hub) Close() {
 	h.stopHousekeeping()
 	h.rl.close()
 	h.closeInbox()
+	h.closeLocation()
+	h.closeChatDigest()
+	h.closePush()
+	h.closeSessionRecord()
 	if h.planCancel != nil {
 		h.planCancel()
 		h.planWG.Wait()
@@ -63,15 +68,6 @@ func (h *Hub) Close() {
 	if h.runner != nil {
 		h.runner.Close()
 	}
-}
-
-// chatTools are the tools a chat turn offers, for the session panel.
-func (h *Hub) chatTools() []string {
-	n := append([]string{}, h.tools.Names()...)
-	if h.inbox != nil {
-		n = append(n, inbox.ChatToolNames...)
-	}
-	return n
 }
 
 // chatModels lists the models for the form: the default first, then by name.
@@ -172,16 +168,18 @@ func (h *Hub) chatTurn(s *Session, text string, fileIDs []string, note string) (
 		key = h.secrets.Keys[m.KeyRef]
 	}
 	t := chat.Turn{SessionID: s.ID, Owner: s.OwnerSub, Model: *m, Key: key, System: s.System, Text: text, FileIDs: fileIDs, Note: note}
-	if s.Concierge {
-		t.Tools = conciergeTools{h: h, sessionID: s.ID, owner: s.OwnerSub}
-		t.Prompt = chat.ConciergeSystem(time.Now())
+	t.Zone = time.UTC // the date in the prompt is the user's (DESIGN §29.3)
+	if loc, err := records.LoadZone(h.userTZ(s.OwnerSub)); err == nil {
+		t.Zone = loc
 	}
-	if it := h.inboxTools(s.OwnerSub); it != nil { // DESIGN §23.7
-		base := t.Tools
-		if base == nil {
-			base = h.tools
-		}
-		t.Tools = toolSets{base, it}
+	if s.Concierge {
+		t.Prompt = chat.ConciergeSystem(time.Now().In(t.Zone))
+	}
+	// The registry's tools for this session (DESIGN §35), every one through the
+	// approval gate (DESIGN §31).
+	t.Tools = approvalGate{h: h, sessionID: s.ID, owner: s.OwnerSub, inner: h.toolsFor(h.sessionToolCtx(s))}
+	if s.Concierge {
+		t.MaxToolRounds = h.cfg.Concierge.MaxToolRounds
 	}
 	return h.runner.Send(t)
 }

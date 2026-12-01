@@ -39,7 +39,8 @@ func cleanFileName(name string) string {
 }
 
 // apiUpload is POST /api/files: multipart with one `file` and the `session_id` of
-// one of the user's chat sessions (DESIGN §17.4).
+// one of the user's chat sessions (DESIGN §17.4), or `purpose` = record for a file a
+// record names (a meal photo, DESIGN §29.9), which belongs to no session.
 func (h *Hub) apiUpload(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 	if !h.cfg.Chat.Enabled {
 		apiError(w, http.StatusForbidden, "chat is disabled on this hub")
@@ -52,7 +53,7 @@ func (h *Hub) apiUpload(w http.ResponseWriter, r *http.Request, ws *WebSession) 
 		apiError(w, http.StatusBadRequest, "expected multipart/form-data")
 		return
 	}
-	var sessionID, name string
+	var sessionID, purpose, name string
 	var data []byte
 	for {
 		part, err := mr.NextPart()
@@ -67,6 +68,9 @@ func (h *Hub) apiUpload(w http.ResponseWriter, r *http.Request, ws *WebSession) 
 		case "session_id":
 			b, _ := io.ReadAll(io.LimitReader(part, 64))
 			sessionID = strings.TrimSpace(string(b))
+		case "purpose":
+			b, _ := io.ReadAll(io.LimitReader(part, 64))
+			purpose = strings.TrimSpace(string(b))
 		case "file":
 			if data != nil {
 				apiError(w, http.StatusBadRequest, "one file per upload")
@@ -89,14 +93,21 @@ func (h *Hub) apiUpload(w http.ResponseWriter, r *http.Request, ws *WebSession) 
 		apiError(w, http.StatusBadRequest, "no file")
 		return
 	}
-	s, err := h.store.Session(sessionID)
-	if !proto.ValidSessionID(sessionID) || err != nil || s.OwnerSub != ws.User.Sub {
-		apiError(w, http.StatusNotFound, "no such session")
-		return
-	}
-	if !s.IsChat() {
-		apiError(w, http.StatusBadRequest, "files go to chat sessions only")
-		return
+	if purpose == "record" && sessionID == "" {
+		if h.records == nil {
+			apiError(w, http.StatusNotFound, "records are disabled on this hub")
+			return
+		}
+	} else {
+		s, err := h.store.Session(sessionID)
+		if !proto.ValidSessionID(sessionID) || err != nil || s.OwnerSub != ws.User.Sub {
+			apiError(w, http.StatusNotFound, "no such session")
+			return
+		}
+		if !s.IsChat() && s.Kind != KindClaudeChat {
+			apiError(w, http.StatusBadRequest, "files go to chat sessions only")
+			return
+		}
 	}
 	mimeType, _, err := files.Classify(name, data) // the client's Content-Type is ignored
 	if err != nil {
@@ -113,13 +124,13 @@ func (h *Hub) apiUpload(w http.ResponseWriter, r *http.Request, ws *WebSession) 
 		apiError(w, http.StatusInternalServerError, "could not store the file")
 		return
 	}
-	f := FileRow{ID: proto.NewID(), OwnerSub: ws.User.Sub, SessionID: s.ID, Name: name, Mime: mimeType, Size: int64(len(data)),
+	f := FileRow{ID: proto.NewID(), OwnerSub: ws.User.Sub, SessionID: sessionID, Name: name, Mime: mimeType, Size: int64(len(data)),
 		SHA256: sha, Origin: "upload"}
 	if err := h.store.InsertFile(f); err != nil {
 		apiError(w, http.StatusInternalServerError, "could not store the file")
 		return
 	}
-	h.store.Audit(ws.User.Sub, "file_upload", s.ID+" "+f.ID+" size="+strconv.FormatInt(f.Size, 10))
+	h.store.Audit(ws.User.Sub, "file_upload", sessionID+" "+f.ID+" size="+strconv.FormatInt(f.Size, 10))
 	stored, _ := h.store.File(f.ID)
 	writeJSON(w, http.StatusCreated, fileJSON(stored))
 }
@@ -133,6 +144,10 @@ func (h *Hub) apiDeleteFile(w http.ResponseWriter, r *http.Request, ws *WebSessi
 	}
 	if h.store.FileReferenced(f) {
 		apiError(w, http.StatusConflict, "the file is part of a sent message; delete the session instead")
+		return
+	}
+	if h.store.FileInKB(f) {
+		apiError(w, http.StatusConflict, "the file is a page attachment; delete the attachment instead")
 		return
 	}
 	orphan, err := h.store.DeleteFile(f)

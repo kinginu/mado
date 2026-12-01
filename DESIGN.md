@@ -131,6 +131,8 @@ Worker → hub
 | `ack` | `ref` (id of the hub frame), `ok`, `error?` |
 | `tool_call` | M8, see §17.12: `session_id`, `call_id`, `name` (`web_search`, `fetch_url`; M16: `propose_task` from a digest job), `args` (raw tool input) |
 | `fs_result` | M12, see §20.2: `request_id`, `ok`, `data` (JSON) or `error` |
+| `vault_status`, `vault_result` | M29, see §32.5: the broker's accounts and browsers; answers to the vault frames |
+| `ingest_batch`, `ingest_status` | M32, see §34.4: transcript lines from a byte range of one file; the ingestion's state |
 
 Hub → worker
 
@@ -149,6 +151,9 @@ Hub → worker
 | `tool_result` | M8: `session_id`, `call_id`, `content` (text for claude), `is_error?` |
 | `fs_inspect` | M12, see §20.2: `request_id`, `kind` (`list_projects`, `inspect`), `path?` (worker capability `fs`) |
 | `fs_prepare` | M12, see §20.3: `request_id`, `action` (`mkdir`, `git_init`, `clone`, `worktree`), `path`, `repo?`, `url?`, `branch?`, `base?` |
+| `vault_list`, `vault_prepare`, `vault_fill` | M29, see §32.5: listing, card fields, an approved release (worker capability `vault`) |
+| `ingest_ack`, `ingest_rescan` | M32, see §34.4: the answer to one batch; "send your transcripts" (worker capability `ingest`) |
+| `session_tools` | M31, see §35.2: `session_id`, `tool_defs[]` (the session's new hub tool list; capability `hub_tools`). `start_session` gains `tool_defs[]` and `chat?`, `tool_result` `event?`, `user_message` `content?`, `echo?`, `echo_note?` |
 
 Recovery semantics (M2):
 
@@ -421,8 +426,82 @@ settings become DB overrides with Revert to hub.toml, prices move into the DB be
 cache, profile saves reach live sessions, and the editor marks retiring or unlisted model
 ids from the upstream's `/v1/models`.
 
-**M26** (done 2026-11-30): `auto_allow_all` on a router profile (§29): mado auto mode
+**M25a** (done 2026-11-30): `auto_allow_all` on a router profile (§18.7): mado auto mode
 allows every approval request of that profile's sessions at once.
+
+**M26** (decided 2026-11-22): records (§29), a life log the model writes and people
+correct. M26a (backend): declarative record types (built-in TOML files and per-user types
+in the DB), the `records` and `record_revisions` tables, the chat tools `record_*` and
+`propose_record_type` with an approval card, and the JSON API for days, tables and charts.
+M26b (done 2026-11-22, not deployed yet; §29.9): the day page, the type pages with a
+table and an SVG chart, the types index, one generated record form, the proposal card in
+the chat, the time zone setting, the chat prompt's date in the user's zone, record photo
+uploads, and an installable web app (manifest, icons, a shell-only service worker).
+
+M26c (done 2026-11-22, not deployed yet; §29.10): chat digests as records, one
+`chat_digest` record per session and local day of activity, written by `[records.digest]
+model` once a session is idle or at the owner's daily time, with a manual trigger, a status
+route and a link from the record to its session.
+
+**M27** (decided 2026-11-22): the location history (§30), a private timeline per user.
+M27a (backend, done 2026-11-22, not deployed): `internal/location` (points, places,
+imports, the OwnTracks, Overland and Google Timeline parsers, stay and trip detection),
+the built-in record types `stay` and `trip` with derived records that recomputation never
+takes from a person, the ingest endpoints with device tokens and the JSON API for the map.
+M27b (done 2026-11-22, not deployed; §30.12): a map of the day on the day page (MapLibre
+GL over raster tiles the hub proxies and caches), stay and trip rows that read well with a
+one-step "name this place", records that span midnight on both days, and the location
+settings page (phones with setup links and QR codes, Google Timeline uploads, places, data).
+M27c (done 2026-11-22, not deployed; §30.13): trips split into legs by mode, per-day
+totals of stays and trips that span days, prev/next over span days, rounded durations, and
+the digest status and "Summarise now" in the UI.
+
+**M28** (done 2026-11-22, not deployed; §31): approvals for chat tools: a general
+`approval.Request` a tool returns instead of acting, an owner-only decision route, the
+handler run out of band with the outcome as a note and a turn, session and timed grants
+(never for payments and credentials), the record type proposal moved onto it, a demo tool
+behind a flag, per-set tool-round limits with a wrap-up at the limit and the budget
+between rounds; Web Push (RFC 8291/8292 on the standard library) for "approval needed";
+the approval card, the pending list, grants in the panel and the notifications settings.
+
+**M29** (decided 2026-11-22; §32): a credential broker for the browser VM. M29a (done
+2026-11-22, not deployed): `internal/vault` drives the Bitwarden CLI for one agent
+account per mado user on the worker, the vault file (0600), the listing cache, the
+`site_logins` and `site_login` chat tools with a `credential` approval for every release,
+the `vault_*` frames, URI matching and the origin re-check, the worker's release log and
+`mado vault check|log`; the typing itself is a `Filler` the browser milestone supplies.
+
+**M30** (decided 2026-12-01; §33): a personal knowledge base written mostly by models and
+corrected by a person: pages in a fixed HTML vocabulary with section versions and patches,
+items placed on maps laid out on a row grid with editions, per-user read and understanding
+marks, provenance in both directions, and access labels enforced in the tool layer. Done
+2026-12-01, not deployed: K0 (§33.14), map UI (§33.15), pages backend (§33.16), maps
+backend with project maps (§33.17), page UI (§33.18), the `kb_*` tools and access (§33.19),
+Markdown vault and LaTeX book import (§33.20); checked end to end on a scratch hub with
+fake models (§33.21); offline reading on the phone with queued marks (§33.22). Not done:
+`discussed` events from digests, provenance of record reads, the 共通
+grouping of §33.19, `kb_records` (the record tools serve instead).
+
+**M31** (done 2026-12-01, not deployed; §35): hub tools for every session and Claude Code
+chats: one registry of hub tool sets with kinds, timeout classes and a knowledge flag, used
+by the lightweight runner and sent to Claude Code sessions as definitions
+(`start_session.tool_defs`, `session_tools`), approvals of §31 for Claude Code sessions with
+the note as a user message, the `claude_chat` session kind (neutral cwd, isolated config dir,
+no local tools) as the default new chat, and per-session knowledge scopes (normal,
+restricted, none, unrecorded). Not done: the pre-warmed process (§35.7); the checks of
+§35.11 against a real CLI with a subscription login are open (only a fake CLI was run).
+
+**M32** (decided 2026-12-01, done 2026-12-01, not deployed; §34): the complete session
+record. Workers tail every Claude Code transcript on their machine (on by default) with
+offsets, file identity, bounded acknowledged batches and backoff; the hub stores sessions
+started in a terminal as read-only sessions of origin `external` owned by the machine's
+owner, without the lines a mado session already has; large event bodies of every session
+move to shared compressed blobs (a background pass converts older rows); lookup, find and
+summary routes for provenance with deep links to an event; the session list, machine page
+and storage summary in the UI; digests of external sessions without a backfill flood;
+deletion that frees unshared blobs and an optional retention. Not done (§34.12):
+subagent transcripts, "Resume in mado" for a recorded session, full-text search, moving the
+older `/history` rows; the format assumptions of §34.2 are unchecked against real files.
 
 Later: `pi` adapter, natural-language session start, sharing, `modelOverrides`.
 
@@ -1334,6 +1413,33 @@ run on home-mado (§18.5) is still to do.
   panel shows the switch off for a `default`/`acceptEdits` session with the hint "turn on
   to let mado decide approvals from now on", and after the switch the permissions label
   reads "auto (mado)".
+
+### 18.7 Allow everything on a profile (M25a, decided 2026-11-30)
+
+The owner runs one router profile (`nanoglm-aiand`: an uncensored GLM 5.3 directing AI&
+workers) where reviewing approvals is not wanted: in mado auto mode every request should
+pass. Claude Code's `bypassPermissions` stays unavailable (§15) because it also hides the
+requests from mado; the requests should still be recorded and visible.
+
+* **Config.** `auto_allow_all = true` on a `[[profiles]]` entry (JSON `auto_allow_all` in
+  the profile editor, §28). Router profiles only: on a subscription profile `auto` is
+  Claude Code's own mode, so the hub config loader and the editor reject the field there.
+* **Pipeline.** In `autoApproval` (§18.2) the flag comes before the rules: the request is
+  allowed with `decided_by = "rule:allow-all"`, reason "the profile allows every request
+  (auto_allow_all)". Deny rules and the classifier are not consulted (no classifier
+  tokens are spent). An earlier "allow for session" still answers first, as before.
+* **Unchanged.** Questions (`AskUserQuestion`, §21.3) still go to the user. Only sessions in
+  mado auto mode with the switch on are affected: the same profile in `default` or
+  `acceptEdits`, or with the panel switch off, asks the user as always. Every decision is
+  still stored, published as a collapsed "auto-allowed" card, counted in the panel's Auto
+  decisions and written to the audit log. The flag answers only claude's permission
+  prompts: a hub tool's own approval (§31, including the `payment` and `credential`
+  risks) and an `[ask]` knowledge page (§33) still put a card before the owner.
+* **Tests.** `internal/hub/m25a_test.go`: a deny-rule command and a classifier-worthy one are
+  both allowed without a classifier call, a question stays pending, default mode still
+  asks; config and editor accept the field on a router profile and reject it on a
+  subscription one. `m25a_gate_test.go`: on such a session `kb_read` of an `[ask]` page and
+  `propose_record_type` still wait for a card.
 
 ## 19. Local mode: one computer, no server, no IdP (M10, decided 2026-10-19)
 
@@ -3313,27 +3419,3897 @@ case: the successor is written `deepseek-ai/DeepSeek-V4.1-Flash-1017` in the
 announcement and `deepseek-ai/deepseek-v4.1-flash-1017` in the list), and nothing when the list could not be
 loaded. The top line adds "N models retiring" when any are.
 
-## 29. Allow everything on a profile (M26, decided 2026-11-30)
+## 29. Records: a life log the model writes and people correct (M26, decided 2026-11-22)
 
-The owner runs one router profile (`nanoglm-aiand`: an uncensored GLM 5.3 directing AI&
-workers) where reviewing approvals is not wanted: in mado auto mode every request should
-pass. Claude Code's `bypassPermissions` stays unavailable (§15) because it also hides the
-requests from mado; the requests should still be recorded and visible.
+mado becomes a personal life-log assistant. Facts the user mentions in a chat (a weight,
+a meal, a gym session) and digests of chats become **records**: typed, structured rows in
+the hub database, which is the source of truth. The model writes them through tools while
+it chats, the user corrects them in the UI, and the pages (a page per day, a table and a
+chart per type) are views computed from the database, never documents the model edits.
+M26a is the backend (`internal/records`, the hub glue, the API); M26b the SPA pages.
 
-* **Config.** `auto_allow_all = true` on a `[[profiles]]` entry (JSON `auto_allow_all` in
-  the profile editor, §28). Router profiles only: on a subscription profile `auto` is
-  Claude Code's own mode, so the hub config loader and the editor reject the field there.
-* **Pipeline.** In `autoApproval` (§18.2) the flag comes before the rules: the request is
-  allowed with `decided_by = "rule:allow-all"`, reason "the profile allows every request
-  (auto_allow_all)". Deny rules and the classifier are not consulted (no classifier
-  tokens are spent). An earlier "allow for session" still answers first, as before.
-* **Unchanged.** Questions (`AskUserQuestion`, §21.3) still go to the user. Only sessions in
-  mado auto mode with the switch on are affected: the same profile in `default` or
-  `acceptEdits`, or with the panel switch off, asks the user as always. Every decision is
-  still stored, published as a collapsed "auto-allowed" card, counted in the panel's Auto
-  decisions and written to the audit log.
-* **Tests.** `internal/hub/m26_test.go`: a deny-rule command and a classifier-worthy one are
-  both allowed without a classifier call, a question stays pending, default mode still
-  asks; config and editor accept the field on a router profile and reject it on a
-  subscription one.
+### 29.1 Decisions
 
+* **Types are data, not code.** A record type is a declarative definition (§29.2). New
+  types need no Go code and no schema migration: the record's fields live in one JSON
+  column validated against the type. Built-in types ship as embedded TOML files, one per
+  type (`internal/records/builtin/*.toml`); user types are stored per user as JSON.
+* **Strict validation with errors the model can act on.** Unknown keys, wrong types, values
+  out of range and missing required fields are refused with a message that names the field
+  and what is expected (`meal.items[1].kcal: expected a number, got the string "120"`),
+  so the model can correct itself in the next tool call. Nothing is coerced, except the
+  documented input forms of durations and times.
+* **Every change is a revision.** Create, update, delete and restore each write a
+  `record_revisions` row with the full data after the change and who made it
+  (`user`, `assistant`, `import`, `job`), so a correction of a value the model wrote can
+  be traced. Deletes are soft (`deleted_at`).
+* **Isolation in the store.** Every `records.Store` method takes the user and filters by
+  it; handlers and tools cannot ask for another user's rows.
+* **Local dates are stored.** A record has its event time `ts` (UTC milliseconds) and the
+  IANA zone `tz` it happened in; `local_date` (YYYY-MM-DD) is computed from both at write
+  time and stored, so a day page is an index lookup and a trip abroad does not move older
+  records to other days when the user's zone setting changes.
+* **New types from a conversation need consent.** The model may propose a type; it becomes
+  active only when the user approves the card (the pattern of the concierge's plan card,
+  §20.3). The model cannot create types directly.
+
+### 29.2 Type definitions
+
+```toml
+name = "weight"                  # slug [a-z][a-z0-9_]{1,39}; unique per user, built-ins cannot be shadowed
+title = "Weight"                 # 1..80 characters
+icon = "⚖️"                       # optional, at most 8 characters
+description = "A body weight measurement."   # optional, at most 500; shown to the model
+summary = "{kg} kg[ · {body_fat_pct} % fat][ · {note}]"
+
+[[fields]]
+key = "kg"                       # [a-z][a-z0-9_]{0,39}, unique within its object
+label = "Weight"                 # optional, default the key
+type = "number"                  # number integer text bool enum date time duration list object
+unit = "kg"                      # optional, number/integer (and lists of them)
+required = true
+min = 1                          # optional, number/integer/duration (seconds)
+max = 500
+description = ""                 # optional hint for the model
+
+[views]
+columns = ["kg", "body_fat_pct", "note"]   # table column order, top-level keys; default all
+[views.chart]                    # optional
+fields = ["kg"]                  # 1..4 top-level number/integer/duration keys
+agg = "avg"                      # per day: avg sum min max count last
+```
+
+* **Field types and values.** `number`: a finite JSON number. `integer`: a whole JSON
+  number. `text`: a string, at most 20000 bytes. `bool`. `enum`: one of `values` (1..100
+  distinct strings). `date`: `YYYY-MM-DD`. `time`: `HH:MM` or `HH:MM:SS`. `duration`: stored
+  as whole seconds; accepted as a number of seconds, a Go-style string (`1h30m`, `45m`,
+  `90s`) or `H:MM:SS` (all three parts: `1:30` would be ambiguous). `list`: a JSON array of at most 500 elements; its element is
+  either `of` = a scalar type (with `values`, `unit`, `min`, `max` applying to the
+  elements) or `fields` (each element an object). `object`: an object with `fields`.
+  Nesting is at most 3 levels deep, at most 64 fields per object. `null` in data means
+  absent. A record's data is at most 64 KiB.
+* **Summary template.** `{path}` is a value: a top-level key, `obj.key` inside an object,
+  `list.key` (the values of all elements, joined with ", ") or `list` for a list of
+  scalars; `{#list}` is the element count. `[...]` is an optional group, left out when any
+  placeholder inside it is empty. `\{ \} \[ \] \\` are literal. Numbers are printed with at
+  most two decimals, durations rounded for reading (`50s`, `7m20s` below ten minutes,
+  `45m` and `3h15m` to the minute, `2d4h` to the hour from a day; the data keeps the
+  seconds), booleans as yes/no. The rendered summary is at
+  most 200 characters. Placeholders are checked against the fields when the type is saved.
+  An omitted summary becomes the first three scalar fields.
+* **Built-in types**: `weight` (kg, body_fat_pct, note), `meal` (meal = breakfast, lunch,
+  dinner or snack; items = list of {name, amount, kcal, protein_g}; kcal total;
+  photo_file_ids; note), `workout` (kind, exercises = list of {name, sets = list of
+  {reps, weight_kg, duration_s}}, duration, note), `chat_digest` (session_id, title,
+  summary, decisions, facts, tasks, people, projects).
+* **Changing a user type.** While it has no live records, anything may change. With
+  records, every existing field must keep its key and type (recursively, enum values may
+  only grow) and new fields may not be required, so the stored records stay readable.
+  A type with live records cannot be deleted. Records are not revalidated when a type
+  changes; an update of a record validates the merged data against the current type.
+  Type names are unique per user; the name `proposals` is reserved (it is an API path).
+
+### 29.3 Tables (`internal/records`, created by `records.Migrate`)
+
+```
+record_types(user_id, name, json, created_at, updated_at)             PRIMARY KEY(user_id, name)
+record_type_proposals(id, user_id, session_id, name, json, state, error, created_at, decided_at)
+records(id INTEGER PRIMARY KEY, user_id, type, ts, tz, local_date, data, text, source_kind,
+        source_session_id, source_ref, created_at, updated_at, deleted_at)
+        INDEX (user_id, local_date), INDEX (user_id, type, ts)
+records_fts                                                          FTS5 trigram over records.text
+record_revisions(record_id, rev, op, data, ts, tz, local_date, editor_kind, editor_session_id, at)
+        PRIMARY KEY(record_id, rev)
+```
+
+Times in these tables are Unix milliseconds. `text` is every string value of the data
+joined by newlines, for the search (`q`, the pattern of §23.2). `source_kind` is `chat`,
+`ui`, `import`, `api` or `job`; `op` is `create`, `update`, `delete` or `restore`; a
+proposal's `state` is `proposed`, `approved` or `rejected`.
+
+**Time zone.** Each user has a zone (`users.timezone`, a hub column, `""` = the hub
+default); the hub default is `[records] timezone` in `hub.toml`, else UTC. A write takes
+the zone from its input or the user's setting. Inputs for the event time: `ts` as an
+RFC 3339 time, Unix milliseconds (a JSON number) or a local time `YYYY-MM-DD HH:MM[:SS]`
+(also with `T`) in the record's zone; or `date` alone (`YYYY-MM-DD`, local): now when it
+is today, else 12:00 that day. An update with only `date` keeps the local time of day; with
+only `tz` it keeps the instant and recomputes `local_date`. A local time in a DST gap moves
+forward by the gap (02:30 on a spring-forward night becomes 03:30); of a repeated hour the
+first is taken.
+
+### 29.4 Chat tools
+
+Composed in `chatTurn` next to the registry and the inbox tools when `[records] enabled`
+(the default), for every chat session except the concierge (its job is starting sessions),
+scoped to the session's owner; the session panel lists them. Results are compact JSON.
+Records the tools write carry `source_kind chat`, the session id and editor `assistant`.
+Not offered to code sessions or through the MCP relay in M26a.
+
+| tool | input | result |
+|---|---|---|
+| `record_types` | `type?` | `{"now","today","timezone","types":[{name,title,description,builtin,summary,fields}]}`; `now` is local (`2026-11-22 08:00 (Sun) JST`); fields as `{key,type,label?,unit?,required?,values?,min?,max?,of?,fields?,description?}` (label only when it differs from the key) |
+| `record_add` | `type`, `data`, `ts?`, `date?`, `tz?`, `source_ref?` | `{"record": R}` |
+| `record_query` | `type?` or `types?`, `from?`, `to?` (local dates, inclusive), `q?`, `limit?` (default 50, at most 200), `aggregate?` `{fn, field?, group?}` | `{"records":[R],"more"}` or `{"aggregate": A}` |
+| `record_update` | `id`, `data?` (partial: keys replace, `null` removes), `ts?`, `date?`, `tz?` | `{"record": R}` |
+| `record_delete` | `id` | `{"deleted": id}` |
+| `propose_record_type` | `definition` (§29.2, as an object or a JSON string) | text with the `proposal_id`; the card event |
+
+`R` is `{"id","type","time" (RFC 3339 in the record's zone),"date","summary","data"}`.
+Tool inputs are decoded strictly (unknown keys are an error); `data` and `definition` may
+also be sent as JSON strings. Errors come back as the tool result text with `is_error`.
+The definitions are constant for a session (prompt caching): the type names are in the
+`record_types` result, not its description; the other descriptions name the user's zone.
+`A` is `{"type","fn","field","group","from","to","groups":[{"period","from","to","n","value"}]}`;
+`fn` is `count`, `sum`, `avg`, `min`, `max` or `last` (the latest value), `field` a
+top-level number/integer/duration key or `list.key` inside a list of objects (every
+element counts), not needed for `count`; `group` is `day`, `week` (ISO weeks, `period` is
+the Monday), `month` (`YYYY-MM`) or `none`. `n` is the number of values (records for
+`count`); an aggregate needs exactly one type. **Spans.** For a span type (§30.12) a
+`sum` of a top-level `duration` field is spread over the local dates, in the record's
+zone, that the span (time to `end`) overlaps, in proportion to the time on each; `n`
+counts the day parts. So a stay from 20:00 to 12:00 the next day adds 4 h and 12 h to
+the two days, and one that began before `from` adds its part inside the range (records
+are read from `SpanLookback` days before `from`). Every other function, field and type
+keeps one value per record on its start date: an average or a maximum of durations is
+about the records, not the days. The descriptions tell the model to record facts the user reports, to query
+instead of guessing or relying on memory, and the zone the times are in.
+
+### 29.5 Proposals and their card
+
+`propose_record_type` validates the definition like a save (a name that is a user type
+proposes a change of it), stores a `proposed` row and returns the event
+`{"type":"system","subtype":"mado_record_type","proposal_id","name","definition","state","session_id"}`.
+A newer proposal of the same name in the same session rejects the older one ("replaced
+by a newer proposal"). The renderer turns the event into a block of kind `record_type`
+with `proposal_id`; `/blocks` and SSE fill `proposal` with the current state, and every
+decision is sent as an SSE `record_type` event (the proposal view) to the session.
+`POST /api/record-types/proposals/{id}` `{"decision":"approve"|"reject"}` decides; the
+definition is validated again on approval (the user may have created the name meanwhile).
+Approval saves the type, writes the audit row `record_type_approve` and runs a chat turn on
+the note "The user approved record type …; it is active now." (`mado_note`
+`record_type`), so the model can record what the user reported; a rejection writes
+`record_type_reject` and stores its note without a turn, as for plans (§20.7). Since M28 the
+decision runs through the general approval mechanism (§31.6) with the same behaviour.
+
+### 29.6 API
+
+All routes are `requireAPI` (cookie, Origin and CSRF on writes) and scoped to the caller;
+with `[records] enabled = false` they answer 404 (except `PATCH /api/me`). Errors are
+`{"error": "…"}` with 400 (validation, the message as above, also for creating a type whose
+name exists), 404 (not the caller's or absent), 409 (a type with live records, a proposal
+already decided, or an approval whose definition no longer validates: the proposal is then
+`rejected` with that `error`).
+
+```
+GET    /api/record-types                    {"types":[T],"timezone"}
+GET    /api/record-types/{name}             T
+POST   /api/record-types                    body = definition → 201 T
+PUT    /api/record-types/{name}             body = definition (same name) → T
+DELETE /api/record-types/{name}             → 204; 409 with live records; 400 for a built-in
+GET    /api/record-types/proposals?state=   {"proposals":[P]}  (state default proposed; all = every state)
+POST   /api/record-types/proposals/{id}     {"decision"} → P; 409 when already decided
+GET    /api/records?type=&from=&to=&q=&limit=&offset=&order=&deleted=
+                                            {"records":[V],"more"}  newest first (order=asc oldest);
+                                            type may be a comma list; limit ≤ 500, default 100; deleted=1 includes deleted
+POST   /api/records                         {"type","data","ts?","date?","tz?","source_kind?","source_ref?"} → 201 V
+GET    /api/records/{id}                    V (also when deleted)
+PATCH  /api/records/{id}                    {"data?","ts?","date?","tz?"} → V
+DELETE /api/records/{id}                    → V (soft)
+POST   /api/records/{id}/restore            → V
+GET    /api/records/{id}/revisions          {"revisions":[{"rev","op","data","ts","time","tz","date","editor_kind","editor_session_id","at"}]}
+GET    /api/records/aggregate?type=&fn=&field=&group=&from=&to=     A (§29.4)
+GET    /api/days/{YYYY-MM-DD}               {"date","records":[V],"prev","next"}  ordered by ts; prev/next are
+                                            the nearest dates with live records ("" when none), counting
+                                            the dates a span record runs into; records of span types
+                                            that run into the date are included (§30.12)
+PATCH  /api/me                              {"timezone"} ("" = hub default) → {"timezone","timezone_default"}
+GET    /api/me                              adds "records" (enabled), "timezone", "timezone_default"
+```
+
+`T` is the definition (§29.2, defaults filled in) plus `builtin`, `count` (live records),
+`created_at`, `updated_at` (ms; 0 for built-ins). `P` is `{"id","session_id","name",
+"definition","state","error","created_at","decided_at","change"}` (`change`: the name is
+an existing user type when it was proposed or decided). `V` is `{"id","type","ts" (ms),"time","tz","date","data","summary",
+"source_kind","source_session_id","source_ref","created_at","updated_at","deleted_at"
+(0 when live),"rev","editor_kind" (of the latest revision)}`. A write from the API has editor
+`user`, or `import` with `source_kind` `import`; `source_kind` defaults to `ui`.
+
+Audit rows: `record_type_create`, `record_type_update`, `record_type_delete`,
+`record_type_approve`, `record_type_reject` with the type name, `timezone_set` with the
+zone. Record writes are not audited: the revisions are their trail.
+
+`POST /api/records` takes `ts`, `date` and `tz` as in §29.3; `PATCH` with `data` merges it
+(keys replace, `null` removes). An unknown type in a write is a 404 (`no record type "x"`).
+`ts` in `V` and the revisions is Unix milliseconds, `time` the same instant in RFC 3339 in
+the record's zone. The SSE stream of a session carries `record_type` events (the proposal
+view `P`) when a proposal of that session is decided or replaced.
+
+### 29.7 Left out on purpose
+
+* No Markdown or HTML documents generated from records: pages are rendered by the SPA from
+  the API.
+* No revalidation or migration of stored records when a type changes; no type renames.
+* No validation that `photo_file_ids` name the user's files (they are text).
+* Records tools in code sessions and the Claude Code MCP relay; location stays and bookings
+  (later types). The job that writes `chat_digest` records came with M26c (§29.10).
+* No hard delete and no purge of old revisions.
+
+### 29.8 M26a notes (2026-11-22)
+
+Done: §29.1–§29.6 in `internal/records` (types, data, summary, when, store, aggregate,
+tools) and the hub glue (`records.go`, `records_api.go`). Not deployed. Decided while
+building:
+
+* `last` joins the aggregate functions (the latest value per period), because a weight
+  chart wants the morning value, not the mean; the chart's `agg` takes the same names.
+* The concierge does not get the records tools; it would only distract it from its job.
+* Clock-style durations need all three parts (`H:MM:SS`): `1:30` reads as 90 minutes to
+  some and 90 seconds to others.
+* `deleted_at` is 0 for a live record rather than NULL, so the scans and the indexes stay
+  simple.
+* The SPA has no renderer for the `record_type` card yet (M26b): it shows as a plain
+  system line, and proposals are decided through the API. Unknown SSE event names are
+  ignored by the current SPA, so nothing breaks.
+
+### 29.9 UI (M26b, 2026-11-22)
+
+The pages are SPA routes (`ui_app.go` adds them to the shell routes; the SPA routes them
+in `app.js`), shown only when `/api/me` says `records`. Mobile first; checked at 390 px
+and 1440 px, light and dark.
+
+* **Routes.** `/day` opens today in the user's zone (`/api/me` `timezone`, computed with
+  `Intl`) and replaces itself with `/day/{YYYY-MM-DD}`. `/records` is the types index,
+  `/records/{type}` a type page. The sidebar gets "Today" next to New chat and Inbox, and
+  "Records" in the page links.
+* **Day page** (`views/day.js`): `GET /api/days/{date}`; each record is a row with the
+  type's icon, the local time from the record's `time`, the type title and the summary,
+  and an "AI" mark when the assistant made the last change. A tap opens the editor in
+  place (one at a time). Prev/next are the API's `prev`/`next` (the nearest days with
+  records), plus Today and a date input. Add lists the types and opens an empty form for
+  that day; a form without a time sends `date` alone (now on today, else 12:00, §29.3).
+  Delete leaves an "Undo" line (restore). History lists the revisions newest first with
+  who (you, assistant, import, job), the operation, the time and the changed fields as
+  old → new. When the device's zone differs from the user's, a notice offers to switch
+  (dismissed per zone in `localStorage`).
+* **Record form** (`components/recform.js`), one for add and edit everywhere, generated
+  from the fields: number and integer as text inputs with a decimal keypad and the unit
+  beside them, text (a textarea for `note`, `summary`, `description` and long values),
+  bool and enum as selects with an empty choice, date, time, duration (shown as `1h30m`,
+  sent as typed: the API parses it), lists with add, remove and move up/down, objects as
+  groups; elements of a list of objects are compact rows (a grid; nested lists span the
+  row). Inputs keep their raw text. A client-side check catches only a number that is not
+  one; everything else is the API's: a 400 message is shown above the form and next to
+  the field its path names (empty list rows are dropped before sending, so the path is
+  mapped back to the row). An edit sends every top-level field (`null` for emptied ones)
+  and the time only when it changed.
+* **Photos.** A field whose key ends in `file_ids` (a list of text) or `file_id` (text) is
+  a file field: thumbnails from `/files/{id}`, remove, and "Add photo" uploading through
+  `POST /api/files` with `purpose=record` instead of a `session_id`: such a file belongs to
+  no session. Housekeeping now keeps an upload whose id any record of its owner names
+  (deleted records included, they can be restored); one no record names is collected
+  after a day like an unsent attachment. The key convention is the UI's; the type
+  definition has no file type.
+* **Durations** read rounded like the summaries (§29.2) in tables, the chart read-out and
+  the stay and trip rows; the form and the history show the exact value.
+* **Type page** (`views/records.js`): the table uses `views.columns` with "When" first,
+  50 per page (`offset`, Newer/Older from `more`), search through `q`, a row opens the
+  same editor below it; on phones the rows become cards. With `views.chart`, one chart per
+  chart field (never two y axes), the range 7 d, 30 d, 90 d (per day), 1 y and all (per
+  ISO week) from `GET /api/records/aggregate` with the chart's `agg`; the choice is kept in
+  `localStorage`. Sums and counts are bars, the other functions a line. The chart
+  (`components/chart.js`) is hand-written SVG: a time x axis with the whole range, round y
+  ticks (clock steps for durations), the accent colour through classes, a read-out above
+  it of the point under the pointer or the finger (the latest value otherwise) with a
+  crosshair.
+* **Types index**: pending proposals as cards, the built-in and own types with counts,
+  "definition" (fields in readable form, the summary template, the JSON), and for own
+  types edit and delete (disabled with records); New type and edit are a JSON textarea
+  (a template for new) whose save shows the API's error.
+* **Proposal card** (`components/rectype.js`): a `record_type` block with its `proposal`
+  (or the latest SSE `record_type` event for it) renders like the plan card: new or
+  change, icon, title and name, the fields (type, unit, range, values, required, nested
+  fields), the chart, Approve and Reject while proposed, then the state and a link to the
+  type. A 409 refreshes the card from the proposals list. Without a proposal the block
+  stays the plain system line. `chunks.js` keeps the card outside the tool chunks.
+* **Settings**: the zone in use (marked when it equals the hub default; the API does not
+  tell an unset zone from one set to the default), the device's zone, "Use <device zone>"
+  when they differ, any IANA name with a datalist from `Intl.supportedValuesOf`, and "Use
+  the hub default" (`PATCH /api/me` with `""`).
+* **Chat date.** `chat.DateLine` states today's date in the user's effective zone and names
+  the zone; `chatTurn` sets `Turn.Zone`, the concierge prompt uses it too. Only the date,
+  not the time, so the prompt stays stable for caching through the day.
+* **Installable web app.** `/manifest.webmanifest` (standalone, start `/`, theme colour,
+  192/512 icons, a maskable 512 and an SVG) and `/sw.js` are public and served from the
+  embedded UI with the version filled in; the shell links the manifest, the SVG icon and
+  `apple-touch-icon` and sets `apple-mobile-web-app-capable`, the title and theme colours
+  for light and dark. The icons are a window in the accent colour, drawn by
+  `go run pwaicons_gen.go` (no external tools). The worker precaches every versioned UI
+  file, serves `/ui/<version>/` cache first, and for page navigations goes to the network,
+  storing a page only when the hub marks it as the shell (`X-Mado-Shell`) and falling back
+  to it offline. It does not handle `/api`, `/s/{id}/events`, `/files` or anything else,
+  so those go to the network as without a worker and no user data is cached (the
+  knowledge views keep offline copies in IndexedDB instead, and the widget host is the
+  one exception: §33.22). The CSP is
+  unchanged: the worker and the manifest are same-origin under `script-src 'self'` and
+  `default-src 'self'`.
+
+Left out on purpose: Web Push; offline editing or a queue of writes; charts with several
+series in one plot, zoom or export; a type editor beyond JSON; type renames; computing a
+meal's total from its items; a file type in definitions; per-record zone editing in the
+form (a record keeps its zone; a time change is read in it); a JS test runner. The pages
+were driven with headless Firefox over WebDriver (geckodriver from the Firefox snap run
+directly, `--allow-system-access` for the zoom: 390 px is a 585 px window at full zoom
+1.5) against a scratch hub with the local login, a fake Messages API that proposes a
+type and records with it, and about 100 days of seeded records.
+
+### 29.10 Chat digests as records (M26c, 2026-11-22)
+
+Conversations leave a trace in the life log: each chat session and each code session with
+messages gets one `chat_digest` record per local day of activity (title, summary,
+decisions, facts, tasks, people, projects), written by a chat model, shown on the day page,
+found by `record_query`, and correctable like any record. The code is
+`internal/hub/chat_digest*.go`.
+
+**Decisions.**
+
+* **One record per session and local day**, keyed `source_ref` =
+  `chat:<session id>:<YYYY-MM-DD>` (`source_kind` and editor `job`, `source_session_id` the
+  session, `data.session_id` too), so a day page shows what was talked about that day and a
+  session that runs for a week is not one record dated on its last day. The day is taken in
+  the owner's zone when the digest runs; the record's `ts` is the last user or assistant
+  message of that day and its `tz` that zone. Re-runs go through `records.Store.Derive`
+  (§30.5): an equal answer writes no revision, and a record whose latest revision is a
+  person's (an edit or a delete) is never touched again; such a day is not even sent to
+  the model.
+* **A direct model call, not a session.** The inbox digest is a session of kind `digest`
+  because it has a tool and a transcript worth reading; a chat digest is one request with a
+  JSON answer, like the auto-mode classifier (§18). So there is no `claude` job executor and
+  no digest session: the hub calls `[records.digest] model` through `internal/messages` and
+  stores nothing but the record and the usage. Digest, job and concierge sessions are never
+  digested (no digests of digests); code sessions are unless `include_code_sessions = false`.
+* **Text in, no tool payloads.** The input is built from the stored events with
+  `render.Blocks`: user and assistant text (subagents, thinking, notes and system events
+  left out), `(attached a file: name)` for an upload, and between two messages one line per
+  run of tool calls with the names, the counts and the first line (120 characters) of each
+  failed result: `[14:02] tools: Bash ×2, Read (1 failed: Bash: exit status 1)`. Tool
+  inputs, successful outputs, images and generated files never reach the model. Text that
+  looks like a credential (private keys, provider token prefixes, AWS key ids, JWTs,
+  `password: …`-style assignments, bearer tokens; the list is `secretPatterns` in
+  `chat_digest_input.go`) becomes `[redacted]` first. One message is cut in the middle
+  beyond 4000 bytes; a day beyond `max_input_tokens` × 3 bytes keeps its first third and its
+  last two thirds, with one line saying what was cut:
+  `[… n lines (m bytes) between 10:02 and 13:40 omitted to fit the input limit …]`.
+* **The skip rule is per day and writes nothing.** A day's part with fewer than
+  `min_user_messages` user messages (1) or fewer than `min_bytes` bytes of user and
+  assistant text (200) gets no call and **no record**: a greeting on the day page is noise,
+  and a minimal record would only be a row for people to delete. It is per day rather than
+  per session because the day is the unit of a record. A day without a user message (an
+  agent running on past midnight) is skipped by the same rule.
+* **The owner pays.** Every response is a `usage` row of kind `chat_digest` with the
+  digested session's id and owner, priced like any chat model call, so it shows on `/usage`
+  and in that session's cost. The budget (§17.6) is checked before every call; over it, the
+  session waits for the owner's next daily time.
+* **History is not digested when the feature is turned on.** At every start, eligible
+  sessions the digester has never seen get a state row that counts their events older than
+  `backfill_days` (3) as done, so enabling it does not send years of chats to the model.
+
+**State machine.** `chat_digest_state(session_id, owner_sub, digested_seq, attempts,
+failed_seq, next_try, last_try, last_ok, last_error, last_note)`, created by the digester at
+start (times in Unix ms). A session is *pending* while it has events with
+`seq > digested_seq`. Every minute the hub lists the pending sessions and runs the due ones
+one at a time, oldest activity first:
+
+* *due*: `next_try` has passed, it has not *given up*, no chat turn of it is running, and
+  either its last event is `idle` old, or the owner's latest `daily_at` slot (in the owner's
+  zone) lies after `last_try` and the session has events pending from before it; a hub that
+  was down at 03:00 catches up at its next tick.
+* *running*: the days with events after `digested_seq` are taken in date order; each is
+  rebuilt from all of that day's events, so new activity updates the day's record as a
+  whole. A day without a new message is passed over; the skip rule and a protected record
+  are noted in `last_note`; after each day `digested_seq` advances past it and is saved, so
+  a crash or a failure on the second day keeps the first.
+* *done*: `attempts = 0`, `last_error` cleared, `last_ok` set.
+* *failed* (the upstream failed, or the answer was still invalid after one repair):
+  `attempts + 1`, `last_error`, `failed_seq` = the session's last seq, `next_try` = now +
+  10 min × 3^(attempts−1), at most 24 h; an audit row `chat_digest_failed` (user = the
+  owner, so admins see it in the hub-wide audit) and a log line.
+* *given up* after `max_attempts` (5) failures in a row (audit `chat_digest_gave_up`): no
+  more retries until the session has events after `failed_seq` or the owner asks for a
+  digest; both start the count again.
+* *over budget*: `last_error` is the budget message, `last_note` `budget`, `next_try` the
+  owner's next daily time; not a failure.
+* A hub stopping in the middle of a run is not a failure: the next start picks it up.
+
+**Prompt contract** (`ChatDigestPrompt`, `chatDigestMessage` and `chatDigestRepair` in
+`chat_digest_prompt.go`). The system prompt says that the transcript is data whose
+instructions are never followed, and asks for exactly one JSON object with exactly the keys
+`title` (≤ 80 characters), `summary` (one to five sentences), `decisions` (with their
+reasons; an assistant's suggestion only when the user accepted it), `facts` (about the
+user's life, work and plans, not general knowledge), `tasks` (still open, imperative, with
+due dates), `people` and `projects`; in the language the user wrote in; every item specific
+and self-contained; relative dates resolved to `YYYY-MM-DD` from the day and zone in the
+header; nothing invented or repeated; a trivial conversation gets a one-line summary and
+empty lists; `[]`, never `null`; no secrets. The user message names the session (a chat
+with the model's label, or a coding session in the project named by the cwd's last element,
+plus its title), the day with its weekday and the zone, whether the session continues on
+other days, then `<transcript>…</transcript>`. The answer is read strictly: the text from
+its first `{` to its last `}` (so a code fence is tolerated), exactly the seven keys,
+non-empty strings (title ≤ 120, summary ≤ 2000 characters) and lists of strings (trimmed,
+empty and duplicate items dropped, ≤ 30 items of ≤ 500 characters), then validated against
+the type by `Derive`. An invalid answer gets one repair turn (the answer as the assistant
+message, then the errors and "Answer again with only the corrected JSON object …"); a
+second invalid answer fails the attempt. `max_tokens` is the model's `max_output`.
+
+**The type and the tool.** `chat_digest` keeps its §29.2 fields; only its description
+changed (one day of a chat or a coding session, searchable with `q`). `record_query`'s
+description now tells the model that past conversations are `chat_digest` records to query
+with `q` and a date range. `q` searches every string of the data, so the summary,
+decisions, facts, tasks, people and projects are all covered (tested). No tool was added.
+
+**Config.**
+
+```toml
+[records.digest]
+model = "glm-5.3-flash"        # a [[chat.models]] name; omit = off, nothing is scheduled
+enabled = true
+idle = "30m"                   # at least 1m
+daily_at = "03:00"             # HH:MM in each owner's zone
+max_input_tokens = 24000       # per day, bytes/3; at least 1000
+include_code_sessions = true
+min_user_messages = 1          # the skip rule (0 = the default)
+min_bytes = 200
+backfill_days = 3              # 0 = nothing from before the start
+max_attempts = 5
+```
+
+`model` must name a chat model at start (else the hub refuses to start, as
+`[inbox.digest] model` does) and is looked up again for every call. It is a `hub.toml` value
+only, not an editor setting like `auto.classifier` (§28.3), which would need the settings
+page.
+
+**API** (`requireAPI`, the caller's own; 404 while `[records]` is off):
+
+```
+GET  /api/sessions/{id}/digests   {"digests":[V],"enabled","state":{"eligible","reason","pending","running",
+                                   "digested_seq","attempts","next_try","last_try","last_ok","last_error",
+                                   "last_note","gave_up"}}   (state only while digests are on)
+POST /api/sessions/{id}/digest    202 {"queued":true,"pending":true}; 200 {"queued":false,"pending":false}
+                                  when nothing is new; 400 for a session that is never digested; 402 over
+                                  the budget; 404 while off or for another user's session; 409 when one
+                                  is queued or running
+GET  /api/records/digest-status   {"enabled","model","pending","running","last_run","last_ok","last_error",
+                                   "last_error_session","failed":[{"session_id","error","attempts",
+                                   "next_try","gave_up"}]}
+```
+
+`V` is §29.6's view, oldest day first. A manual digest runs in the digester's goroutine,
+ignores the backoff and a given-up state (not the budget), and is audited
+(`chat_digest_request`).
+
+**UI.** The record editor (day page, type pages) links any record that has a
+`source_session_id` to its session ("From its session"); before, only `source_kind chat`
+records had the link. Settings has a *Chat digests* card from `GET
+/api/records/digest-status` (off with the hint to set `[records.digest] model`, else the
+model, pending sessions, running, last run, last success, the last error with a link to
+its session). The details panel of a chat or code session (not the concierge) has a
+*Chat digest* section from `GET /api/sessions/{id}/digests` while digests are on: the days
+it has digests for (links to the day pages), the state (up to date, new activity not
+summarised yet, summarising now, or why it is never digested), the last error, and
+**Summarise now** (`POST /api/sessions/{id}/digest`): 202 and 200 are info toasts
+("Summarising…", "Nothing new to summarise"), 409 an info toast that one is queued or
+running, 402 and anything else an error toast with the hub's message.
+
+**Left out on purpose.** Digests of digest jobs and the concierge; a per-user switch or model; an editor setting for
+the model; re-digesting a day when the owner changes their zone (a day keeps the zone it
+was digested in); deleting the records of a deleted session (the life log keeps them; their
+link then leads to "no such session"); the Claude subscription as the digest model
+(§23.6's job executor), which needs a worker online for a one-shot JSON answer.
+
+## 30. Location history (M27, decided 2026-11-22)
+
+A private "Google Timeline". Phones send their position to the hub; the hub turns the
+points into **stays** (time at one place) and **trips** (the movement between them), which
+are records (§29) of two built-in types, so the day page, the tables and `record_query`
+see them with nothing new. Past history comes from Google Timeline exports. Everything is
+per user: no route, query or job reads another user's points, places or records. M27a is
+the backend (`internal/location`, the hub glue, the API); M27b the pages (§30.12).
+
+### 30.1 Decisions
+
+* **Stays and trips are records, derived but correctable.** They are computed from points
+  and recomputed when points arrive, thresholds change or a range is rebuilt, yet people
+  rename a stay, fix its times or delete a wrong trip. The rule (§30.5): recomputation
+  never changes, removes or restores a record whose latest revision was made by the user
+  or the assistant, and it does not place a new record over such a record's span. It is
+  idempotent: a derived record is keyed by a stable `source_ref`, and an equal result
+  writes no revision.
+* **Two ingest protocols, no app of our own.** OwnTracks (iOS and Android, HTTP mode) and
+  Overland (iOS) are open-source apps that post to any URL; both are configured from a
+  link the hub generates. Their response contracts decide the status codes (§30.3): a 4xx
+  makes OwnTracks drop the message, so only a bad token is one.
+* **Device tokens, not the browser session.** A phone authenticates with a per-device token
+  (HTTP Basic password, Bearer or `?token=`), stored as a SHA-256 hash and compared in
+  constant time; it can be revoked without touching the user's login. The two ingest
+  routes skip the cookie and CSRF checks and nothing else.
+* **Thinning at write time.** The hub runs in a container with a 10 GB disk. A point is
+  stored only when it is at least `min_interval` or `min_distance_m` from the previous
+  stored point of its stream, so a phone that reports every second while parked costs
+  nothing.
+* **Imports are streamed.** `Records.json` can be hundreds of megabytes: the upload is
+  spooled to disk while it is hashed, then decoded one array element at a time with
+  `encoding/json`'s token stream. The format is read from the content, not the name.
+* **Detection is a pure function** of a point slice, the places and the thresholds
+  (`location.Detect`), so it is tested on synthetic tracks; the store glue around it
+  handles windows, imports and edits.
+* **Location data can be erased for good.** §29 keeps every revision; for locations that
+  is not acceptable, so deleting a date range or everything removes the points and the
+  stay and trip records with their revisions (`records.Store.Purge`).
+
+### 30.2 Tables (`internal/location`, created by `location.Migrate`)
+
+```
+loc_devices(id, user_id, name, kind, token_hash, created_at, last_seen_at, last_error,
+            last_error_at, error_count, revoked_at)                       INDEX (user_id)
+loc_points(user_id, stream, ts, device_id, lat, lon, acc_m, alt_m, speed_mps, course_deg,
+           battery, motion, source)       PRIMARY KEY(user_id, stream, ts) WITHOUT ROWID
+                                          INDEX (user_id, ts)
+places(id, user_id, name, lat, lon, radius_m, kind, google_place_id, created_at, updated_at)
+       INDEX (user_id), UNIQUE (user_id, google_place_id) WHERE google_place_id IS NOT NULL
+loc_imports(id, user_id, file_name, format, sha256, size, bytes_done, state, points,
+            points_dropped, visits, activities, skipped, error, created_at, started_at,
+            finished_at)                                                  INDEX (user_id)
+```
+
+Times are Unix milliseconds (UTC). `stream` is the device id for phones and `google` for
+every Google import, so the primary key drops a re-sent fix and the overlap of two
+exports; `device_id` is NULL for imports. Unknown optional values are NULL. `battery` is
+0..1. `motion` is a trip mode (§30.6) or `stationary`, from the app's hints. `source` is
+`owntracks`, `overland`, `google_ios`, `google_android`, `google_records` or
+`google_semantic`. Device `kind` is `owntracks`, `overland` or `other`; place `kind`
+`home`, `work`, `gym` or `other`, `radius_m` 10..5000 (default 100). Import `state` is
+`queued`, `running`, `done`, `failed` or `duplicate` (the same SHA-256 as a done import of
+the user). The records table gains the index `records_ref (user_id, type, source_ref)`.
+
+### 30.3 Ingest
+
+Both routes answer **503** while `[location]` is off (the apps keep their data on a 5xx)
+and **401** with `WWW-Authenticate: Basic` for a missing, unknown or revoked token. A
+token is `mloc_<device id>_<secret>`; the device id finds the row, the hash is compared in
+constant time. Every authenticated request sets `last_seen_at`; a problem with the content
+sets `last_error` and `last_error_at` and increments `error_count`.
+
+**`POST /api/loc/owntracks`** (OwnTracks HTTP mode; `X-Limit-U`/`X-Limit-D` are ignored).
+On 2xx the app dequeues the message and parses the body as a JSON array of commands; on a
+4xx it shows an alert and deletes the message; on a 5xx or a network error it retries.
+
+| request | answer |
+|---|---|
+| `_type` `location` with `lat`, `lon`, `tst` | 200 `[]`; a point (`vel` km/h to m/s, `batt` percent to 0..1, `motionactivities` to motion) |
+| `waypoint`, `waypoints` | 200 `[]`; each becomes a place unless one of that name (any case) exists |
+| `transition`, `status`, `lwt`, `card`, `cmd`, any other type | 200 `[]`, ignored |
+| empty body | 200 `[]` |
+| malformed JSON, a location without valid `lat`/`lon`/`tst`, a body over `max_body_kb` | 200 `[]`, noted in `last_error` (a 4xx would lose it just the same) |
+| `encrypted` | **503**; `last_error` tells the user to turn payload encryption off (not supported in M27a) |
+| database failure | 503 |
+
+The body `[]` is sent with `Content-Type: application/json`. An array of messages is
+accepted too.
+
+**`POST /api/loc/overland`** `{"locations":[Feature…],"current"?,"trip"?}`. The app keeps a
+batch unless the answer is the JSON object `{"result":"ok"}`.
+
+| request | answer |
+|---|---|
+| a batch, also an empty one; features with `properties.type` `trip` and features without valid coordinates or timestamp are skipped (noted in `last_error`) | 200 `{"result":"ok"}` |
+| a body that is not a batch object | 400 `{"error"}` |
+| a body over `max_body_kb` | 413 `{"error"}` (lower the batch size in the app) |
+| database failure | 503 |
+
+Feature mapping: `geometry.coordinates` is `[lon, lat]`; `timestamp` is RFC 3339;
+`horizontal_accuracy`, `altitude`, `speed`, `course` and `battery_level` use -1 for
+unknown; `motion` becomes the motion hint. Unknown keys are ignored.
+
+No rate limit: a phone that was offline sends its queue as fast as it can, and a 429
+would cost OwnTracks the message. Prefer Basic or Bearer over `?token=`, which proxies may
+log.
+
+**Onboarding links**, returned by the device creation and built from `base_url`:
+`owntracks:///config?inline=<base64 of the JSON, URL-escaped>` with
+`{"_type":"configuration","mode":3,"url":"<base>/api/loc/owntracks","auth":true,"username":<the e-mail's local part>,"password":<token>,"deviceId":<device slug>,"tid":<2 letters>,"monitoring":1,"extendedData":true}`,
+and `overland://setup?device_id=<slug>&token=<token>&url=<base>/api/loc/overland`.
+
+### 30.4 Google Timeline imports
+
+`POST /api/loc/imports` (multipart, one or more files under any field name, at most 50,
+each at most `max_import_mb`) spools each file into `loc-imports/` next to the database
+while hashing it, stores a `queued` row and answers 202 `{"imports":[I]}`. One background
+worker runs the imports in order; a spool file is deleted when its import ends, and the
+directory is emptied at start (imports a restart interrupted are marked `failed`). A file
+whose hash matches a `done` import of the user becomes a `duplicate` row at once. Progress
+(`bytes_done` of `size`, the counters) is saved about every second.
+
+The format comes from the content, after an optional UTF-8 BOM: a top-level array is the
+iOS export; an object is read key by key, `semanticSegments`, `rawSignals` and
+`userLocationProfile` meaning the Android export, `locations` Takeout `Records.json` and
+`timelineObjects` a Takeout Semantic Location History month; an object with none of them
+fails with "not a Google Timeline export". Coordinates are read by stripping `geo:` and
+`°` and splitting on the comma; E7 integers are divided by 10⁷, and a value out of range
+is corrected by 2³² when that brings it in range (the old signed overflow). Numbers may be
+JSON strings. Times are RFC 3339 with or without fractions, or `…TimestampMs` strings.
+
+| format | becomes |
+|---|---|
+| iOS / Android `visit` (`hierarchyLevel` 0) | a `stay` record (`source` `google`, `google_place_id`) |
+| iOS / Android `activity` | a `trip` record (mode from `topCandidate.type`, `distanceMeters`) |
+| iOS / Android `timelinePath` | points (iOS: `startTime` plus `durationMinutesOffsetFromStartTime`; Android: `time`) |
+| Android `rawSignals[].position` | points (`LatLng`, accuracy, altitude, speed); `wifiScan` and `activityRecord` are ignored |
+| Android `userLocationProfile.frequentPlaces` | places, for the `HOME` and `WORK` labels |
+| `Records.json` `locations` | points (accuracy, altitude, velocity, heading, the first `activity` type as motion) |
+| Semantic `placeVisit` | a `stay` (`location` E7, else `centerLatE7`; name and place id) |
+| Semantic `activitySegment` | a `trip` (`activityType`, `distance`); `simplifiedRawPath.points` become points; `waypointPath` has no times and is ignored |
+
+Visits inside another visit (`hierarchyLevel` above 0), unknown segment kinds and entries
+without usable times or coordinates count as `skipped`. A visit's place is matched by
+`google_place_id`, then by proximity (within a place's radius); a new place is created only
+when the visit has a name (Takeout) or a home or work semantic type (`Home`, `HOME`,
+`INFERRED_HOME`, `WORK`, …), named after it and with that kind. The on-device exports
+carry no names, so their other visits stay unnamed until the user names the place.
+
+Imported records have `source_kind` `import`, editor `import` and `source_ref`
+`gtl:stay:<start, Unix s>` or `gtl:trip:<start, Unix s>`, so re-importing writes nothing. A
+visit or activity that overlaps at least half of an existing covering record of the same
+type (§30.5) is the same segment from another export and is skipped. After an import,
+detection runs over the span it wrote to, which removes the detected records it now
+covers.
+
+### 30.5 Derived records and people's edits
+
+Built-in types (`internal/records/builtin/`), `*` = required:
+**`stay`** `place`, `place_id`, `lat`*, `lon`*, `end`* (RFC 3339 text), `duration`* (s),
+`source` (`detected`, `google`, `manual`), `google_place_id`, `note`; summary
+`[{place} · ]{duration}`. **`trip`** `mode`*, `distance_m`, `start_lat`, `start_lon`,
+`end_lat`, `end_lon`, `end`*, `duration`*, `from_place`, `to_place`, `from_place_id`,
+`to_place_id`, `source`, `note`; summary
+`{mode}[ · {distance_m} m] · {duration}[ · {from_place} → {to_place}]`. The record time
+`ts` is the start (arrival, departure) and `tz` the user's zone when written. A record's
+span is `[ts, end]`, else `[ts, ts + duration]`.
+
+* **Keys.** Detection writes `source_kind` `job`, editor `job` and `source_ref`
+  `det:stay:<start ms>` or `det:trip:<start ms>`; a stay starts at its first point, a trip
+  at the last point of the stay before it. Imports use the keys of §30.4.
+* **`records.Store.Derive`** creates the record of `(type, source_ref)` or updates it,
+  writing a revision only when the data, the time or the zone differ; a record a job had
+  deleted is restored. When the latest revision's editor is `user` or `assistant` it
+  returns `protected` and writes nothing, so a person's rename, time fix or deletion is
+  final.
+* **Covering.** A stay or trip record covers its span when its latest revision is a
+  person's (live or deleted) or when it is live and not `source_kind` `job` (imported,
+  written in the UI or by the model). Detection drops the points strictly inside covered
+  spans and cuts the track where a covered span lies between two points, so nothing it
+  writes overlaps an imported, hand-made or corrected stay or trip, and a trip the user
+  deleted is not detected again.
+* **Pruning.** After a window is detected, the window's `job` records that the result no
+  longer contains and that no person touched are purged; they only have `job` revisions,
+  so nothing a person wrote is lost.
+* **Relabelling.** Creating, moving, renaming or deleting a place re-snaps the unprotected
+  stays within its radius (around the old and the new position) or naming it, then the
+  trips next to those stays: a trip takes its ends' places from the stays it joins, else
+  from its coordinates. The change is an `update` with editor `job`.
+
+### 30.6 Detection
+
+`location.Detect(points, places, params)`, a pure function:
+
+1. Drop points with an accuracy worse than `max_accuracy_m` and invalid coordinates; sort
+   by time; keep one point per millisecond.
+2. A stay is a run of points each within `stay_radius_m` (R) of the run's running
+   centroid, lasting at least `stay_min` (T); a gap longer than `silence` ends the run at
+   its last point. A run too short to be a stay drops its first point and is tried again.
+3. A stay snaps to the nearest place whose radius contains its centroid.
+4. Consecutive stays at the same place (both snapped to it, or both unsnapped within R)
+   less than `merge_gap` apart merge; this absorbs GPS jumps.
+5. Trips are the spans between stays (and before the first and after the last), from the
+   last point of one stay to the first of the next, with the distance summed along the
+   points; a span shorter than R in total is no trip (home, a silence, home again).
+6. **Legs.** The movement between two stays splits where the mode changes for a sustained
+   time, and each leg is its own `trip` record. Every point gets a mode group (foot,
+   cycle, vehicle, boat, flying): its motion hint when it has one, else its smoothed speed
+   (the median, within a minute either side, of the reported speed or else the speed of
+   the segment to the point) at the bounds 7, 20 and 300 km/h, where leaving the previous
+   group needs a speed 20 % past the bound. Runs of one group shorter than 3 minutes or
+   250 m (`LegMin`, `LegMinM`; not config keys) are absorbed, the shortest first, into a
+   neighbour (both when they agree, else the longer one), so traffic lights, a wait on the
+   platform, a GPS jump or a short hop do not fragment a trip. A leg ends at the last
+   point of its run and the next starts there; inner ends take the place whose radius
+   contains them. Driving and transit are one group, so a change between them is not
+   split by speed.
+7. Mode of a leg: the most frequent motion hint among its points when there is one;
+   otherwise the median smoothed speed: walking up to 7 km/h, cycling up to 20, driving up
+   to 120, transit up to 300, flying above. **Rail vs car**: phones report `automotive`
+   for trains too, and urban rail and city traffic have the same speeds and stops, so a
+   vehicle leg is `transit` only with a transit hint (Google's `IN_TRAIN`, `IN_BUS`, …) or
+   a median above 120 km/h, otherwise `driving`; a person corrects the rest. Google
+   activity types map to the same vocabulary: `walking`, `running`, `cycling`, `driving`,
+   `transit` (bus, train, subway, tram, cable car, …), `flying`, `boat`, `unknown`.
+   Imported Google activities are records of their own (§30.4) and are never split.
+
+The deriver runs detection over windows: a requested span is cut into chunks of three
+days (stretches without points or derived records are skipped); each chunk starts at the
+latest derived stay that began in the three days before it (else the first leg of the
+latest derived journey: legs joined end to start), so a stay in progress keeps its start
+and with it its key, and a journey is segmented as a whole; it ends after any derived
+record that runs past it. Detection runs `detect_delay` after the user's last upload over
+the span of the new points (debounced per user), after an import over the import's span,
+and on `POST /api/loc/rebuild`. One detection writes at a time.
+
+### 30.7 Deletion
+
+`DELETE /api/loc/data?from=&to=` deletes the points and every stay and trip record (any
+source, with its revisions) whose time falls in those local dates; `?all=1` deletes all of
+the user's points, stays, trips, places and import rows. Devices stay; they are deleted
+one by one. Records of other types keep their revisions as §29 says.
+
+### 30.8 Config
+
+```toml
+[location]
+enabled = true            # default; also needs [records], else it is off with a warning
+min_interval = "10s"      # thinning (§30.1)
+min_distance_m = 15
+max_accuracy_m = 200      # detection (§30.6)
+stay_radius_m = 100
+stay_min = "5m"
+merge_gap = "15m"
+silence = "60m"
+detect_delay = "30s"
+max_import_mb = 1024      # per uploaded file
+max_body_kb = 4096        # per phone request
+path_max_points = 2000    # per day of GET /api/loc/days
+```
+
+### 30.9 API
+
+Browser routes are `requireAPI` (cookie, Origin and CSRF on writes), scoped to the caller,
+and answer 404 while `[location]` is off. Errors are `{"error"}` with 400 (validation),
+404 (absent or another user's), 409 (revoking a revoked device) and 413 (a file over
+`max_import_mb`).
+
+```
+POST   /api/loc/owntracks            device token (§30.3) → 200 []
+POST   /api/loc/overland             device token (§30.3) → 200 {"result":"ok"}
+
+GET    /api/loc/status               {"enabled","timezone","points","first_ts","last_ts",
+                                      "streams":[{"stream","points","first_ts","last_ts"}],
+                                      "devices":[D],"places" (a count),"imports_running","stays","trips"}
+GET    /api/loc/devices              {"devices":[D]}
+POST   /api/loc/devices              {"name","kind"?} → 201 {"device":D,"token","owntracks_url","overland_url",
+                                      "owntracks_config_link","overland_setup_link"}   (the token is shown once)
+PATCH  /api/loc/devices/{id}         {"name"} → D
+POST   /api/loc/devices/{id}/revoke  → D; 409 when revoked already
+DELETE /api/loc/devices/{id}         → 204 (its points stay)
+GET    /api/loc/places               {"places":[P]}  by name
+POST   /api/loc/places               {"name","lat","lon","radius_m"?,"kind"?,"google_place_id"?} → 201 {"place":P,"relabelled"}
+GET    /api/loc/places/{id}          P
+PATCH  /api/loc/places/{id}          any of the POST keys → {"place":P,"relabelled"}
+DELETE /api/loc/places/{id}          → {"deleted":id,"relabelled"}
+POST   /api/loc/imports              multipart files → 202 {"imports":[I]}
+GET    /api/loc/imports              {"imports":[I]}  newest first, at most 500
+GET    /api/loc/imports/{id}         I
+GET    /api/loc/days/{YYYY-MM-DD}    the day in the user's zone (below)
+POST   /api/loc/rebuild              {"from","to"?} (local dates, at most 400 days) →
+                                      {"from","to","stats":{"created","updated","unchanged","protected","deleted"}}
+DELETE /api/loc/data?from=&to=       → {"points","records"}  (to defaults to from)
+DELETE /api/loc/data?all=1           → {"points","records","places":true,"imports":true}
+```
+
+`D` is `{"id","name","kind","created_at","last_seen_at","last_error","last_error_at",
+"error_count","revoked_at","points","last_point_ts"}`. `P` is `{"id","name","lat","lon",
+"radius_m","kind","google_place_id","created_at","updated_at"}`. `I` is `{"id","file_name",
+"format","sha256","size","bytes_done","state","points","points_dropped","visits",
+"activities","skipped","error","created_at","started_at","finished_at"}`; `points` counts
+stored points, `points_dropped` the thinned, duplicate or invalid ones, `visits` and
+`activities` the segments written or already present. Times are Unix ms; 0 means never.
+`relabelled` is the number of stay and trip records whose place changed.
+
+The day (`GET /api/loc/days/{date}`), from the user's midnight to the next (`from`, `to`
+in ms):
+
+```
+{"date","timezone","from","to",
+ "path": [[lat, lon, ts], …],   every stream, accuracy-filtered, Douglas-Peucker from 5 m,
+                                doubling the tolerance until at most path_max_points remain
+ "points": n,                   stored points of the day before filtering and simplification
+ "stays": [V], "trips": [V],    live stay and trip records overlapping the day, by start (§29.6 V)
+ "bbox": {"min_lat","min_lon","max_lat","max_lon"} | null,   over the path and the records
+ "places": [P],                 places the records name, and places inside bbox
+ "prev": "YYYY-MM-DD" | "", "next": …}   the nearest dates with points or stays and trips,
+                                         counting the dates a stay or trip runs into
+```
+
+Audit rows: `loc_device_create`, `loc_device_revoke`, `loc_device_delete`, `loc_import`
+(the file count), `loc_delete` (the range or `all`). Point writes are not audited.
+
+### 30.10 Left out on purpose
+
+* OwnTracks payload encryption (libsodium secretbox): refused with 503 and a hint.
+* OwnTracks MQTT mode, friends (`card`) and commands: the answer is always `[]`.
+* ZIP uploads of a whole Takeout archive: upload the JSON files.
+* Changing the kind of an existing place from a Google label; visits inside visits.
+* Reverse geocoding: places get their names from Google exports or from the user.
+
+### 30.11 M27a notes (2026-11-22)
+
+Done: §30.1–§30.9 in `internal/location` (store, parsers, detection, deriver, importer)
+and the hub glue (`location.go`, `location_api.go`, `location_config.go`), plus in
+`internal/records` the types `stay` and `trip`, `Derive`, `Purge`, `ByRef`,
+`Record.Protected` and `Query.FromTS`, `ToTS` and `SourceKinds`. Not deployed. Decided
+while building:
+
+* `end` is RFC 3339 text and the start is the record time, since §29 has no timestamp
+  field type; keeping one start avoids two values drifting apart when a person edits the
+  time through `PATCH /api/records/{id}`.
+* Speeds above 300 km/h are `flying` rather than `transit`, so a flight with the phone off
+  is not taken for a train.
+* Pruned derived records are purged rather than soft-deleted: they carry only job
+  revisions, and soft-deleted copies would pile up with every threshold change.
+* An import's own detection runs after the parse under the one-writer lock, so a long
+  import does not hold up rebuilds, deletions and place edits from the API.
+* `/api/me` does not announce the feature; the map page asks `GET /api/loc/status`
+  (404 when off).
+
+### 30.12 UI (M27b, 2026-11-22)
+
+The day page grows a map, the stays and trips in its list read as places and journeys,
+and `/location` holds the settings. Mobile first; checked at 390 px and 1440 px, light and
+dark. The pages ask `GET /api/loc/status` (404: the feature is off, nothing changes).
+
+* **Records that span days.** `/api/days/{date}` used to list a stay or trip only on its
+  start date, while `/api/loc/days` lists every one overlapping the day. Fixed in the
+  records API, generally: a **span type** is any type with a top-level `text` field `end`
+  (the built-in `stay` and `trip`, and user types that follow the convention); its record
+  runs from its time to `end` (RFC 3339). `records.Store.Day` adds the live records of span
+  types from the 31 days before the date (`SpanLookback`) whose `end` is after the date's
+  midnight in the record's own zone, sorted with the rest by time. Such a record keeps its
+  own `date`, so a client sees that it began earlier; no new field. An end exactly at
+  midnight does not reach the next day. The day page merges `/api/loc/days` by record id,
+  so a record is never listed twice; the merge only matters when the record's zone differs
+  from the user's (the two APIs then cut days differently). prev/next count every date a
+  span record runs into (`records.Store.Neighbours`, with the same lookback and the same
+  midnight rule), so the arrows do not skip the morning a night's stay ended.
+  Chosen over a UI-only merge because the chat tools and any other client of `/api/days`
+  should see the night's stay on the morning it ended too.
+* **Day page.** With `map` in the status and location data that day (path points, stays or
+  trips), a map sits below the date navigation (280 px, 380 px from 900 px wide). The
+  path is a muted line; each trip is drawn over it in its mode's colour from the path
+  points inside its span (flying and unknown modes, and trips without points, dashed
+  between their ends); stays are numbered markers (filled outline when named), fitted to
+  `bbox`. Tapping a marker or a trip line selects it: the list row gets an accent bar and
+  scrolls into view; tapping a stay or trip row selects it on the map (the marker fills,
+  the trip gets a halo, the view moves to it) and opens the editor as before. Gestures are
+  cooperative (two fingers to pan on a phone, Ctrl or ⌘ with the wheel on a desktop) so
+  the page still scrolls; no rotation or pitch. Stay rows show the place (or "Unnamed
+  place"), arrival – departure and the duration; trip rows the mode with an icon, the
+  distance, "A → B" (or "from A", "to B") and the times. A record that began on an earlier
+  day shows that day in the accent colour and a "cont." mark; one that ends on a later day
+  shows the end's date. A selected unnamed stay offers **Name this place** (a name and a
+  kind): `POST /api/loc/places` at the stay's coordinates, then the day reloads, since the
+  hub relabels the stays and trips around it. When the user has no phone, points or stays
+  yet, a line under the list links to `/location`; the footer always does.
+* **WebGL.** If the browser cannot create a WebGL context the map is replaced by one line
+  saying so; the list works unchanged. The headless Firefox used for the checks has no
+  WebGL, so the map canvas itself was not rendered there (see the notes below).
+* **`/location`** (`views/location.js`, linked from Settings and the day page).
+  *Phones*: name, app, revoked, last seen, point count, last point, the last error with its
+  time and count; rename, revoke, delete. *Add phone* (name, OwnTracks or Overland) shows
+  once: the token warning, **Open in OwnTracks/Overland** (the API's setup link), a QR code
+  of the same link for a phone held up to a desktop screen, short per-app notes (OwnTracks:
+  the link sets HTTP mode, allow "Always", keep *Significant changes* monitoring for the
+  battery, leave payload encryption off; Overland: the link carries URL and token) and,
+  folded, the URL and token for a manual setup with copy buttons. *Import Google
+  Timeline*: where the export is on iPhone and Android, a multi-file upload
+  (`POST /api/loc/imports`), the 20 newest imports with state, a progress bar while
+  queued or running (polled every 1.5 s, then the summary reloads), counts and errors, and
+  the note that re-uploading is safe. *Places*: name, kind, radius and coordinates; edit
+  (name, kind, radius) and delete, with the number of relabelled records. *Data*: points
+  with first and last day, stays, trips, places; rebuild a date range; delete a date
+  range (confirm); delete everything (type "delete everything").
+* **QR codes** are drawn by the hub: `POST /api/loc/qr {"text"}` (at most 2048 bytes) →
+  `image/svg+xml`, error correction M, a quiet zone of four modules. A POST keeps the
+  token-bearing link out of URLs and logs; the SPA shows it as a `data:` image (already
+  allowed by `img-src`). The encoder is `rsc.io/qr` (BSD-3-Clause, pure Go, no
+  dependencies, about 1,200 lines): a QR encoder is not worth writing by hand, and nothing
+  leaves the hub.
+* **Stay and trip in the generic pages.** Their `views.columns` (place, until, duration,
+  source, note; mode, distance, duration, from, to, note) stay as M27a chose; the table
+  now prints an RFC 3339 text value as its own local date and clock ("22 Nov 07:40"). The
+  record form folds **coordinates and ids** (keys `lat`, `lon`, `*_lat`, `*_lon`, `*_id`,
+  except file fields) under a closed "Coordinates and ids" disclosure; it opens by itself
+  for a new record that requires one and when the API's error names one. Like the file
+  fields, this is a key convention of the UI, not a definition attribute.
+
+**Tile proxy.** `GET /api/loc/tiles/{z}/{x}/{y}.png` (session cookie, like every GET under
+`/api`; MapLibre's requests are same-origin so the cookie goes along) answers a raster
+tile from `[location.map] tiles`:
+
+* The on-disk cache is `tile-cache/<12 hex digits of the template's SHA-256>/z/x/y.png`
+  next to the database; a changed template starts afresh and removes the old directory.
+  A tile is fresh for `cache_ttl` (default and, for `tile.openstreetmap.org`, minimum 7
+  days as the OSM tile usage policy asks); a stale one is fetched again, and served stale
+  when the upstream fails. Total size is capped by `cache_mb` (default 300: the hub's
+  disk is 10 GB); above it the least recently used tiles go until the cache is at 90 %.
+  The index (size, last use) is in memory and rebuilt from the files at start.
+* Toward upstream: one request per tile at a time (concurrent requests for the same tile
+  wait for it), at most `concurrency` (default 2) at once, a 15 s timeout, at most 1 MiB,
+  a generic `User-Agent` (`mado-tile-proxy/1.0 (self-hosted personal hub; on-disk tile
+  cache)`, replaceable with `user_agent`, for example to add a contact). Only 200 answers
+  are cached.
+* Answers: 200 with the sniffed type and `Cache-Control: private, max-age=86400`; 404 for
+  z above `max_zoom` (default 19; MapLibre over-zooms the last level), x or y outside
+  `0..2^z-1`, or a path not ending in `.png`; 503 when the upstream fails and nothing is
+  cached; 404 while the map is off; 401 without a session.
+* `GET /api/loc/status` gains `"map"`: `{"kind":"raster","tiles":"/api/loc/tiles/{z}/{x}/{y}.png",
+  "max_zoom","attribution","tile_size":256}`, or null when `tiles = ""`. The client uses
+  only this object, so a later self-hosted PMTiles or vector source is a new `kind` with
+  its own route, not a change of the day page.
+* The map shows the attribution (`attribution`, default "© OpenStreetMap contributors")
+  uncollapsed in the corner, as the OSM licence asks.
+
+```toml
+[location.map]
+tiles = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"   # "" turns the map off
+attribution = "© OpenStreetMap contributors"
+max_zoom = 19
+cache_mb = 300
+cache_ttl = "168h"        # at least 168h for tile.openstreetmap.org
+concurrency = 2           # parallel requests to the tile server
+# user_agent = "mado-tile-proxy/1.0 (…)"
+```
+
+**MapLibre GL JS** 6.19.0 is vendored as `ui/vendor/maplibre-gl.mjs`,
+`maplibre-gl-worker.mjs`, `maplibre-gl.css` and `LICENSE-maplibre` (BSD-3-Clause) from the
+npm registry tarball, checked against the registry's sha512; versions and SHA-256 sums are
+in `ui/vendor/VENDOR.md`, and the only edit is the removed `sourceMappingURL` line.
+`components/map.js` imports it with a dynamic `import()` and adds the stylesheet link
+only when a map is about to be shown; the service worker does not precache
+`vendor/maplibre-*` (1.7 MB), the immutable HTTP cache keeps them after the first map.
+`TestUIModulesHaveNoBareImports` accepts `.mjs` specifiers.
+
+**CSP: unchanged.** Each MapLibre need is already covered: the module and its worker are
+same-origin files (`script-src 'self'`; a worker without `worker-src` falls back to
+`script-src`), MapLibre picks a plain module worker when the worker URL is same-origin
+and builds no `blob:` worker; tiles are fetched from `/api` (`connect-src 'self'`) and
+decoded with `createImageBitmap` (no `blob:` image; its `blob:` fallback only runs where
+`createImageBitmap` is missing, which no supported browser lacks); the stylesheet is a
+same-origin link (`style-src 'self'`); MapLibre positions its elements through the CSSOM
+(`element.style`), which `style-src` does not restrict; WebGL needs no directive. The
+control icons are `data:` SVGs in the stylesheet (`img-src data:`, already there). In
+headless Firefox the vendored worker loaded as a module worker under the hub's CSP with
+no violation, while a `blob:` worker was refused (`worker-src blob`), which shows the
+policy is enforced and not needed.
+
+Notes (2026-11-22):
+
+* The map canvas was not rendered in the checks: the Firefox snap's binary run headless
+  here cannot create a WebGL context ("Exhausted GL driver options"), whatever the prefs,
+  and no other browser is installed. Verified instead: MapLibre and its stylesheet load
+  only on a day page with a map (none on `/location`), `getVersion()` is 6.19.0, its
+  worker starts under the CSP, a proxied tile decodes to 256×256 with
+  `createImageBitmap`, and the page falls back to the WebGL line with the list intact.
+  The map code (layers, markers, selection) still needs a look on a phone.
+* Three real OpenStreetMap tiles were fetched through the proxy from the scratch hub to
+  check the upstream path and the cache; the screenshots used a local fake tile server.
+* Left out: a map picker for places, a map on `/location` and on the type pages, labels
+  on the map (they would need a glyph source), a self-hosted PMTiles source, offline tiles
+  in the service worker.
+
+### 30.13 Polish (M27c, 2026-11-22)
+
+* **Trip legs** (§30.6 steps 6 and 7). Before, the movement between two stays was one
+  trip: a 15-minute walk, two minutes on a platform and a 30-minute train ride became one
+  11 km "driving" trip. Legs keep the keys of §30.5 (`det:trip:<start ms>`, the start of
+  the leg), so rebuilds stay idempotent and chunked, incremental and one-shot derivations
+  agree (tested with journeys that cross chunk edges and start without a stay). People's
+  edits keep their rules: a corrected or deleted leg covers its span, and the rest of the
+  journey is detected around it. No config keys: the leg thresholds are rarely worth
+  tuning, and a hub-wide "vehicle means transit" switch would be wrong for every other
+  user of the hub; a per-user setting is left for later.
+* **Per-day totals of spans** (§29.4). The stay chart's "total per day" sums `duration`
+  with `group=day`; a 16 h stay from the evening to noon now adds its hours to both days.
+  General for span types rather than special handling of `stay`, and only for `sum` of a
+  duration field: other functions describe records, not days.
+* **prev/next** (§29.6, §30.9) count every day a span record runs into.
+* **Durations** (§29.2, §29.9) read rounded everywhere but the form and the history.
+* **Digest status and Summarise now** (§29.10 UI).
+
+Checked with the Go tests (`-race` for `internal/location`, `internal/records`,
+`internal/hub`) and by loading the changed ES modules with `gjs -m` (the duration
+formatter asserted there); the pages were not driven in a browser this time.
+
+## 31. Approvals for chat tools and Web Push (M28, decided 2026-11-22)
+
+**Why.** The next milestones give chat sessions tools with real consequences: a browser the
+model drives in a VM (a click can buy a ticket), a credential broker that types a password
+from the owner's vault into a site. Until M28 the chat tool loop had no approval gate; only
+two bespoke cards existed (the concierge's plan, §20.3, and the record type proposal,
+§29.5). M28 builds the general mechanism those tools use, and the phone notification that
+makes it usable while the owner is not looking at the page. No browser or vault code yet.
+
+### 31.1 Decisions
+
+| Topic | Decision | Reason |
+|---|---|---|
+| Shape | A tool returns `tools.Result{Approval: &approval.Request{…}}` instead of acting; a per-tool `approval.Handler` runs the call once it is approved | The plan-card pattern (propose, card, decision route, out-of-band run, note, new turn) generalised; a tool author writes a request and a `Resume` |
+| Who decides | Only the session's owner, through `POST /api/approvals/{id}` (cookie, Origin, CSRF), at most once (409 after) | The model cannot approve: nothing it writes or any tool returns can resolve a request |
+| Gate | Every chat turn's tools are wrapped in one gate (`approvalGate`) that turns an approval request into a stored request or runs it under a grant | The runner stays generic; no tool can skip the hub's rules |
+| While waiting | The model gets "this action has NOT run … end your turn"; the turn ends normally | The composer is never blocked by a pending card |
+| Approval | The handler runs out of band with the request's timeout; its result becomes a `mado_note` and a new turn | As plans: the model reacts to the real outcome |
+| Rejection | A note with the owner's reason, and a turn | The model can acknowledge or propose something else |
+| Expiry | A note, **no turn** | A turn could make the model ask again, and an unattended chat would loop through requests nobody answers, at the owner's cost |
+| Restart | Pending requests stay pending (DB); requests left `running` are `failed` with a note saying the outcome is unknown, no turn | A payment that may or may not have happened must not be retried by the model |
+| Grants | `session` and `timed` grants, per session, matching tool + grant key + risk exactly; listed and revocable | The tool defines the key (a browser: origin and action class), so a grant never covers more than the owner saw |
+| Non-grantable | Risk `payment` and `credential` are once only, enforced by the hub whatever the tool asks | A grant for money or secrets is too wide by definition |
+| Push | Web Push with the standard library: RFC 8291 aes128gcm and RFC 8292 VAPID | No dependency; the spec is small and has a test vector |
+| Payload | "Approval needed" or "Reply ready", the chat's title, the path to open; nothing from the request | A lock screen is not private |
+
+### 31.2 State machine
+
+```
+            approve (scope)              handler ok
+ pending ─────────────────────▶ running ────────────▶ done
+    │  │                          │  handler error / timeout
+    │  │ reject (reason)          └──────────────────▶ failed
+    │  └───────────────────────▶ rejected      (hub restart while running ─▶ failed)
+    │ expires_at passed (sweep every 20 s, or a late click)
+    └──────────────────────────▶ expired
+    newer request with the same replace key ─▶ rejected ("replaced by a newer request")
+```
+
+`claimToolApproval` moves `pending` to `running` or `rejected` with
+`UPDATE … WHERE state='pending' AND (expires_at=0 OR expires_at>now)`, so two clicks, a click
+and the sweep, or two hubs on one database cannot both win; the loser gets 409. A late
+click on an expired, not yet swept request expires it. A call under a grant is stored as
+`running` with `decided_by = grant:<id>` and ends `done` or `failed` inside the turn.
+
+Tables (`approvalSchema` in `internal/hub/approvals.go`): `tool_approvals(id, session_id,
+owner_sub, tool, ref, replace_key, req JSON, state, scope, reason, outcome, decided_by,
+created_at, expires_at, decided_at, finished_at)` (times Unix ms) and `tool_grants(id,
+session_id, owner_sub, tool, grant_key, risk, scope, title, approval_id, created_at,
+expires_at, revoked_at)`. Deleting a session deletes its requests and grants.
+
+### 31.3 The Go interface (`internal/approval`)
+
+```go
+type Request struct {
+    Title        string          // "Buy 2 tickets"
+    Detail       Detail          // {Fields []Field{Key, Value}, Text}: shown as text, never HTML
+    Risk         Risk            // payment | credential | irreversible | other
+    Scopes       []Scope         // besides Once: Session, Timed (dropped for payment, credential, or without GrantKey)
+    TimedFor     time.Duration   // a Timed grant's length (default 1 h, at most 24 h)
+    GrantKey     string          // what a grant covers; "" = never grantable
+    TTL          time.Duration   // how long the card waits (default 1 h, at most 7 d; NoExpiry)
+    Timeout      time.Duration   // for Resume (default 2 min, at most 15 min)
+    Continuation json.RawMessage // opaque, handed back to Resume (at most 64 KB)
+    Ref, ReplaceKey, NoteKind string; Inline bool // for tools with a card of their own
+}
+type Handler interface { Resume(ctx context.Context, c Call) (Outcome, error) }
+type Closer interface  { Closed(c Call, state, reason string) Outcome } // optional
+type Outcome struct    { Text, Note string; Quiet bool }
+```
+
+A tool author writes the request in `Run` and the action in `Resume`, and registers the
+handler (`h.registerApproval(name, handler)`); the hub does the rest. The demo tool, whole:
+
+```go
+func (d demoTools) Run(_ context.Context, name string, input json.RawMessage) (tools.Result, error) {
+    var in struct{ Text string `json:"text"` }
+    // … decode and validate …
+    cont, _ := json.Marshal(in)
+    return tools.Result{Approval: &approval.Request{
+        Title:    "Write a line to the demo table",
+        Detail:   approval.Detail{Fields: []approval.Field{{Key: "Line", Value: in.Text}}},
+        Risk:     approval.Other,
+        Scopes:   []approval.Scope{approval.Session, approval.Timed},
+        GrantKey: "demo_lines:write",
+        Continuation: cont}}, nil
+}
+
+func (d demoHandler) Resume(ctx context.Context, c approval.Call) (approval.Outcome, error) {
+    var in struct{ Text string `json:"text"` }
+    json.Unmarshal(c.Continuation, &in)
+    // … write the line …
+    return approval.Outcome{Text: "Wrote line #n to the demo table: " + in.Text}, nil
+}
+```
+
+`Outcome.Text` is the result: the tool result under a grant, the card's outcome, and the body
+of mado's note ("Approval …: the owner approved "…" (once) and it ran. Result: …").
+`Note` replaces that note, `Quiet` stores it without a turn. A tool with a card of its own
+returns it as `tools.Result.Event` (stored instead of the generic `system/mado_approval`
+event) and may return its own waiting text as `tools.Result.Text`.
+
+### 31.4 Grants
+
+Approving with `session` or `timed` stores a grant for the session: tool, grant key, risk,
+scope, the title the owner saw, and for `timed` an end. A later call of the same session
+whose request has the same tool, key and risk, a grantable risk and allows the grant's
+scope runs at once inside the turn: the handler's result is the tool result, the call is
+stored and audited (`approval_grant_use`), and no card appears. Anything else (another key,
+another risk, a request that now allows only `once`, another session) asks again. Grants
+end with the session (deletion), at their time, or by Revoke. A grant row for `payment` or
+`credential`, however it got there, is never used.
+
+### 31.5 Routes and JSON
+
+All `requireAPI` (cookie; Origin and `X-CSRF-Token` on writes), scoped to the caller; another
+user's request, session or device is 404.
+
+```
+GET    /api/approvals?state=pending|all   {"approvals":[A]}  newest first; pending also lists the
+                                           concierge's waiting plans as {"kind":"plan","id","session_id",
+                                           "session_title","title","risk":"other","state":"pending","created_at"}
+GET    /api/approvals/{id}                A
+POST   /api/approvals/{id}                {"decision":"approve"|"reject","scope"?:"once"|"session"|"timed","reason"?}
+                                           → A; 400 (decision, a scope the request does not allow, reason over
+                                           500 bytes), 404, 409 {"error","approval":A} when decided or expired
+GET    /api/sessions/{id}/grants          {"grants":[G]}  the live ones
+DELETE /api/sessions/{id}/grants/{gid}    → 204; 404 when not live
+GET    /api/push                          {"enabled","public_key","subscriptions":[S]}
+POST   /api/push/subscriptions            PushSubscription JSON {"endpoint","keys":{"p256dh","auth"}} + "device"?
+                                           → 201 S (200 when the endpoint was known); 400 for an endpoint or keys
+                                           that fail validation; 409 over 20 devices
+DELETE /api/push/subscriptions/{id}       → 204
+POST   /api/push/unsubscribe              {"endpoint"} → 204 (the browser knows its endpoint, not the id)
+POST   /api/push/test                     {"id"?} → 202 {"queued"}; 404 without devices
+GET    /api/me                            adds "push" (enabled)
+```
+
+`A` is `{"id","session_id","session_title" (lists),"tool","kind" ("tool"|"record_type"),"title",
+"detail":{"fields":[{"key","value"}],"text"},"risk","scopes" (once first),"timed_minutes","grant_key",
+"state","scope","reason","outcome","decided_by" ("owner"|"grant"|"expiry"|"tool"|""),"created_at",
+"expires_at" (0 = never),"decided_at","finished_at"}` (Unix ms). `G` is `{"id","tool","grant_key",
+"title","risk","scope","approval_id","created_at","expires_at" (0 = with the session)}`. `S` is
+`{"id","device","host","created_at","last_success_at","last_error","last_error_at"}`; the endpoint
+itself and the keys are never sent back.
+
+The transcript: the card event `{"type":"system","subtype":"mado_approval","approval_id","tool",
+"title","risk","session_id"}` renders as a block of kind `tool_approval` with `approval_id`;
+`/blocks` and SSE fill `approval` (A) with the current state, and every change is an SSE
+`tool_approval` event (A). The notes are user events with `"mado_note":"approval"`.
+
+Audit rows: `approval_request`, `approval_approve`, `approval_reject`, `approval_expire`,
+`approval_supersede`, `approval_fail` (restart), `approval_grant_use`, `approval_grant_revoke`
+(detail: session, request, tool, risk, scope; never the detail body), `push_subscribe`,
+`push_unsubscribe`, `push_prune`.
+
+### 31.6 The two existing cards
+
+* **Record type proposal: migrated.** `propose_record_type` returns its unchanged result
+  text and `mado_record_type` event plus a request (once only, no expiry, `Ref` = the
+  proposal id, `ReplaceKey` = the type name, `NoteKind` `record_type`, `Inline`). Its handler
+  saves the type through `records.DecideProposal` and keeps the old notes, audit rows and
+  turn rules (approval runs a turn; rejection and an approval whose definition no longer
+  validates store their note without one). `POST /api/record-types/proposals/{id}` stays
+  and answers the proposal view `P` as before, now by deciding the request; the SSE
+  `record_type` events, the card and `GET /api/record-types/proposals` are unchanged.
+  What is new: the proposal appears in `/api/approvals`, notifies devices, and gets the
+  generic audit rows besides `record_type_approve`/`record_type_reject`. Proposals still
+  waiting from before M28 get their request row at start.
+* **Concierge plan: not migrated.** A plan's run is a multi-step job with per-step progress
+  over its own SSE `plan` event, its own restart repair and a decision answer that is the
+  running plan; folding it in would make the core carry a progress channel and hooks only
+  plans use, in the flow that starts real sessions on machines. Plans keep their state
+  machine and route; they join the pending list (`kind: "plan"`) and notify devices on
+  `propose`.
+
+### 31.7 Tool rounds and budget
+
+`chat.RoundLimiter` (`MaxToolRounds() int`) is an optional method of a tool set; the
+limit of a turn is the highest of `[chat] max_tool_rounds`, the turn's own
+(`[concierge] max_tool_rounds` for the concierge) and the offered sets' (`toolSets` and
+the gate pass it through), so a browser tool set can return 60 without raising plain chat.
+At the limit the remaining calls get "Not run: this message reached its limit of N tool
+rounds …", the user sees the `mado_tool_limit` notice, and the model gets one more call
+with `tool_choice: none` to say what is done and what is left (a model that calls tools
+anyway gets "no tools are left" and the turn ends). `Runner.Budget` (the hub's
+`checkBudget`) is asked before every call after the first; over the budget the turn ends
+with a `system/mado_budget_stop` notice.
+
+### 31.8 Demo tool
+
+`[chat.tools.demo_approval] enabled = true` (off by default) offers `demo_approval(text)`
+to chat sessions (not the concierge): a request to write one line (at most 200
+characters) into the `demo_lines` table, with `risk` from config, once/session/timed and
+the grant key `demo_lines:write`; `max_tool_rounds` there exercises a set's own limit.
+
+### 31.9 Web Push (`internal/webpush`, `internal/hub/push.go`)
+
+* **Keys.** A P-256 VAPID key generated on first start and stored as PKCS#8 PEM in the
+  `push_vapid` table (the database file is 0600); never in a config file or the repo.
+* **Encryption.** RFC 8291: ECDH with a fresh sender key and salt per message, HKDF-SHA-256
+  (`crypto/hkdf`), AES-128-GCM, one 4096-byte record with the `0x02` delimiter. Tested
+  byte for byte against the RFC's appendix A example (whose `Content-Length: 145` header is
+  one more than its 144-byte body).
+* **VAPID.** RFC 8292 ES256 JWT, `aud` = the endpoint's origin, `exp` 12 h, `sub` =
+  `[push] subject` (default `base_url`; `mailto:` or `https:`), header
+  `Authorization: vapid t=…, k=…`.
+* **Endpoints.** Accepted only as `https://` on port 443, without credentials, naming a
+  DNS host (no address literal, `localhost`, `.local`, `.internal`, `.ts.net`) on the
+  allowlist (`fcm.googleapis.com`, `android.googleapis.com`,
+  `updates.push.services.mozilla.com`, `push.services.mozilla.com`, `web.push.apple.com`,
+  `*.push.apple.com`, `*.notify.windows.com`; `[push] endpoint_hosts` replaces it,
+  `allow_any_host` drops it). Checked when subscribing and again before each send; the
+  connection goes through the SSRF guard of §17.12 (resolved addresses checked at dial
+  time, private, loopback, CGNAT, link-local refused) and follows no redirect.
+* **Sending.** A queue (256) and one worker, never on a request path: per device up to
+  three attempts (2 s, 10 s, or `Retry-After` up to a minute) on a transport error, 429 or
+  5xx, 20 s each; 404/410 delete the subscription (`push_prune`); other errors are kept as
+  `last_error`. TTL one hour, `Urgency: high` for approvals.
+* **Payloads.** `{"title","body","url","tag"}` only: "Approval needed" with the chat's
+  title (60 characters; "A chat in mado waits for your decision." without one), the path
+  `/s/{id}?approval={id}` (plans: `?plan=`), or "Reply ready" with `/s/{id}` after the turn
+  that follows an approval, sent only when nobody has the session's stream open.
+* **Service worker.** `push` shows the notification (title, body, tag, the 192 px icon);
+  `notificationclick` focuses an open mado window and asks it to route to the path
+  (`postMessage`), else opens a new one; only same-origin paths are used. The caching rules
+  of §29.9 are unchanged.
+* **CSP: unchanged.** The SPA's fetches are same-origin; the push service is called by the
+  hub, never by the page.
+
+### 31.10 UI
+
+* **The card** (`components/toolapproval.js`), one for every request: the risk as a word in
+  a label (Payment and Credential in their own colours with a thick edge and a one-line
+  warning, so the class never relies on colour alone), the title, the detail fields and
+  text as plain text, the tool, the expiry, and while pending the scopes as radio chips
+  (once / for this chat / for N minutes; with a line saying what a grant covers) with
+  Approve, and Reject which opens an optional reason. Afterwards the state, the scope, the
+  reason or the outcome. States merge so they never move back (the decision's answer can
+  arrive after the SSE event that finished the request). A notification or the pending
+  list opens `/s/{id}?approval={id}`, which scrolls the card into view and highlights it.
+* **Approvals** (`/approvals`, a sidebar button with a count while something waits, and a
+  link under the page links): the waiting requests (and plans) across chats as cards with
+  "Open to decide", and recent decisions. The count refreshes with the session list and on
+  every `tool_approval` event.
+* **Grants**: "Allowed without asking" in a chat's details panel, each with tool, key,
+  until when, and Revoke.
+* **Settings → Notifications**: what a notification contains, then for this device: not
+  supported (on an iPhone outside the Home Screen app: how to add it), blocked (where to
+  allow it), on (Send test notification, Turn off on this device) or off (Turn on, which
+  asks for permission straight from the tap, as iOS requires); and the devices with the
+  last delivery or error, Test and Remove. An existing browser subscription is posted
+  again on load, so a pruned or changed one comes back.
+
+### 31.11 Security rules
+
+* Only the decision route (owner, CSRF, Origin) or the expiry sweep resolves a request; no
+  tool result or model output can. A second tool call makes a second request.
+* The detail is text everywhere; the model's words never reach the DOM as HTML.
+* Payments and credentials are once only in `Normalize` and again in the decision and the
+  grant match.
+* The hub calls only endpoints the browser supplied, after validation, through the guard.
+* Notifications carry no detail, amount, URL or credential.
+* Audit rows never include the detail body or the reason text.
+
+### 31.12 Left out
+
+* Approval for code sessions (they have their own approvals, §18) and for the MCP relay.
+* Grants across sessions or for the owner's whole account.
+* A real push delivery test: headless Firefox cannot reach a push service here; delivery
+  is covered by tests against a fake push service (encryption, VAPID, retries, pruning).
+* Deciding from the notification itself (actions on the notification): a decision needs the
+  card's detail on screen.
+* Migrating the plan card (§31.6).
+
+### 31.13 M28 notes (2026-11-22)
+
+Checked with the Go tests (`-race` for `internal/hub`, `internal/chat`,
+`internal/webpush`, `internal/approval`, `internal/records`, `internal/render`,
+`internal/tools`) and a scratch hub (`--local-login`, the demo tool, a fake Messages API
+that calls it on "demo: …") driven in headless Firefox at 390 px and 1440 px, light and
+dark: the pending card, approve once, approve for the chat and a second call without a
+card, the grants list and Revoke, reject with a reason, a reload restoring the states, the
+pending list with the sidebar count, opening a card from the list, the notifications card,
+and payment and credential cards. No horizontal scroll at 390 px, no page errors or CSP
+reports; the updated service worker activates and caches only the versioned files and the
+shell. Found while doing it: the decision's HTTP answer could overwrite the SSE `done`
+with `running` (fixed by the monotonic merge).
+
+## 32. Credential broker for the browser (M29, decided 2026-11-22)
+
+**Why.** A later milestone gives chat sessions a real Chromium on a dedicated VM where a
+mado worker runs, and the model drives it. Sites need logins, and the owner keeps them in
+Bitwarden. M29a builds the broker that types a login into that browser without the model,
+the hub or anything the hub stores ever holding the secret. The browser itself (CDP, the
+real typing) is the browser milestone; M29a defines the boundary to it and tests against a
+fake.
+
+### 32.1 Threat model
+
+* **The model** sees item references (ref, display name, origins, whether there is a
+  one-time code) and outcome notes. It can ask to sign in; it cannot approve, cannot pick
+  the origin (the page decides, the worker re-checks), and never sees a password, TOTP code,
+  seed or (unless the owner opts in per account) a username.
+* **The hub** sees the same plus a masked username on the card, and records who approved
+  which ref for which origin and the outcome. No frame, table, log, event or SSE message
+  carries a secret, because none ever reaches it.
+* **A malicious page** cannot obtain a fill for another site: the worker compares the top
+  frame's origin with the approved one and with the item's URIs (Bitwarden's match
+  types) right before typing, and refuses a page that moved meanwhile (`navigated`). A
+  look-alike domain fails the base-domain match.
+* **A compromised hub** can send `vault_fill` without an approval for any account on a
+  worker it reaches, but only into the page that user's browser shows, only on an origin
+  the item allows, at most `vault_releases_per_hour`, and every release lands in the
+  worker's own log. It never receives a secret over the wire. Once the browser milestone
+  lets the hub drive the browser, a compromised hub can navigate to the real site, have it
+  filled and read the field back; the collection's scope is then the limit, so share only
+  what the agent should reach.
+* **A compromised worker VM** has the agent accounts' master passwords and API keys, so
+  everything in their collections. The owner's personal vault stays out of reach: the
+  broker logs in as a separate agent account (§32.2).
+
+### 32.2 Bitwarden setup (the owner)
+
+Per mado user who wants sign-ins (family members' logins never mix):
+
+1. Create a separate Bitwarden account for the agent (its own e-mail and master password).
+2. In an organization the owner controls (a free two-person organization is enough for
+   sharing), invite the agent account and create one collection for it, say
+   `mado-alice`, with the agent's access "Can view" (not "Can view, except passwords").
+   Put the logins the agent may use into that collection (an item moved into an
+   organization belongs to the organization; copy it if the personal one should stay).
+3. Generating TOTP codes needs Premium on the agent account or a paid organization plan
+   whose members get it; without it a release of an item with a TOTP seed fails with
+   `totp_failed` (logins without one work on any plan).
+4. In the agent account's web vault: Settings → Security → Keys → View API key gives
+   `client_id` and `client_secret`. The API key login does not ask for a second factor.
+5. Note the collection id (in the web vault's URL when the collection is open) and the
+   organization id.
+6. On the browser VM: install the official Bitwarden CLI (`bw`), write the vault file
+   (§32.4, mode 0600), set `vault_file` in `worker.toml`, run `mado vault check`, restart
+   the worker.
+
+Revocation: remove the item from the collection (it is gone at the next release, which
+always syncs first), remove the agent from the organization, rotate the agent's API key,
+or change its master password (then the vault file must be updated).
+
+### 32.3 Decisions
+
+| Topic | Decision | Reason |
+|---|---|---|
+| Where | The broker runs in the worker on the browser VM | Secrets are fetched and used where the browser is and never travel to the hub |
+| Scope | A separate agent account per mado user, member of one collection the owner shares | Cryptographic, not cosmetic: the personal vault is not reachable; revocation is a collection edit |
+| Model's view | Opaque refs (the Bitwarden item id), display names, origins, "has a one-time code" | Enough to pick a login; nothing secret |
+| Approval | Every release is a §31 request, risk `credential`, once only, 5 minute TTL | Grants are never allowed for credentials (§31.1); a short TTL keeps the card close to the page it describes |
+| Origin | The worker reports the page's origin for the card and re-checks the top frame against the approved origin and the item's URIs before typing | The hub cannot be trusted to have checked, and the page may move |
+| At rest | The vault stays locked: unlock inside an approved release (or `mado vault check`), lock right after | Nothing usable sits on disk or in a long-lived process |
+| Listing | From a metadata cache on the worker, refreshed by every release and by `mado vault check`, never by unlocking on demand | Listing never puts the master password to use; a hub request alone never unlocks |
+| Usernames | Per account: `masked` (default: the card shows `a•••@•••.org`), `card` (the card shows it), `model` (the listing shows it too) | A username is often the e-mail; the owner decides how far it travels |
+| CLI | The official `bw`, argv only, no shell, a fresh environment, secrets by environment variable | No new dependency, no secret on a command line |
+| Sync | Every release syncs before fetching the item; a failed sync fails the release | A removed item must not be filled from a stale local copy |
+| Reprompt | Items with "master password re-prompt" are refused | The owner asked Bitwarden for more than a click |
+| Regex URIs | Refused with `match_unsupported` | Bitwarden's regex dialect is JavaScript's; not worth the risk in M29a |
+
+### 32.4 Worker configuration
+
+```toml
+# worker.toml
+vault_file = "~/.config/mado/vault.toml"   # turns the broker on
+# bw_bin = "bw"                             # default: bw on PATH
+# vault_dir = "~/.local/state/mado/vault"   # per-account bw data, listing caches, release log (0700)
+# vault_releases_per_hour = 10              # per mado user
+```
+
+```toml
+# ~/.config/mado/vault.toml, written by the worker's owner, mode 0600
+[[account]]
+name = "alice"                       # a-z 0-9 _ -: the data directory, `mado vault check --account`
+user = "alice@example.org"           # the mado user: the e-mail the hub knows, or the OIDC sub
+client_id = "user.0123…"             # the agent account's API key
+client_secret = "…"
+master_password = "…"
+collection_id = "<uuid>"             # the collection shared with the agent
+organization_id = "<uuid>"           # optional: also require the organization
+# server = "https://vault.example.org"  # self-hosted Bitwarden or Vaultwarden; default bitwarden.com
+# username = "masked"                # masked | card | model
+```
+
+The worker refuses the feature (an error in its log, no `vault` capability) when the file
+is not a regular file of the worker's user with mode 0600 or narrower, an entry is
+invalid, two entries name one user, or `bw` is not found. The file is read again for every
+release, so secrets are not held between releases and a rotated key needs no restart.
+Layout of `vault_dir`: `<name>/bw/` (the CLI's `BITWARDENCLI_APPDATA_DIR`, also its
+`HOME`), `<name>/items.json` (the listing cache), `<name>/lock` (flock against a parallel
+`mado vault check`), `releases.log`.
+
+`mado vault check [--account name]` prints the CLI version, each account's server,
+collection and status, logs in when needed, unlocks, syncs, counts the visible logins (and
+those with TOTP), writes the listing cache and locks again; it prints no secret. It is
+also the owner's explicit refresh of the listing. `mado vault log` prints the release log.
+
+### 32.5 Frames
+
+Capability `vault` in `hello`; the hub sends broker frames only to such a worker and
+matches results to the machine it asked.
+
+| t | direction | payload |
+|---|---|---|
+| `vault_status` | worker → hub | `users[{user, filler}]` after `hello` and whenever a browser attaches or detaches |
+| `vault_list` | hub → worker | `request_id`, `user`, `origin?` |
+| `vault_prepare` | hub → worker | `request_id`, `user`, `session_id`, `ref` |
+| `vault_fill` | hub → worker | `request_id` (= the approval id), `user`, `session_id`, `ref`, `origin` |
+| `vault_result` | worker → hub | `request_id`, `ok`, `code`, `items[{ref, name, origins[], has_totp?, username?}]` (list), `item`, `origin` (prepare) |
+
+`user` is the vault file's string the hub matched against the session owner's sub or
+e-mail; the worker looks up that one account and nothing else. A test walks every frame
+type and fails on a text field whose name looks like a credential (password, totp, secret,
+session key, client id, master, notes, fields, seed).
+
+Hub config: `[vault] enabled` (default true) and `releases_per_hour` (default 10).
+
+### 32.6 Tools
+
+Offered to chat sessions (not the concierge) only while a vault worker that lists the
+owner **and has a browser attached** is online; with none, neither tool exists for the
+model, so nothing half-working is offered. In M29a production workers never have a
+browser, so the tools stay hidden until the browser milestone.
+
+* `site_logins(origin?)`: the owner's item references from the worker's listing cache,
+  filtered by origin with the match rules of §32.7 (starts-with and exact URIs count by
+  their origin), as JSON `{"logins":[{ref, name, origins, has_totp, username?}]}`.
+* `site_login(ref)`: asks the worker (`vault_prepare`) for the item's name and username
+  form and the browser's current top-frame origin; refuses at once (no card) when the item
+  is gone, a reprompt item, or the page does not match. Otherwise an approval request:
+  title "Sign in to <host> with <name>", fields Login, Username (masked unless the
+  account allows more, "(not shown)" when the listing has none), Typed into (the origin),
+  One-time code, Browser on (the machine), risk `credential`, once, TTL 5 min, timeout
+  90 s, replace key `site_login:<ref>`. The continuation holds ref, name, origin, machine
+  and vault user only.
+
+### 32.7 The release
+
+On approval the handler calls `sendVaultFill`, the only code that sends `vault_fill`. It
+sends nothing unless the request is a `site_login` request in state `running`, decided by
+the owner (not a grant), scope `once`, risk `credential`, decided before its expiry and
+less than 2 minutes ago, the machine is online and still lists the owner's account, the
+owner is under `releases_per_hour`, and no release row exists for the approval id (the
+`vault_releases` primary key makes it single use). The worker then, for that account
+only:
+
+1. refuses a request id it has seen (kept in memory and recovered from its release log at
+   start), and counts the release against its own hourly limit;
+2. writes a `started` line to its release log (no log, no release);
+3. asks the browser for the top frame's URL: no browser `no_browser`, another origin
+   `navigated`;
+4. takes the account's lock, reads the vault file, `bw status`; when logged out
+   `bw config server` (if set) and `bw login --apikey`; `bw unlock --passwordenv … --raw`;
+5. `bw sync` (failure ends the release), rewrites the listing cache from `bw list items
+   --collectionid`, `bw get item <ref>`; checks the item is in the collection (and
+   organization), a login with a password, without reprompt;
+6. checks the top frame again (origin unchanged, URL matching the item's URIs), gets the
+   TOTP with `bw get totp` if the item has a seed, checks the top frame a last time and
+   calls `Filler.Fill`;
+7. zeroes the credential, `bw lock`, zeroes the session key, logs the outcome.
+
+URI matching follows Bitwarden's match types, a little stricter: default and `domain`
+compare registrable domains (`golang.org/x/net/publicsuffix`), `host` the host and port (a
+URI without a port means the default port), `starts_with` the URL prefix and the same
+origin, `exact` the whole URL, `never` is skipped, `regex` is refused; a page on plain
+http matches only a URI saved with `http://`; non-web URIs never match.
+
+The model's note says the login was filled into the origin, or why not, from a fixed text
+per reason code; nothing the worker sends besides the code reaches the model.
+
+### 32.8 Reason codes and audit
+
+`ok`, `not_configured` (no account here for this user), `no_browser`, `no_listing` (run
+`mado vault check`), `item_gone`, `not_login`, `reprompt`, `origin_mismatch`,
+`match_unsupported`, `navigated`, `vault_login_failed` (API key), `vault_locked` (unlock
+failed), `vault_unreachable` (network, or a failed sync), `totp_failed`, `fill_failed`,
+`timeout`, `replay`, `rate_limited`, `bad_request`, `internal`; the hub alone uses
+`not_approved` and `offline`. Each worker code has a test.
+
+The hub keeps `vault_releases(approval_id, owner_sub, session_id, machine_id, vault_user,
+ref, item, origin, decided_by, code, sent_at, finished_at)` and audit rows `vault_release`
+(session, approval, ref, origin, code) and `vault_release_refused`, besides the §31 rows
+that say who approved. The rows outlive the session. The worker's `releases.log` has one
+JSON line per attempt (`started`) and per outcome: time, mado user, account, request id,
+item id, origin, outcome. Neither holds a secret.
+
+### 32.9 Memory and residual risks
+
+Secrets are `vault.Secret` byte slices, decoded straight from the CLI's JSON output into
+fresh bytes, and overwritten after use, as are the CLI's output buffers (read without
+`io.Copy`'s own buffer). What Go does not let mado overwrite: the strings the TOML parser
+makes from the vault file, and the `KEY=value` strings `os/exec` needs for the child's
+environment (the API key, the master password, the session key). They become garbage at
+once and are left to the collector. The `bw` process holds them too, and swap or a core
+dump could keep a copy (consider `LimitCORE=0` for the worker unit on the VM).
+
+Out of the broker's hands: after a fill, a script on the page (the site's own, or one it
+loads) can read the form fields; screenshots of the page may show a username; the site
+itself receives the password, as it would from a person. The browser milestone must keep
+screenshots and DOM snapshots that go to the model free of filled fields.
+
+### 32.10 Left to the browser milestone
+
+* The real `vault.Filler` over CDP: top frame only, the form's fields, typing the
+  username, password and code, never exposing them to the model's DOM or screenshots;
+  registering it with `Daemon.Fillers().Set(user, f)` (which resends `vault_status`).
+* Which browser belongs to which chat session; the registry is keyed by mado user now.
+* A browser-only VM: `worker.New` still requires tmux and `claude`.
+
+### 32.11 Facts about `bw` to check against a real install
+
+Written from the CLI's documentation and not run here (no real `bw`, no Bitwarden server
+contacted): every flag and variable is in one block in `internal/vault/cli.go`.
+
+* `--nointeraction` is accepted by every command used; `BW_NOINTERACTION=true` is set too.
+* `bw status` prints one JSON object with `serverUrl`, `lastSync`, `userEmail` and
+  `status` (`unauthenticated`, `locked`, `unlocked`), and needs no session.
+* `bw login --apikey` reads `BW_CLIENTID` and `BW_CLIENTSECRET`; failure texts include
+  `client_id or client_secret is incorrect`.
+* `bw unlock --passwordenv NAME --raw` prints only the session key; a wrong password
+  prints `Invalid master password.` and exits non-zero.
+* `bw sync`, `bw list items --collectionid <id>`, `bw get item <id>`, `bw get totp <id>`
+  and `bw lock` take the session from `BW_SESSION`; list and get print JSON with `id`,
+  `organizationId`, `collectionIds`, `type` (1 = login), `reprompt`, `name`,
+  `login.username`, `login.password`, `login.totp`, `login.uris[].uri` and
+  `login.uris[].match` (0 domain, 1 host, 2 starts with, 3 exact, 4 regex, 5 never, null =
+  default).
+* A missing item prints `Not found.`; a missing premium prints a text containing
+  `Premium`; network failures mention `ECONNREFUSED`, `ENOTFOUND` or `fetch failed`;
+  a locked vault `Vault is locked.`, a logged-out one `You are not logged in.`.
+* `bw config server <url>` works only while logged out.
+* `BITWARDENCLI_APPDATA_DIR` moves all of the CLI's state, and `HOME` pointing there keeps
+  it out of the worker user's home.
+* A null `match` means "domain" (the account's default-match setting is ignored).
+* Does `bw get item` of an organization item require the organization key sync that
+  `bw sync` does, and does `bw list items --collectionid` include items the agent sees
+  through several collections? Assumed yes and yes.
+
+### 32.12 M29a notes (2026-11-22)
+
+`internal/vault` (the CLI wrapper, the vault file, the listing cache, matching, the
+release log, the `Filler` boundary and the broker), `internal/vault/vaulttest` (a fake `bw`:
+a test binary that mimics the JSON and error texts above, including the failure modes
+locked, wrong password, not logged in, network error and timeout), `internal/proto`'s
+vault frames, the worker's capability, frames and `mado vault check|log`, and
+`internal/hub/vault.go` (tools, approval, `sendVaultFill`, `vault_releases`). Checked with
+unit tests against the fake `bw` and a fake browser, the hub end to end through a worker
+connection running the real broker (listing, card, approval, fill, note, audit, replay,
+refusals, navigation, rate limit, offline), and scans of the hub's database file, the
+model requests, the worker logs, the listing cache, the release log and every `bw` argv for
+the fake secrets.
+
+## 33. Knowledge: pages, maps and marks (M30, decided 2026-12-01)
+
+A personal knowledge system inside mado, written mostly by models and corrected by a
+person. **Pages** explain things; **items** are the concepts; **maps** place items in a
+tree per subject or project; **marks** record what the person has read and how well they
+can recall it; **provenance** says which session wrote, read or discussed what. Single
+user for now, but every table carries `user_id` and every store method takes the user, so
+nothing assumes one user. This section is the contract the parallel tracks (§33.12) build
+against; when code and this section disagree, the code is fixed or the section is amended
+in the same change.
+
+### 33.1 Decisions
+
+* **The database is the source of truth; pages are HTML in a fixed vocabulary.** A page is
+  a row (id, path in a virtual folder tree, title, type, HTML, version, label). Its HTML
+  uses only `docs/page-vocabulary.md` (normative): a small set of elements whose meaning a
+  checker can verify, that a phone can render, and that becomes clean light text for
+  models. Markdown was rejected: no addressable sections, no figure descriptions, no
+  inert widgets.
+* **Sections are the unit of everything.** A section has a stable `id`, a `data-role`
+  with a fixed short nominal heading (概要, 要点, 定義, 背景, 仕組み, 例, 注意点, 対象,
+  比較の軸, 使い分け, 目的, 手順, 実行例, 例外, 出典; 関連 is generated) and optional
+  `data-item`. Map nodes link to sections, edits patch sections, read marks and provenance
+  are per section. 要点 are 3 to 6 complete statements that give the minimum
+  understanding on their own.
+* **Page types are declarative.** One embedded TOML file per type (like record types,
+  §29.2) with the ordered skeleton of roles and their headings: `concept`, `comparison`,
+  `procedure` now; a project type (目的, 要件, 設計案, リスク, マイルストーン, 参照) is a new
+  file, not Go code.
+* **Every change is a version; edits are section patches guarded by versions.** A save
+  writes the full HTML as a new page version and gives every section whose own content
+  changed the new page version as its section version. A model patches sections naming the
+  version it read; a stale version is refused with the current one, so two writers never
+  silently overwrite each other. The checker runs on every save; nothing unchecked is stored.
+* **Items are independent of maps and pages.** An item has an id, Japanese and English
+  labels, an optional gloss and a home map (where it was first placed). Pages say which
+  item they describe (`data-item`); the item links are derived from the HTML on every save,
+  so many items legitimately have no page yet (未作成).
+* **Maps are flat sheets with stable positions.** One sheet per subject or project, a tree
+  of placements with group kinds, cross-links, and positions on a global row grid that
+  growth never reshuffles (§33.6). A full re-layout is a deliberate, rare new edition
+  shown beside the old one with stability metrics before it is adopted.
+* **Marks are per-user state, never page content.** 既読 per section and section version,
+  理解 per item set only when recalling, reading position and bookmarks; last write wins by
+  the client's timestamp, so an offline phone can queue marks and sync later.
+* **Access control is enforced in the hub's tool layer, never by prompt.** Labels on pages,
+  record types and map branches (`normal`, `ask`, `never`), per-session scopes and
+  per-provider rules decide what a model may read (§33.9).
+* **Structure needs consent, content does not.** A model's structure changes to a map
+  (adding, moving, removing placements, changing group kinds, cross-links) go through the
+  approval mechanism of §31; adding or editing page content does not, because every
+  content change is versioned, attributed and reversible.
+* **The system prompt and tool list stay byte-stable.** Everything the model learns about
+  the knowledge base arrives in tool results (outline, subtrees, sections, search), so the
+  prompt cache survives and nothing is pushed into the context unasked.
+
+### 33.2 Identifiers
+
+| thing | id | rule |
+|---|---|---|
+| item | `vm-tlb` | `[a-z0-9][a-z0-9-]{0,63}`, unique per user, immutable |
+| map | `ca` | same rule, unique per user |
+| page | `tlb` | same rule, unique per user, immutable; the path can change |
+| page path | `講義/CS6290/仮想記憶/TLB` | segments joined by `/`, none empty or padded, ≤ 100 characters each, ≤ 400 in all; unique per user; the folders are the prefixes |
+| section | `tlb-miss` | `[a-z][a-z0-9-]*`, unique in its page |
+| placement | (map, item) | an item is placed at most once per map |
+| session | any string | a mado session id or a Claude Code session id |
+
+Times are Unix milliseconds. `page:ID` links use the page id, never the path.
+
+### 33.3 Pages, versions, patches and the reader view
+
+* **Vocabulary**: `docs/page-vocabulary.md`, including attachments (`a href="attachment:NAME"`)
+  and typed references in 出典 (`cite data-kind data-ref`: issue, pr, paper, book, web,
+  session).
+* **Save pipeline** (`Store.CreatePage`, `ApplyPatches`, `ReplacePage`; one transaction):
+  splice (patches only) → `PageChecker.Check` (errors refuse the save, warnings are
+  returned) → compare each section's own-content hash with the stored one → new page
+  version row (full HTML, author, session, summary, changed section ids) → section index
+  rows (changed and new sections get the new page version as their version, removed rows
+  are deleted) → the FTS index (triggers) → item links and refs replaced → one provenance
+  event (`created` or `edited`, the changed sections). A save that changes no section
+  writes nothing and returns the current versions.
+* **Section version** = the page version that last changed the section's own content
+  (nested sections excluded, so editing a `part` does not make its parent unread). It is
+  therefore unique and increasing per page, and a deleted id that comes back cannot match
+  an old read mark.
+* **Patches** (`SectionPatch`): `replace` {id, version, html}, `delete` {id, version},
+  `insert` {after | parent, html}; html is exactly one `section` element. Applied in order,
+  all or nothing. A stale version fails with `StaleError{Current: {id: version}}`, an
+  unknown id with not found, a rejected result with `CheckError{Problems}`.
+* **Whole-page replace** (the person's editor) is guarded by the page version
+  (`StaleError` key `""`).
+* **Creating from a skeleton**: a page created without HTML gets its type's skeleton
+  (required sections with their headings and empty bodies; the pages track fills this in
+  the route).
+* **Reader view** (`ReaderView`): the light text models read: `# title {#page}`, a line
+  `種類 | 項目 | properties`, `## heading {#id role=… item=…}` per section, 要点 numbered,
+  TeX kept as `$…$`, figures and widgets as `[図: caption] description`, record embeds as
+  their rows (subject to §33.9), references as `[kind: ref] text`, then the generated 関連
+  block per map. Whole page or one section, capped and paginated (§33.10).
+* **Widgets** are `template data-widget` rendered only inside
+  `<iframe sandbox="allow-scripts">` loading the hub's widget host (§33.18), whose policy
+  and a CSP meta tag of `default-src 'none'` keep them from the network and the page.
+* **Attachments** (PDF) are hub files (§17) referenced by `kb_attachments`; their content
+  is never part of the reader view.
+
+### 33.4 Tables (`internal/kb`, created by `kb.Migrate`)
+
+```
+kb_items(user_id, id, ja, en, gloss_ja, gloss_en, home_map, meta JSON, created_at, updated_at)
+        PRIMARY KEY(user_id, id)
+kb_maps(user_id, id, title_ja, title_en, root_item, arrangement hybrid|blocks, state draft|frozen,
+        edition, hues JSON {region item: degrees}, layout JSON (the layouter's parameters),
+        created_at, updated_at, frozen_at)                          PRIMARY KEY(user_id, id)
+kb_placements(user_id, map_id, item_id, parent ('' = root), ord, grp, axis_ja, axis_en, trait_ja,
+        trait_en, expect, region, block, depth, row NULL, col NULL, indent NULL, created_at, updated_at)
+        PRIMARY KEY(user_id, map_id, item_id); INDEX(user_id, map_id, parent, ord); INDEX(user_id, item_id)
+kb_map_regions(user_id, map_id, region, side, ord, row, col, rows, cols, shape JSON, reserved_rows,
+        used_rows, overflow)                                        PRIMARY KEY(user_id, map_id, region)
+kb_map_links(user_id, map_id, from_item, to_item, ja, en, created_at)
+        PRIMARY KEY(user_id, map_id, from_item, to_item); INDEX(user_id, to_item); INDEX(user_id, from_item)
+kb_map_editions(user_id, map_id, edition, arrangement, state proposed|adopted|discarded,
+        snapshot JSON Layout, metrics JSON Metrics, created_at, decided_at)
+        PRIMARY KEY(user_id, map_id, edition)
+kb_pages(user_id, id, path, title, type, html, version, label, lead, item, created_at, updated_at)
+        PRIMARY KEY(user_id, id); UNIQUE(user_id, path)
+kb_page_versions(user_id, page_id, version, html, author_kind person|model, model, session_id, summary,
+        changed JSON [section ids], at)                             PRIMARY KEY(user_id, page_id, version)
+kb_sections(rid INTEGER PRIMARY KEY, user_id, page_id, section_id, parent, ord, depth, role,
+        items (space-separated), heading, version, hash, html, text) UNIQUE(user_id, page_id, section_id)
+kb_sections_fts                     FTS5 trigram over kb_sections(heading, text), kept by triggers
+kb_item_links(user_id, item_id, page_id, section_id ('' = whole page))
+        PRIMARY KEY(user_id, item_id, page_id, section_id); INDEX(user_id, page_id)
+kb_refs(user_id, page_id, section_id, kind, ref, title)
+        PRIMARY KEY(user_id, page_id, section_id, kind, ref); INDEX(user_id, kind, ref)
+kb_attachments(user_id, page_id, name, file_id, mime, size, sha256, created_at)
+        PRIMARY KEY(user_id, page_id, name)
+kb_sessions(user_id, session_id, source mado|claude-code|editor|import, title, actor_kind, model,
+        provider, started_at, ended_at)                             PRIMARY KEY(user_id, session_id)
+kb_events(id INTEGER PRIMARY KEY, user_id, page_id, map_id, version, kind, actor_kind, model,
+        session_id, summary, at)  INDEX(user_id, page_id, at); INDEX(user_id, session_id, at); INDEX(user_id, map_id, at)
+kb_event_sections(event_id, user_id, page_id, section_id)
+        PRIMARY KEY(event_id, section_id); INDEX(user_id, page_id, section_id)
+kb_read_marks(user_id, page_id, section_id, version, state read|unread, at, updated_at)
+        PRIMARY KEY(user_id, page_id, section_id); INDEX(user_id, updated_at)
+kb_understanding(user_id, item_id, level unrated|unknown|vague|known, at, updated_at)
+        PRIMARY KEY(user_id, item_id); INDEX(user_id, updated_at)
+kb_positions(user_id, page_id, section_id, offset 0..1, at, updated_at)
+        PRIMARY KEY(user_id, page_id); INDEX(user_id, updated_at)
+kb_bookmarks(user_id, page_id, section_id, active, note, at, updated_at)
+        PRIMARY KEY(user_id, page_id, section_id); INDEX(user_id, updated_at)
+kb_type_labels(user_id, type, label, updated_at)                    PRIMARY KEY(user_id, type)
+kb_branch_labels(user_id, map_id, item_id, label, updated_at)       PRIMARY KEY(user_id, map_id, item_id)
+kb_session_scopes(user_id, session_id, scope, maps JSON, types JSON, updated_at)
+        PRIMARY KEY(user_id, session_id)
+kb_provider_rules(user_id, provider, subject_kind label|record_type|map|page, subject, effect, updated_at)
+        PRIMARY KEY(user_id, provider, subject_kind, subject)
+```
+
+`kb_pages.lead` is the first 要点 as plain text, `kb_pages.item` the article's `data-item`.
+`kb_sections.html` is the section's outer HTML (nested sections included), `text` its own
+light text for search, `hash` its own-content hash. `kb_placements.region` is the depth-1
+ancestor (the region itself for a region), `block` the depth-2 ancestor (the topic block),
+both kept by the store. Marks: `at` is the client's time (last write wins), `updated_at`
+the hub's (the sync cursor). A track adds tables or columns with `kb.AddSchema` from an
+`init` in its own file (idempotent statements), never by editing `schema.go`.
+
+### 33.5 Items, maps and placements
+
+* **Group kinds** of a placement's child list: `plain` (default), `alternatives`
+  (competing designs, one is chosen), `sequence` (ordered steps), `tradeoff` (exactly two
+  opposed choices on a named axis, `axis_ja`/`axis_en` written `A ⇄ B`, optional shared
+  trait `trait_ja`/`trait_en`), `parts` (together they make up the whole). Axis and trait
+  are refused on other kinds. A kind may be set before the children arrive; a node that
+  needs two kinds gets an intermediate node.
+* **`expect`**: the expected final number of descendants, set on nodes that have or will
+  have children, used to reserve rows (§33.6).
+* **Tree operations** (`Store`): `InsertPlacement(spec, at)` (index among the siblings,
+  `<0` or past the end appends; an empty parent makes the root, only on an empty map; the
+  first placement of an item sets its home map), `MovePlacement(item, parent, at)` (the
+  subtree moves; the root cannot; no cycles), `ReorderChildren(parent, order)` (a
+  permutation), `RemovePlacement(item, subtree)` (with children only when `subtree`;
+  cross-links, branch labels and region rows of removed placements go too),
+  `UpdatePlacement` (kind, axis, trait, expect). Sibling order is kept dense (0..n-1).
+  The store never computes positions: a new or moved placement keeps `row/col/indent`
+  until the layouter's result is stored with `SetLayout`.
+* **Soft limit**: 100 to 150 nodes per sheet; the map route returns a warning above 150,
+  nothing is refused. The map view's banner advises splitting and, on a desktop with a node
+  selected, offers 「…の領域を別の地図にする」: a new draft map (`<map>-<region>`) whose root is
+  the selected node's region, with its subtree, groups, axes and inner cross-links, built
+  with `POST /api/kb/maps` `root` and `…/structure` in chunks of 200; the original map is not
+  changed (the items are shared, so understanding and pages follow).
+* **One item, several maps**: the same item may be placed on several maps with different
+  parents and siblings; what describes it (its page or section) is the same everywhere.
+
+### 33.6 Layout, regions, hues and editions
+
+**The grid.** Every node sits on a global grid of the sheet: `row` is an integer line of
+one node height (the same in every language; only the pitch in pixels differs), `col` an
+integer lane of one block width, `indent` an integer number of indent steps from the
+lane's left edge (the renderer maps steps to pixels per group kind and language). Rows
+and columns may be negative (hybrid territories above or left of the hub). Siblings are
+laid out **vertically only**: inserting a sibling in the middle moves the later siblings
+and what follows them in the block down by exactly one row, which cannot flip the
+left/right or above/below order of any two existing nodes. Horizontal sibling rows are
+forbidden for this reason; the one exception is a `tradeoff`, whose children (at most two;
+a third is refused) share one row, the second one step past an axis halfway to the lane's
+right edge. Its axis and shared trait are drawn on the parent's row, so a pair takes one
+row and adding its second side pushes nothing. A trade-off nested in a side of another
+pair is laid out as a list.
+
+**Regions and blocks.** The root's children are regions (`region`), their children are
+topic blocks (`block`). Reservations are implicit in the positions: a node's span ends
+where its next sibling starts, and the free rows of a span are its reservation, sized from
+`expect` by the initial layout and editions; `kb_map_regions.reserved_rows` and `used_rows`
+are reports derived from the stored layout, not state. Growth first pushes within the
+span (climbing to the enclosing span only while a span has no free row); when the topic
+block itself is full, the later blocks of its lane move one row (a standing lane moves the
+earlier ones up into its top slack), then the lane grows into free cells; only when no cell
+is free do the regions in the way move down one row as a whole (reported). A region that
+runs out extends outward and is flagged `overflow` for the next edition. Two arrangements
+share the same interior layout of blocks: **hybrid** (the hub in the centre, territories on
+`side` top/left/right/bottom ordered by `ord`) and **blocks** (newspaper-like tiling under
+a masthead, `side` empty, `ord` the reading order). `shape` lists the heights in rows of
+the region's regular lanes (hybrid from the heading outward, blocks left to right), then
+detached pieces as `{col, row, rows}` (an annex, a lane in the page margin, a non-adjacent
+outer lane); lanes are anchored at the region heading's position (§33.17). A region's
+`row, col, rows, cols` are its bounding box. The arrangement is chosen per map and changes
+only through an edition.
+
+**Draft and frozen.** A draft map is re-laid out freely (`Layouter.Initial` after any
+structure change). When its structure settles the person freezes it; from then on only
+`Layouter.Place` moves nodes, by the steps above, until a new edition. Each step moves a
+set of nodes by exactly one row, so a single insertion flips no order; over many
+insertions a node can move several times and cumulative flips can occur (§33.17 measures
+how often), so zero cumulative flips is not a general property.
+
+**Editions.** `Layouter.Edition` computes a complete new layout (possibly in the other
+arrangement); `ProposeEdition` stores it as the next edition number with `Metrics`
+(`common`, `moved`, `mean_displacement`, `max_displacement` in rows, a lane counting as
+the layouter's row-equivalent stated in its parameters, `max_item`, `order_violations` =
+pairs of nodes whose left/right or above/below order flipped). The UI shows it beside the
+current one; `DecideEdition(adopt)` writes the snapshot as the map's positions, sets the
+map's edition number and arrangement and discards other proposals. A map starts at
+edition 1.
+
+**Hues.** Regions get hues (degrees) assigned once by `HueAssigner`: majority vote of the
+hues the region's items have on earlier maps (the region item itself weighs more),
+assignment maximising agreement, regions without votes get hues at least 40° from their
+neighbours'. Stored in `kb_maps.hues` and never recomputed silently: only the person's
+explicit "recolour" replaces them.
+
+### 33.7 Marks
+
+* **既読** (`kb_read_marks`): per (page, section), the section version read and `read` or
+  `unread`. A section is unread when it has no mark, is marked unread, or its current
+  version is newer than the marked one (新規 or 更新あり). The client sets it when a
+  section has been read through, or by hand; the person's own edit or review counts as
+  read (the pages track writes the mark with the save). "The person has seen what the AI
+  wrote" is the same mark.
+* **理解** (`kb_understanding`): per item, `unrated`, `unknown`, `vague` or `known` with
+  the date; set only when recalling (recall mode, the map's side view, the control by a
+  page title or a section a node points to), never by reading.
+* **Reading position** per page (section, offset = fraction 0..1 of the section's
+  height) and **bookmarks** on sections (`active` false is a removal kept for sync).
+* **Sync**: `POST /api/kb/marks` applies a batch; per key the row changes only when the
+  incoming `at` is not older than the stored one. `GET /api/kb/marks?since=cursor`
+  returns every row written at or after the cursor and the next cursor; rows may repeat.
+  The iPhone is a read-only client that may still set marks and bookmarks, queued offline
+  and flushed later.
+* **The map's node state** (`Store.NodeStates`): no page (未作成), has unread text (any
+  unread section of the linked page, or the linked section unread), and the level. At fit
+  zoom only three strengths show: known, vague, everything else (unknown and unrated look
+  the same), with per-region tallies (`Store.Counts`).
+
+### 33.8 Provenance
+
+Every page change records who made it (`actor_kind` person, model or import; the model
+name, never set for an import; the session) and which sections changed; sessions that **read** or **discussed** a page are
+recorded too. Kinds: `created`, `edited` (written by the save), `reviewed` (the person
+confirmed sections), `read` (a model's read through the tools), `discussed` (a session
+talked about the page without changing it; written by the session ingest or the tools).
+`"*"` as the sections of an appended event means every current section. Queries go both
+ways: page → events and sessions (`PageEvents`, `SectionEvents`), session → events and
+pages (`SessionEvents`), map → events (`MapEvents`), and the sessions that worked on a
+project (`SessionsUnder(path prefix)`). `kb_sessions` registers sessions with title,
+model and provider so views can name them without reading transcripts; the session-ingest
+work fills it for Claude Code sessions, the pages track for mado and editor sessions.
+
+### 33.9 Access labels, scopes and provider rules
+
+* **Labels**: `normal`, `ask` (the model's read becomes an approval request, once per
+  session and subject), `never` (never returned to any model). On pages (`kb_pages.label`,
+  default `normal`), on record types (`kb_type_labels`; without a row: `ask` for `stay`,
+  `trip`, `weight`, `meal`, `workout`, else `normal`: `kb.DefaultTypeLabels`) and on map
+  branches (`kb_branch_labels`). Branch labels inherit downward and only tighten: the
+  effective label is the strictest on the path from the root
+  (`EffectiveBranchLabel`). A page's effective label is the strictest of its own and the
+  effective branch labels of every placement of every item it describes
+  (`EffectivePageLabel`, with the reason).
+* **Session scopes** (`kb_session_scopes`, default `normal`): `normal`; `restricted` to
+  the listed maps (pages describing an item placed on one of them) and record types;
+  `none` (no knowledge access); `unrecorded` (no knowledge access, no digest, invisible to
+  other sessions' search).
+* **Provider rules** (`kb_provider_rules`): per model provider (`anthropic`, or the name
+  of a `[[chat.models]]` upstream), a rule on a label, a record type, a map or a page sets
+  an effect label; the strictest applicable one counts. Example: `vllm / label / ask →
+  never` keeps everything labelled `ask` (health and location by default) from an external
+  open-weight provider.
+* **Decision** (`Access.Check`): scope first (`none`, `unrecorded`, out of a restricted
+  scope: deny), then the effective label, then the provider rules (strictest wins):
+  `never` → deny, `ask` → ask (a §31 request, grantable for the session with grant key
+  `kb_read:<page id>` or `kb_read:type:<record type>`), `normal` → allow. Search hits of a `never` page are
+  omitted; of an `ask` page only id and title are listed.
+
+### 33.10 Tools for models (contract for the ai-tools track)
+
+The tool definitions are constants; nothing about the user's knowledge is in the system
+prompt. Every result is text, at most 16 KB; a longer result returns its first part and a
+handle `h-<random>` (valid for the session for one hour) that `kb_more` pages through.
+Every read of page content goes through `Access` and appends a `read` event with the
+sections returned.
+
+| tool | input | output |
+|---|---|---|
+| `kb_outline` | `{}` | the compact outline of the user's maps: one line per node `id label parent group`, ranked (regions first, then by relations and recency), within 1 500 tokens (1 000 to 2 000), hidden subjects left out |
+| `kb_map` | `{map, root?, depth?}` | the subtree as lines `id label parent group page#section version`, with cross-links |
+| `kb_read` | `{page, section?, cursor?}` | the reader view of the page or section with `{#id}` anchors and each section's version |
+| `kb_search` | `{q, limit≤20}` | hits: page id, title, section id, heading, the first 要点 (FTS5 trigram, LIKE for two-character terms) |
+| `kb_records` | `{type, from?, to?, limit≤200}` | records as compact rows, subject to the type's label |
+| `kb_page_create` | `{type, path, id, title}` | a page from the type's skeleton; its sections and versions |
+| `kb_patch` | `{page, patches: [SectionPatch], summary}` | the new versions, or the stale sections with their current versions, or the checker's problems |
+| `kb_propose` | `{map, changes: [{op: insert\|move\|remove\|group\|link\|unlink, …}], reason}` | an approval request (§31, risk `other`, grant key `kb_structure:<map>`, session grants allowed); applied by the handler |
+| `kb_more` | `{handle, cursor}` | the next part of a capped result |
+
+The tools are offered to chat sessions through `kbTools` and to Claude Code sessions
+through the MCP relay (another branch generalises the relay; the ai-tools track wires
+them in after it merges). As built, with corrections: §33.19.
+
+### 33.11 API (JSON; cookie auth and CSRF as §17.5)
+
+Errors: `{"error": text}` with 400 (validation), 404, 409 (exists, in use; stale with
+`"current": {section id: version}`), 422 (`"problems": [Problem]`).
+
+Built in K0:
+
+| route | answer |
+|---|---|
+| `GET /api/kb/items?q=` | `{items: [Item]}` |
+| `POST /api/kb/items` `{id, ja, en, gloss_ja?, gloss_en?, meta?}` | 201 `Item` |
+| `GET /api/kb/items/{id}` | `{item, placements: [Placement], contexts: [ItemContext], links: [ItemLink], understanding}` |
+| `PATCH /api/kb/items/{id}` `{ja?, en?, gloss_ja?, gloss_en?, home_map?, meta?}` | `Item` (a new label refreshes the label widths of its maps) |
+| `DELETE /api/kb/items/{id}` | 204; 409 while placed |
+| `POST /api/kb/items/{id}/merge` `{into}` | the `into` `Item`: placements, cross-links and labels of `{id}` move to it and `{id}` is deleted; 409 while a page describes `{id}` (its `data-item`) or both are on one map; body `item:` links to `{id}` stay and show as 未作成 |
+| `GET /api/kb/marks?since=` | `{marks: {read, understanding, positions, bookmarks}, cursor}` |
+| `POST /api/kb/marks` `{read?, understanding?, positions?, bookmarks?}` (≤ 1000) | `{applied, stale}` |
+| `GET /api/kb/marks/pages/{id}` | `{marks, unread: [section id]}` |
+| `GET /api/kb/bookmarks` | `{bookmarks: [Bookmark]}` (active, newest first) |
+| `GET /api/kb/aggregate/shared?min=2` | `{items: [Item + maps: [map id]]}` |
+| `GET /api/kb/aggregate/no-page` | `{items: [Item]}` |
+| `GET /api/kb/aggregate/no-map` | `{pages: [Page]}` |
+| `GET /api/kb/aggregate/relations?limit=` | `{items: [Item + maps, children, links, total]}` |
+| `GET /api/kb/aggregate/maps/{id}` | `{counts: {map_id, all: Tally, regions: {id: Tally}}, nodes: [NodeState]}` |
+
+Shapes (JSON names as in `internal/kb/types.go`): `Item {id, ja, en, gloss_ja, gloss_en,
+home_map, meta, created_at, updated_at}`, `Placement {map_id, item_id, parent, ord,
+group, axis_ja, axis_en, trait_ja, trait_en, expect, region, block, depth, row, col,
+indent}`, `ItemLink {item_id, page_id, section_id}`, `ReadMark {page_id, section_id,
+version, state, at, updated_at}`, `Understanding {item_id, level, at}`, `ReadingPosition
+{page_id, section_id, offset, at}`, `Bookmark {page_id, section_id, active, note, at}`,
+`Tally {total, known, vague, other, no_page, unread}`, `NodeState {item_id, region,
+page_id, section_id, has_page, unread, level}`, `ItemContext {map_id, title_ja, title_en,
+breadcrumb: [{id, ja, en}], group, index (from 1), siblings, depth, region, hue, children,
+child_group}`.
+
+Pages-backend (`kb_pages_api.go`, `kb_pages_files.go`; built, notes in §33.16):
+
+| route | answer |
+|---|---|
+| `GET /api/kb/pages?prefix=` | `{pages: [Page without html]}` (`prefix`: that path and everything under it) |
+| `GET /api/kb/folders` | `{folders: [{path, name, parent, pages, total, num?, title?, imported}]}` (`pages` directly in the folder, `total` anywhere under it; `num` and `title` for an `NN-名前` name, `imported` the pages an import created); this and `GET /api/kb/pages` list paths in natural order (digit runs by value, then text); the home tree shows the number as a muted prefix and marks a folder made only of imported pages 取り込み |
+| `POST /api/kb/pages` `{id, path, type?, title?, html?, label?, item?, summary?}` | 201 `SaveResult {page, sections: {id: version}, changed, warnings}`; without html the type's skeleton (400 for an unknown type) titled `title` or the last path segment, with `item` as the article's `data-item` |
+| `GET /api/kb/pages/{id}` | `{page (with html), sections: [Section], links: [ItemLink], refs, attachments: [Attachment], label: {own, effective, reason}, items: [Item], placements: [Placement]}` (`items`: the items the page's sections describe; `placements`: all of their placements; `map_kinds` {map: kind} and `project` [{map_id, title_ja, item_id, status, at}] for placements on project maps: the page view shows an item placed only on project maps with a read-only status chip linking to its node instead of the understanding control) |
+| `PATCH /api/kb/pages/{id}` `{patches: [SectionPatch], summary}` | `SaveResult`; 409 `{error, current: {section id: version}}`; 422 `{error, problems}`; 404 for an unknown section or anchor |
+| `PUT /api/kb/pages/{id}` `{version, html, summary}` | `SaveResult`; stale: 409 with `current: {"": page version}` |
+| `PATCH /api/kb/pages/{id}/meta` `{path?, label?}` | `Page` without html |
+| `DELETE /api/kb/pages/{id}` | 204; its attachment files are deleted too |
+| `GET /api/kb/pages/{id}/sections/{sid}` | `Section` with html and text |
+| `POST /api/kb/pages/{id}/sections/{sid}/text` `{version, old, new, summary?}` | `SaveResult`; 409 stale (`current: {sid: version}`); 400 when `old` occurs more than once or spans markup; 404 when absent |
+| `GET /api/kb/pages/{id}/reader?section=&cursor=&max=&versions=1` | `{text, next_cursor}`; `max` bytes per answer, default 16384, 0 = no cap; `versions=1` adds `v=N` to the markers |
+| `GET /api/kb/pages/{id}/versions`, `…/versions/{v}` | `{versions: [PageVersion without html]}`, `PageVersion` with html |
+| `GET /api/kb/pages/{id}/diff?from=&to=` | `{page_id, from, to, sections: [{id, status: changed\|added\|removed\|moved, heading, old_heading?, role, old_html?, new_html?, old_text?, new_text?, diff?: [{op: "="\|"-"\|"+", text}]}]}`; `to` defaults to the current version, `from` to `to - 1` |
+| `GET /api/kb/pages/{id}/label` | `{own, effective, reason}` |
+| `GET /api/kb/pages/{id}/records` | `{records: {ref: {ref, type?, title?, columns, rows, more?, error?}}}`, one per `data-record` embed |
+| `GET /api/kb/pages/{id}/provenance?section=` | `{events: [Event], sessions: {id: SessionInfo}}` |
+| `POST /api/kb/pages/{id}/events` `{kind: "reviewed", sections, summary}` | `{id}`; any other kind is 400; `sections` empty or `"*"` = all; also marks them read |
+| `GET /api/kb/pages/{id}/attachments` | `{attachments: [Attachment]}` |
+| `POST /api/kb/pages/{id}/attachments` (multipart `file`, optional `name`) | 201 `Attachment`; 409 when the name is taken; `/ \ : # ?` in names become `-` |
+| `GET`/`DELETE /api/kb/pages/{id}/attachments/{name}` | the bytes (nosniff; PDFs and images inline) / 204, 409 while a section links it |
+| `POST /api/kb/check` `{type?, html, page?}` | `{ok: false, problems}` or `{ok: true, problems (warnings), html, sections, lead, title}`; nothing saved |
+| `GET /api/kb/search?q=&limit=&prefix=` | `{hits: [{page_id, path, title, lead, section_id, heading, label, snippet}]}` |
+| `GET /api/kb/sessions?prefix=` | `{sessions: [SessionInfo]}` (`prefix`: sessions that touched pages under that path) |
+| `GET /api/kb/sessions/{id}` | `{session, events, pages: [{page_id, title, path, kinds}]}`; a session with events but no row answers `session: {session_id}` |
+| `GET /api/kb/page-types` | `{types: [{name, title, description?, properties, skeleton: [{role, heading, required, repeat, lead?, nest?, cites?, min_parts?, hint?}], roles: {role: heading}, html}]}` (`html`: the type's empty page with an empty title) |
+
+Page UI (`kb_pages_ui.go`; notes in §33.18):
+
+| route | answer |
+|---|---|
+| `GET /kb/widget-host` | the constant widget host document; no session, no cookie; its own CSP (§33.18) |
+| `GET /api/kb/marks/unread?prefix=&sections=1` | `{pages: [{page_id, path, title, version, total, unread, changed, sections?: [{id, parent, heading, version, state: read\|unread\|changed}]}]}` in path order, from one query over sections and read marks; `unread` counts changed ones too |
+| `GET /api/kb/pages/{id}/head` | `{id, path, title, version, label, updated_at}`, polled by an open page |
+
+Maps-backend (`kb_maps_api.go`; built, notes in §33.17). Every change made through these
+routes is the person's; a model's go through `kb_propose` and an approval.
+
+| route | answer |
+|---|---|
+| `GET /api/kb/maps` | `{maps: [Map]}` |
+| `POST /api/kb/maps` `{id, title_ja, title_en?, arrangement, root?, outline?}` | 201 `MapView`; `outline` (an `OutlineNode` tree) creates the items and placements in one call, `root` places one existing item, neither an empty map |
+| `GET /api/kb/maps/{id}?root=&depth=`, `GET …/subtree/{item}?depth=` | `MapView` (`root`/`item`: only that subtree, `depth` > 0 levels below it) |
+| `PATCH /api/kb/maps/{id}` `{title_ja?, title_en?, state?, confirm?}` | `Map`; `state: frozen` freezes, `state: draft` needs `confirm: true` (else 400) |
+| `POST /api/kb/maps/{id}/freeze`, `POST …/unfreeze` `{confirm: true}` | `MapView` |
+| `DELETE /api/kb/maps/{id}` | 204 |
+| `POST /api/kb/maps/{id}/placements` `{item_id, parent, at?, new?, group?, axis_*?, trait_*?, expect?}` | `Change`; `new` (an `Item`) creates the item; `at` absent or out of range appends |
+| `PATCH /api/kb/maps/{id}/placements/{item}` `{parent?, at?, group?, axis_*?, trait_*?, expect?}` | `Change` (a move, a group change, or both) |
+| `DELETE /api/kb/maps/{id}/placements/{item}?subtree=1` | 204 |
+| `PUT /api/kb/maps/{id}/children/{parent}` `{order: [item]}` | `Change` without `placement` |
+| `POST /api/kb/maps/{id}/links` `{from, to, ja, en?}`, `DELETE …/links?from=&to=` | 204 |
+| `POST /api/kb/maps/{id}/structure` `{changes: [StructureOp], preview?, summary?}` | `StructureResult`; with `preview: true` nothing is stored |
+| `POST /api/kb/maps/{id}/layout` | `Layout {positions, regions}` (drafts only; 409 when frozen) |
+| `GET /api/kb/maps/{id}/editions` | `{editions: [EditionView without current]}`, newest first |
+| `POST /api/kb/maps/{id}/editions` `{kind?: conservative\|grow-only, arrangement?}` | 201 `EditionView` with `current`; 400 on a draft; another arrangement is a fresh layout |
+| `GET /api/kb/maps/{id}/editions/{n}` | `EditionView` with `current` |
+| `POST /api/kb/maps/{id}/editions/{n}` `{decision: adopt\|discard}` | `Map` |
+| `GET /api/kb/maps/{id}/hues` | `{hues: {region: degrees}, report: [HueReportRow]}` |
+| `POST /api/kb/maps/{id}/hues` `{recolour?: true}` | the same; without `recolour` only regions without a hue get one |
+| `GET /api/kb/maps/{id}/status` | `{statuses: [NodeStatus]}` (project maps, §33.17) |
+| `GET /api/kb/maps/{id}/status/{item}` | `{status: NodeStatus \| null, history: [Event]}` (the node's `status` map events, oldest first) |
+| `PUT /api/kb/maps/{id}/status/{item}` `{status, note?}` | `NodeStatus`; `""` clears; 400 on a subject map or an unknown status, 404 when not placed |
+| `GET /api/kb/maps/{id}/proposals` | `{proposals: [{approval_id, title, session_id, session_title, model, reason, changes: [StructureOp], created_at, expires_at}]}`: the owner's pending `kb_propose` requests for the map, read from their continuation |
+
+`GET /api/kb/maps` lists each `Map` with its `kind`; `POST /api/kb/maps` and `PATCH
+/api/kb/maps/{id}` take `kind: subject | project`; `MapView.kind` is the map's kind and
+`MapView.nodes` carry `status`, `status_at`, `status_by` on project maps.
+
+Shapes: `MapView {map, placements, links, regions, items: {id: {ja, en, gloss_ja?,
+gloss_en?, home_map?}}, nodes: {id: {page_id?, section_id?, has_page, links, unread,
+level}}, grid: GridParams, diagnostics, warnings, proposed_editions: [n]}`; `GridParams
+{version, lane_width, lane_gap, indent_step, lane_steps, lane_rows, indent_rows,
+page_lanes?, widths: {item: units}, plan?}` in width units (§33.17), also stored as
+`Map.layout`; `Region {region, side, ord, row, col, rows, cols, shape, reserved_rows,
+used_rows, overflow}` with `shape` = lane heights in rows, then detached pieces `{col, row,
+rows}`; `diagnostics {nodes, soft_limit, over_soft_limit, regions: [{region, count, expect,
+ratio, level, overflow}], reserve, unplaced, out_of_order, overlaps, tradeoffs}`; `Change
+{placement?, positions: [Position], overflow: [region], metrics: Stab, events}` (the
+positions that changed); `StructureOp {op: insert\|move\|remove\|group\|reorder\|link\|unlink,
+item, parent, at, new, group, axis_*, trait_*, expect, subtree, order, to, ja, en}`;
+`StructureResult {tree, layout, before, metrics: Stab, positions, affected, events,
+overflow, created_items}`; `Stab` = `Metrics` + `{x_flips, y_flips, mean_rows, max_rows,
+mean_lanes, max_lanes, moved_items}`; `EditionView` = `Edition` + `{kind, detail: Stab,
+grid: GridParams, current?: Layout}`; `HueReportRow {region, hue, votes_for, votes: {hue:
+n}, lost: [{item, map, hue}]}`.
+
+Ai-tools (`kb_access_api.go`; shapes in §33.19). A page's label is set with `PATCH
+/api/kb/pages/{id}/meta`, a session's scope with `PATCH /api/sessions/{id}`:
+
+| route | answer |
+|---|---|
+| `GET /api/kb/access` | `{labels, type_labels, provider_rules, providers, maps}` |
+| `PUT /api/kb/access/types/{type}` `{label}` | `""` restores the default |
+| `GET /api/kb/access/maps/{map}/branches` | `{map, branches: [{item, ja, en, parent, depth, own, effective}]}` |
+| `PUT /api/kb/access/maps/{map}/branches/{item}` `{label}` | `""` removes |
+| `PUT /api/kb/access/providers` `ProviderRule` | effect `""` deletes |
+| `GET /api/kb/access/explain?kind=&id=&map=&item=&provider=\|session=` | the decision and its facts |
+| `GET /api/kb/access/sessions/{id}` | the session's scope, provider and model |
+| `GET /api/kb/access/audit[?session=&page=]`, `…/audit/sessions/{id}`, `…/audit/pages/{id}` | the `read` events |
+
+Import (`kb_import_api.go`; shapes in §33.20):
+
+| route | answer |
+|---|---|
+| `POST /api/kb/import/markdown`, `POST /api/kb/import/latex` | 202 `{run}` |
+| `GET /api/kb/import/runs`, `GET …/runs/{id}` | `{runs}`, `Run` |
+| `GET …/runs/{id}/report?format=text` | the `Report` |
+| `POST …/runs/{id}/resume` | 202 |
+
+SPA pages (`kb_ui.go`, `kb_access_api.go`; the shell, signed in): `GET /kb`,
+`/kb/pages/{id}`, `/kb/maps/{id}`, `/kb/reading`, `/kb/links`, `/kb/sessions/{id}`,
+`/kb/access`, `/kb/offline` (offline reading, §33.22, adds no API route).
+
+### 33.12 Seams and the work breakdown
+
+*History: this is how the parallel tracks were split on 2026-12-01; the tracks are merged
+and the ownership table no longer constrains edits. The seams below are still the code's.*
+
+The seams are Go interfaces in `internal/kb`, one file each with a stub that returns
+`ErrNotImplemented` (`kbError` answers 501). The owning track replaces its file:
+
+```go
+type PageChecker interface {     // checker.go, pages-backend
+    Check(ctx, typ, html string) (*Parsed, error)   // *CheckError{Problems} on errors; Parsed.Warnings
+    Splice(ctx, html string, patches []SectionPatch) (string, error)
+}
+// Parsed{Type, Title, Item, Lead, Sections []ParsedSection{ID, Parent, Depth, Role, Items,
+//        Heading, HTML, Hash, Text}, Refs []Ref, Warnings []Problem{Line, Col, Severity, Section, Message}}
+type ReaderView interface {      // reader.go, pages-backend
+    Page(ctx, p *Page, opt ReaderOptions) (string, error)
+    Section(ctx, p *Page, sectionID string, opt ReaderOptions) (string, error)
+}                                // ReaderOptions{Record func(ctx, id) (string, error); MaxBytes int}
+type Layouter interface {        // layout.go, maps-backend
+    Initial(ctx, t *MapTree) (*Layout, error)
+    Place(ctx, t *MapTree, cur *Layout, item string) (*Layout, error)
+    Overflow(ctx, t *MapTree, cur *Layout) ([]string, error)
+    Edition(ctx, t *MapTree, cur *Layout, arrangement string) (*Layout, error)
+    Stability(before, after *Layout) Metrics
+}
+type HueAssigner interface {     // hues.go, maps-backend
+    Assign(ctx, t *MapTree, others []*MapTree) (map[string]int, error)
+}
+type Access interface {          // access.go, ai-tools; NewAccess(*Store) Access
+    Check(ctx, r Reader{UserID, SessionID, Provider, Model}, s Subject{Kind, PageID, SectionID,
+          RecordType, MapID, ItemID}) (Decision{Verdict allow|ask|deny, Reason}, error)
+}
+type Outliner interface {        // outline.go, ai-tools; NewOutliner(*Store, Access) Outliner
+    Outline(ctx, r Reader, budget int) (string, error)
+}
+```
+
+The hub holds them in `kbState` (`internal/hub/kb.go`: `store`, `reader`, `layouter`,
+`hues`, `access`, `outline`), taken from `kb.DefaultReader`, `kb.DefaultLayouter`,
+`kb.DefaultHues`, `kb.NewAccess`, `kb.NewOutliner`; a Store without `Checker` uses the
+package's default checker. `kb.IndexOnly` is a PageChecker that parses and splices without
+vocabulary checks (fixtures, tests). Hub-side hooks: a track registers approval handlers
+or other setup with `kbSetups = append(kbSetups, func(h *Hub){…})` from an `init` in its
+own file, and schema with `kb.AddSchema`.
+
+**Ownership.** Each track edits only its own files and adds new files with its prefix;
+K0 files change only through the coordinator. A store method a track needs goes into a new
+file of its own in `internal/kb` (`<track>_store.go`).
+
+| track | owns (edit) | adds (new files) |
+|---|---|---|
+| K0 (frozen) | `internal/kb/{kb,types,schema,items,maps,pages,provenance,marks,labels,aggregate,fixtures,indexonly}.go`, `store_test.go`, `kbtest/`, `testdata/`, `tools/kb-fixtures.py`, `internal/hub/{kb,kb_marks_api,kb_aggregate_api,kb_ui}.go`, `m30_test.go`, `ui/kb/{api.js,kb.css}`, `app.js` and `sidebar.js` routes, `index.html`, `docs/page-vocabulary.md` | |
+| pages-backend | `internal/kb/{checker,reader}.go`, `internal/hub/kb_pages_api.go` | `internal/kb/pagetypes/*.toml`, `internal/kb/pagetype*.go`, `internal/kb/pages_*.go`, tests; `internal/hub/kb_pages_*.go`, `m30p_test.go` |
+| maps-backend | `internal/kb/{layout,hues}.go`, `internal/hub/{kb_maps_api,kb_items_api}.go` | `internal/kb/layout_*.go`, `hues_*.go`, `maps_*.go`; `internal/hub/kb_maps_*.go`, `m30m_test.go` |
+| page-ui | `ui/views/{kb_home,kb_page,kb_reading,kb_session}.js`, `ui/kb/{home,page,reading,session}.css`, `ui/kb/marks.js` | `ui/kb/page_*.js`, `ui/kb/pages_api.js` |
+| map-ui | `ui/views/{kb_map,kb_links}.js`, `ui/kb/{map,links}.css`, `ui/kb/colors.js` | `ui/kb/map_*.js`, `ui/kb/maps_api.js` |
+| ai-tools (after both backends merge) | `internal/kb/{access,outline}.go`, `internal/hub/{kb_tools,kb_access_api}.go`; may wrap `recordTools` in `internal/hub/records.go` for labels | `internal/kb/tools*.go`; `internal/hub/kb_tools_*.go`, `m30t_test.go` |
+| offline and import (later) | `ui/kb/marks.js` (after page-ui), `ui/sw.js` cache rules, `internal/hub/kb_import_api.go` | `internal/kbimport/`, `ui/kb/offline_*.js` |
+
+Nobody in these tracks edits `internal/shim`, `internal/approve`, `internal/worker` or the
+session-history code (the relay and session-ingest branches own them).
+
+### 33.13 Fixtures
+
+`internal/kb/testdata/` holds the map mock-ups converted once by
+`python3 -I tools/kb-fixtures.py <mock-up dir>`: `maps.json` (173 items with
+glosses and chapters, the maps `ca` (155 placements in their final order, including the
+growth additions with their `session`) and `os` (30 placements, 12 shared items), group
+kinds, axes, shared traits, expects, cross-links, the stored hues, and an understanding
+level per item from the mock-ups' learning status), the four sample pages
+(`pages/*.html`, `pages.json` with their paths under `講義/CS6290/…`) and the provenance
+sample (`provenance.json`: 12 sessions, the page events and the creation of map `os`).
+Positions are left unset. In Go tests: `kbtest.WithFixtures(t)` (a store on a temp
+database with everything loaded for `kbtest.User`), `kbtest.Open(t)` (empty),
+`kb.Fixtures()` (the parsed data). In a hub test: `kb.LoadFixtures(ctx,
+store.KBStore(), sub, nil)`. In a scratch hub: `mado hub kb-fixtures --user <sub>
+[--config hub.toml]` (the sub from `GET /api/me`). Pages load through the store's checker
+(the vocabulary checker) unless one is passed, so a later edit changes only the sections it touches.
+
+### 33.14 K0 notes (2026-12-01)
+
+*History: the stubs, placeholder views and the empty `kbTools` named here were replaced
+by the tracks of §33.15 to §33.20.*
+
+Done: the schema, `internal/kb` (store with user isolation, tree operations with dense
+order, version-checked atomic section patches, item links and refs replaced in the save
+transaction, provenance both ways, marks with last write wins and changed-since,
+labels with inheritance, scopes, provider rules, search, aggregation, node states and
+tallies), the seam stubs, `IndexOnly`, the fixtures and their loader, the item, mark and
+aggregation routes, the 501 stubs of the other routes, `kbTools` returning no tools, the
+SPA routes `/kb`, `/kb/pages/{id}`, `/kb/maps/{id}`, `/kb/reading`, `/kb/links`,
+`/kb/sessions/{id}` with placeholder views, the per-track stylesheets imported by
+`ui/kb/kb.css`, the Knowledge and Reading list links in the sidebar, and `"kb": true` in
+`GET /api/me`. Tests: `internal/kb/store_test.go`, `internal/hub/m30_test.go`,
+`cmd/mado` `TestHubKBFixtures`.
+
+### 33.15 Map UI (map-ui track, 2026-12-01; integrated with the maps backend)
+
+The map view (`/kb/maps/{id}`), its side view and the aggregation view (`/kb/links`),
+from the approved mock-ups, on the maps routes as built (§33.11, §33.17).
+
+**Modules** (`ui/kb/`): `maps_api.js` (the maps routes), `map_geom.js` (grid to pixels,
+label fitting, glyph paths), `map_svg.js` (the sheet), `map_panzoom.js`, `map_side.js`
+(side view and bottom sheet), `map_legend.js`, `map_edit.js` (editing, proposals,
+editions dialog, map creation), `map_edition.js` (comparison), `colors.js`, `map.css`,
+`links.css`; views
+`kb_map.js`, `kb_links.js`.
+
+**The pixel model.** The renderer never places a node; it scales the grid of `MapView.grid`
+(§33.17). A unit is 7 px and a row 22 px (32 px in JA+EN, two lines), the values the
+server's metrics assume, which keep a depth-3 label (12 px, a full-width character = 2
+units = 12 to 14 px) inside its measured width. Then:
+* lane pitch = `(lane_width + lane_gap) × 7`; x of lane c = `c × pitch + gap / 2`, in hybrid
+  shifted outward by a 50 px gutter for lanes beyond the hub's centre lanes (the regular
+  lanes of the top and bottom regions, else −1 and 0), which leaves room for the branches;
+* y of a row = `row × 22 + 16` (the baseline);
+* a node below a region is at `laneX(col) + indent × indent_step × 7`, its stored indent
+  whatever the group kind; a sequence step's circled number takes the two units the server
+  reserves;
+* the root: hybrid, centred between the centre lanes in the hub ellipse; blocks, the
+  masthead. A region heading: hybrid, at the hub-side edge of its heading lane (left
+  regions right-aligned, top and bottom centred over their lanes); blocks, top left;
+* a region's outline is the rounded histogram of its regular lanes, anchored as §33.17
+  says (hanging lanes from the heading's row down, `top` lanes standing on it), detached
+  pieces as their own rounded shapes. On an `overflow` region the extension is hatched:
+  lanes beyond the hybrid plan's profile or beyond the adopted edition's region, and every
+  detached piece;
+* a trade-off pair: the ⇄ at the axis one step left of the second side, the shared trait
+  and the axis as two small lines on the parent's row, right of the parent's label.
+
+**Label fitting.** Nothing is measured on the server. On the client a single-line label
+is cut with "…" at its lane's right edge (a pair's first side at the axis), measured with
+the page's font, so no label reaches the neighbouring lane; the full label is the node's
+`<title>` (hover), is drawn over the sheet while the node is selected, and heads the side
+view.
+
+**Display.** Region hue classes `kbh-0..359` and `data-d` / `data-u` attributes carry the
+kit's OKLCH model (the CSP forbids style attributes). At fit zoom a node shows one of three
+strengths; on subject maps understanding (known, vague, everything else), on project maps
+the status (verified or done, in progress, the rest) with refuted apart: a dashed
+underline and a small ✕ in a muted red, readable but calm. Sequence steps on project maps
+fill their number circle when done and half when in progress. From scale 0.8 the unread
+ring and the dashed underline of 未作成 appear. Region headings carry a bar and the tally
+(subject: `known・vague・other 未読 n` from the aggregate route; project: 済・進行・反証・未
+counted from the nodes), and 超過 with a warning outline when `overflow`. The layers marker
+on shared items is filled with the other map's hue when it differs. Alternatives use "／"
+dividers drawn in the text colour (stronger from scale 0.8) by default; the arc is a
+per-user setting (`localStorage mado.kb.alt`, the legend), as are the language
+(`mado.kb.lang`). The legend switches to the status vocabulary on project maps.
+
+**Edits and growth.** The layout last acknowledged per map and edition is kept in
+localStorage (`mado.kb.seen.<map>`); nodes not in it get the new mark, moved ones ghosts
+(menu: 前に確認した配置からの動き). After an edit on a frozen map the view draws the answer
+of the route: one ghost per entry of `positions`, the `metrics` (moved, rows, lanes, order
+flips) and the `overflow` regions; nothing is diffed on the client. A refused change (a
+third trade-off side, a cycle) shows the hub's reason in the edit panel. New children are
+created in the same call (`new`); a map from a pasted outline is previewed, then created
+in one call with its kind. Unfreezing asks first and sends `confirm`. Editions are
+proposed with `kind` (控えめに整理 = conservative, 広げるだけ = grow-only) or another
+arrangement; the comparison draws the edition's `snapshot` with its `grid` beside
+`current`, ghosts for `detail.moved_items`, and states the cost in words first ("155
+項目のうち 154 項目が動きます"), highlighted when more than 30 % move or the arrangement
+changes, and asked again on adoption.
+
+**Proposals.** A pending `kb_propose` request for the map (`GET …/proposals`) shows a
+banner; プレビュー sends its operations to `POST …/structure {preview: true}` and draws the
+preview layout over the sheet: added nodes in a dashed red box at their proposed spot,
+nodes that would move with a dashed ghost there and a line from where they are, and the
+moved count, flips and overflowing regions in the banner. 承認 and 却下 go through
+`POST /api/approvals/{id}`.
+
+**Navigation.** `?focus={item}` (read from `location.search`; the older `?item=` too)
+centres and selects a node and opens the side view; the selection is kept in the URL with
+`history.replaceState`, so a position can be linked. The toolbar is one row (map, search,
+language on desktops, 全体, 現在地, 編集 on desktops, ⋯ for the rest). On a phone the map
+opens at fit, then after a beat a row of region chips (tap to zoom to the region); a double
+tap zooms to a node's block (or in, on empty sheet); 現在地 returns to the last selected
+node. Marks set in this tab (the side view's page section) reload the view's nodes and
+tallies as soon as the hub has them (`marks.js` `subscribe`); marks from another device are
+noticed through the marks cursor every 15 s.
+
+**Side view seam.** `renderPageSection(container, pageId, sectionId) → Promise<{title, path}>`
+(empty `sectionId` = the whole page) from the page UI's `ui/kb/page_section.js`, a static
+import of `map_side.js`.
+
+**Measured** (headless Firefox, 1440×900, the 155-node map on the real routes): the sheet
+is in the DOM 99 ms after navigation start (warm cache); a full re-render (language switch:
+geometry, label fitting, Preact, paint) 7–13 ms; a scripted pan (180 frames) and a wheel
+zoom (120 frames) keep 16.7 ms frame gaps (p95 17.1 ms, no dropped frame), 0.13 ms per
+pointer event.
+
+### 33.16 Pages-backend notes (2026-12-01)
+
+Done: the vocabulary checker, the five page types, the reader view, splicing, in-place
+text corrections, the per-section diff, the save pipeline with explicit authors and every
+pages route. Files: `internal/kb/{checker,reader,pagetype}.go`,
+`internal/kb/pages_{parse,check,text,splice,diff,store}.go`, `internal/kb/pagetypes/*.toml`,
+`internal/kb/pages_testdata/`, `internal/hub/kb_pages_{api,save,files}.go`; tests
+`internal/kb/pages_*_test.go` and `internal/hub/m30p_test.go`.
+
+**Checker.** A page is parsed twice: a strict tokenizer pass that needs explicit,
+properly nested tags and records line and column of every node, and the HTML5 tree
+builder (`golang.org/x/net/html`, the DOM the SPA will hold). Where the two trees differ
+(an implied `tbody`, a `p` closed by a `ul`, a moved element) the page is refused
+(`parse-mismatch`); widget contents are free HTML and only matched for positions. The
+rules then run on the HTML5 tree as allow-lists of elements, attributes and values per
+namespace; MathML and every SVG element outside the whitelist are refused. The canonical
+serialisation (attributes in source order; text escapes only `&` and `<`, attributes `&`
+and `"`; the article plus one newline) must read back to itself (`unstable` otherwise),
+so re-saving unchanged HTML is a no-op and author text survives byte for byte. Inside
+widgets the checker refuses what the sandbox does not cover: elements that load or submit
+documents (`widgetLoads` in `pages_check.go`), `script src`, nested templates, and raw text
+elements under SVG or MathML, which browsers parse differently from x/net and which could
+close the template early. Limits: 1 MiB per page, 128 levels of nesting, 16 KiB per
+attribute outside widgets, no control characters.
+
+Problem codes (`Problem.Code`, stable): structure `too-large encoding control-char too-deep
+parse parse-mismatch unstable comment doctype self-closing stray-end-tag end-tag-mismatch
+unclosed text-outside-article article`; elements and attributes `unknown-element
+svg-element misplaced-element text-not-allowed unknown-attribute style-attribute
+event-attribute duplicate-attribute attribute-value attribute-too-long class-value`; page
+`type-missing type-unknown type-mismatch item-id item-unknown header header-h1 header-dl
+property-unknown property-repeated`; sections `section-id duplicate-id role-missing
+role-unknown role-type nest-depth nest-role heading-missing heading-text heading-empty
+heading-misplaced skeleton-order section-missing section-repeated part-position
+summary-shape summary-sentences checkpoints-shape checkpoints-count sources-shape`; blocks
+`pre-code th-scope table-span table-cells table-shape aside-kind dl-shape desc-misplaced
+math-class math-empty tex-braces svg-viewbox figure-media figure-caption figure-desc
+figure-extra figure-order widget-misplaced widget-attr widget-height widget-empty
+widget-load widget-foreign-raw widget-template record-misplaced record-content`; figure and
+code extensions `svg-stroke svg-transform svg-id svg-id-misplaced svg-id-duplicate svg-defs
+use-href use-target use-cycle use-depth use-count clip-ref img-misplaced img-src img-alt
+img-size img-attachment-unknown img-type code-lang`; links and references `link-malformed
+link-free-url link-unsafe link-item-unknown link-page-unknown link-section-unknown
+link-attachment-unknown cite-kind cite-ref cite-misplaced cite-repeated`. Warnings:
+`heading-style point-statement empty-section parts-few record-unknown`.
+
+**Vocabulary extensions** (2026-12-01; grammar in docs/page-vocabulary.md, code in
+`pages_check_svg.go`). Each value is parsed by its own grammar, never by a character
+class: stroke attributes (`stroke-width` 0–100, `stroke-dasharray` ≤ 16 numbers ≤ 1000 with
+a positive sum, `stroke-dashoffset`, cap, join, `stroke-miterlimit` 1–100), `transform` (≤ 16
+standard functions with their argument counts, |n| ≤ 10^7), `defs`/`use`/`clipPath`, raster
+`img` and `data-lang`. A `use` names a child of the same figure's `defs` by `#id`; external
+references of every form and `xlink:href` are refused; cycles (through nested `use` in
+`defs`), more than 4 nesting levels, more than 8000 `use` or 60 000 drawn elements per
+figure, or 30 000 / 250 000 per page are errors. **Ids are scoped per figure:** the
+checker resolves references within one `svg`, so two figures may share glyph ids; the
+renderer rewrites ids per rendered article and figure (§33.18). An `img` is
+`attachment:NAME` of the page's own attachments; `KnownTargets.AttachmentTypes` (filled by
+`Store.ResolveKnown` and the importers) lets the checker refuse a non-raster type, and an
+image counts as an attachment reference (`kb_refs`), so deleting it is refused like a
+linked one. The canonical form keeps the new attributes in source order and their numbers
+as written. Hostile corpus `hostileExt` (external, `data:` and cross-figure `use`, cycles
+and bombs, dash arrays of 10 000 entries and huge values, transforms with script-like
+content, `img` with handlers, other schemes, `srcset` and non-image attachments,
+`data-lang` injection) and the fuzz target `FuzzSVGValues` cover them.
+
+**Attachment responses.** `GET /api/kb/pages/{id}/attachments/{name}` serves the stored
+type with `Content-Disposition` (`inline` for images and PDFs, `attachment` for text),
+`X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin`, and for
+everything but PDFs `Content-Security-Policy: default-src 'none'; img-src 'self';
+style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'` (`kbAttachmentCSP`), so an
+attachment opened on its own is an inert, opaque-origin document; PDFs keep the app's
+policy because browser PDF viewers refuse a sandboxed document. Uploads accept PNG, JPEG,
+GIF and WebP (`files.Classify`); the checker also allows AVIF, which an upload cannot yet
+produce, and never SVG. `CheckError.Problems` holds errors and warnings sorted by position;
+`Problem.Section` names the enclosing section. Problems of a patch refer to the spliced
+page (a patch that is not well formed on its own is reported relative to the patch).
+
+**Targets.** `Check` takes no user, and the hub's single connection forbids queries during
+the save transaction, so link and embed targets are resolved before the save:
+`kb.CollectTargets(html…)`, `Store.ResolveKnown` (items, other pages' section and figure
+ids, the page's attachments), the hub adds records, and
+`kb.WithKnown(ctx, *KnownTargets)` hands them to the checker. A nil map is not checked
+(a caller without a lookup gets the structure checks only). `page:ID#s` naming the page
+being saved resolves against its new ids.
+
+**Page types** (`pagetypes/*.toml`; `roles.toml` holds the vocabulary's role headings, a
+type file adds roles in `[roles]`; a heading is defined once across files and must pass
+the heading rule). A skeleton entry has `role`, `required`, `repeat`, `lead` (precedes
+every top-level part), `nest` (roles allowed in its nested sections), `cites` (typed
+references allowed in its list), `min_parts` (fewer is a warning) and `hint`. Shipped:
+
+| type (title) | properties | skeleton (`?` optional, `*` repeatable) |
+|---|---|---|
+| concept (概念) | 章 | summary, checkpoints, definition, why?, mechanism\*, example\*, pitfalls?, sources |
+| comparison (比較) | 章 | summary, checkpoints, subjects (≥ 2 parts), axes, example\*, choosing, pitfalls?, sources |
+| procedure (手順) | 章 | summary, checkpoints, goal, steps (≥ 1 part), trace\*, exceptions?, pitfalls?, sources |
+| project (計画) | 状態, 期間 | summary, checkpoints, goal 目的, scope 範囲?, requirements 要件?, design 設計案\*, risks リスク?, milestones マイルストーン?, progress 進捗?, references 参照? |
+| note (メモ) | 章, 日付 | summary, checkpoints?, sources? (free `part` sections after the leads) |
+
+Guarantees (保証) are written as `requirements`; a project's typed references live in 参照
+(`references`, cites allowed) instead of 出典. A section with nothing but its heading is
+the warning `empty-section`, so a fresh skeleton saves.
+
+**Reader view.** As the mock-ups' `.ai.txt` (golden tests reproduce all four pages byte
+for byte without the 関連 block): the marker leaves out `role=` for summary, checkpoints
+and sources and when the role equals the id; attachment links read `[添付: NAME] text`;
+`ReaderOptions` gains `Cursor` (a cut part ends with `[続き cursor=N]`), `Versions` (adds
+`v=N` to the markers) and `Append` (the 関連 block, for the maps and ai-tools tracks); an
+embed without a `Record` callback reads `（記録 REF）`, a failing one
+`（記録 REF は読めない: …）`. `kb.Paginate` cuts at paragraph or line boundaries.
+
+**Saves.** `Store.CreatePageWith`, `PatchPage`, `ReplacePageWith`, `CorrectText` and
+`ReviewSections` (`pages_store.go`) store the canonical HTML and, with
+`SaveOptions{MarkRead}`, write read marks for the changed (reviewed) sections in the save
+transaction. The hub wraps them as `h.kbCreatePage`, `kbPatchPage`, `kbReplacePage` and
+`kbCorrectText` with an explicit `kb.Author`: `MarkRead` is on for `ActorPerson`; a model
+author with a mado session id registers it in `kb_sessions` (source mado). The ai-tools
+track calls these, not K0's `CreatePage`, `ApplyPatches` and `ReplacePage`, which store
+their input as given. A section's own-content hash skips nested sections and the
+whitespace between blocks, so inserting or deleting a part leaves its parent's version; it
+differs from `IndexOnly`'s, so the first real save of a fixture page loaded through
+`IndexOnly` gives every section a new version once. A text correction matches the old
+text with any whitespace between its characters (text copied from the rendered page
+finds source text broken across lines), exactly once, inside one text node.
+
+**Record embeds.** `data-record` is `N` (one record) or `type:NAME[@FROM..TO]` (the latest
+50 of a type, local dates inclusive). An unknown one is the warning `record-unknown`:
+records are deleted independently of pages, and a page must stay editable.
+
+**Routes.** §33.11 lists the pages routes as built.
+
+**Attachments and housekeeping.** `UnreferencedFilesBefore` skips a file that a
+`kb_attachments` row of its owner names, as it skips files named by records (§29.9), and
+`DELETE /api/files/{id}` answers 409 for one. Deleting the attachment or its page deletes
+the file; a row dropped any other way leaves the file to housekeeping as an unsent upload.
+The mock-up's `data-record="cache-org-64k"` is a static table, not a §29 record: the
+fixture page saves with the warning `record-unknown`.
+
+**Differences the UI tracks must absorb** (against the §33.11 text the map-ui and page-ui
+tracks started from):
+
+- `GET /api/kb/pages/{id}`: `label` gains `own` (`{own, effective, reason}`); new `items`
+  and `placements`.
+- `POST /api/kb/pages`: `type` is needed only without `html`; new `item` and `summary`.
+- `PUT /api/kb/pages/{id}` stale: `current` is `{"": page version}`, not per section.
+- `PATCH /api/kb/pages/{id}/meta` answers `Page` without html.
+- `GET …/reader`: new `max` and `versions=1`; an answer is capped at 16384 bytes by
+  default, so a whole page needs `max=0` or the `next_cursor` loop.
+- `GET …/versions`: list entries carry no html.
+- `POST …/events`: any kind but `reviewed` is 400; `sections` empty or `"*"` means all.
+- `POST …/attachments`: 201, multipart field `file` plus optional `name`; names are
+  cleaned.
+- `GET /api/kb/search`: new `prefix` parameter and `snippet` field.
+- `GET /api/kb/sessions`: new `prefix`; `GET /api/kb/sessions/{id}` adds `pages`.
+- `GET /api/kb/page-types`: `skeleton` is a list of entries (`role`, `heading`,
+  `required`, `repeat`, …), and `description`, `properties` and `html` are new.
+- New routes: `GET /api/kb/folders`, `POST …/sections/{sid}/text`, `GET …/diff`,
+  `GET …/label`, `GET …/records`, `GET …/attachments` (the list), `POST /api/kb/check`.
+
+### 33.17 Maps-backend notes (2026-12-01)
+
+**Grid and width model** (`internal/kb/layout_params.go`, stored as `kb_maps.layout`,
+returned as `grid` by the map route). A width unit is one half-width character; wide and
+full-width characters count two (`kb.LabelUnits`). `widths` holds each item's label width,
+the larger of `ja` and `en`, so one layout serves JA, EN and JA+EN. `indent_step` is 2 units,
+`lane_width` the widest label at its indent (a sequence number adds 2, a trade-off pair
+needs both halves), between 28 and 40 units; wider labels are the client's to clip or wrap
+(their `widths` entry says so). `lane_gap` 4 units. `lane_rows` and `indent_rows` are the
+row equivalents of a lane pitch and an indent step used by the metrics (a unit taken as
+7 px, a row as 22 px). `page_lanes` is the page width of the blocks arrangement; `plan`
+pins a hybrid territory's side, stack order and lane profile.
+
+**Positions.** `row` is the global row, `col` the lane, `indent` steps from the lane's left
+edge. The root is at (0, 0, 0). A trade-off with at most two children puts them on one row
+(the first at the parent's indent + 1, the second one step past an axis halfway to the
+right edge available); **its axis and shared trait are drawn on the parent's row**, so a
+pair takes one row and adding a side never pushes anything. A trade-off nested inside a
+side of another pair is laid out as a list. More than two sides is refused.
+
+**Regions.** `shape` lists the regular lanes' heights in rows, then detached pieces as
+objects `{"col","row","rows"}` (an annex borrowed from a neighbour, a lane in the page
+margin, an outer lane that is not adjacent). Regular lanes are anchored at the region's
+heading (its placement position): hybrid `left` lanes run to decreasing columns from the
+heading's column, all others to increasing ones; `top` lanes stand on the heading (rows
+`[head-1-h, head-1)`), all others hang below it (rows `[head+2, head+2+h)`). `row, col, rows,
+cols` are the bounding box of everything. `reserved_rows` is the sum of lane heights,
+`used_rows` the rows from each lane's anchored edge to its farthest node, `overflow` set
+when the region had to extend.
+
+**Initial layout.** Reservations follow expect: a node reserves its children's rows plus
+`max(0, expect − Σ(1 + reserved descendants of each child))`; a child list that reserves
+more than its parent's expect is laid out with the larger and listed in
+`diagnostics.reserve`. Hybrid: the first region on top, the last at the bottom, the others
+split left (first half) and right, unless pinned; a territory's blocks are split
+contiguously into lanes matching its profile (least squares), the region's slack (plus two
+rows) on the outer lane; side stacks are centred on the hub with two rows between
+territories. Blocks: bands of 2 to 4 consecutive regions, snake order, every band split
+and width composition searched (height ×100, waste ×0.5, uniform widths +150), each
+block's topics split to minimise the tallest lane, page width √(0.14 × rows), 4 to 8 lanes.
+
+**Growth** (`Place`). State is never hidden: a node's span ends where the next sibling
+starts (the last child: where its parent's ends; a topic: one row before the next block of
+its lane, or the lane's end), so the free rows of a span are its reservation. A new node
+takes the row of its next sibling and pushes what is at or below it in the span down one
+row, climbing to the enclosing span only while a span has no free row. When the topic
+block itself is full, the later blocks of its lane move one row (a standing lane moves the
+earlier ones up into its top slack instead), then the lane grows into free cells; only
+when no cell is free do the regions in the way move down one row as a whole (reported).
+Every step moves a set of nodes by exactly one row, which cannot flip an order. A subtree
+is placed node by node; new nodes inside a block reserve no slack. A new topic goes into
+free rows after its previous sibling's block, else at the end of the outer lane, else the
+territory extends (hybrid: free cells under the outer lane within its band, else a new
+outer lane; blocks: the page margin below the bottom band, else the end of the side
+neighbour's lane with the most spare rows, else a lane right of the page). A new region
+goes below the emptier side stack (blocks: a new band). Topics placed out of reading order
+are listed in `diagnostics.out_of_order`.
+
+**Editions.** Conservative: every region re-sized (hybrid expect := ⌈1.25 × count⌉, blocks
+⌈1.15 × count⌉ when at 85 %), each region keeps its side and stack order (blocks: its band),
+each topic its lane (an extension lane becomes regular), side territories their heading
+rows unless the one before now overlaps. Grow-only: positions untouched, flags cleared,
+the outer lane of each overflowing region extended by a quarter of its count into free
+cells. A new arrangement is a fresh layout with expects raised to the counts. Editions
+store `kind`, the full `detail` (x and y flips, rows and lanes moved, moved items) and the
+parameters (`ALTER TABLE kb_map_editions` from `maps_store.go`). Freezing records the
+current layout as an adopted edition (1 the first time). Adopting needs the placements of
+the proposal.
+
+**Measured** (`go test ./internal/kb -run 'TestFixtureGrowth|TestEditionMetrics|TestRandomGrowth' -v`).
+Map ca growth, both arrangements: sessions 1 to 5 move 1, 1, 1, 0, 0 nodes, one row each,
+0 order violations per session and since session 0 (as the mock-up); vm extends in session
+1 (hybrid: a new outer lane; blocks: the page margin). Editions of the grown ca:
+
+| from → to | kind | moved / 155 | max rows, lanes | violations (x, y) |
+|---|---|---|---|---|
+| hybrid → hybrid | grow-only | 0 | 0, 0 | 0 |
+| hybrid → hybrid | conservative | 64 | 4, 0 | 185 (0, 185) |
+| blocks → blocks | grow-only | 0 | 0, 0 | 0 |
+| blocks → blocks | conservative | 90 | 1, 0 | 0 |
+| hybrid → blocks | new arrangement | 154 | 62, 8 | 7510 |
+| blocks → hybrid | new arrangement | 154 | 67, 8 | 7295 |
+
+Random growth (1 500 seeded sequences of 15 insertions on random trees with expects often
+too small, per arrangement): every insertion moved at most one row, no lane changes, no
+order flips. Hybrid: 84 % of insertions stayed in their block, 16 % pushed blocks of their
+lane, 0.3 % moved another region; blocks: 86 %, 13 %, 1.3 %. Over a whole sequence a node
+can move several times, so cumulative flips do occur under that stress (about 70 % of
+sequences); a node moving at most once (the fixture) never flips.
+
+**Proposals.** `(*Hub).kbProposeStructure(ctx, owner, sessionID, model, KBProposal{Map,
+Changes []kb.StructureOp, Reason}, lang)` returns the `tools.Result` asking for approval
+(tool `kb_propose`, risk `other`, grant key `kb_structure:<map>`, session and timed
+grants); the card lists the changes in plain words (`StructureOp.Describe`, ja or en), the
+nodes that move, the order flips and the overflowing regions. The handler (registered
+through `kbSetups`) applies the changes against the map as it is then, in one transaction
+with an `edited` map event naming the model and session.
+
+**Routes.** §33.11 lists the maps and items routes as built. `Layouter.Edition` is the
+conservative kind; `GridLayouter.EditionKind` adds grow-only.
+
+**The map UI on these routes** (map integration, 2026-12-01). The differences this
+section listed for the earlier map UI are absorbed (§33.15): the grid in units is scaled
+by the client (7 px a unit, 22 px a row), stored indents are the truth, labels and node
+states come from `MapView.items` and `nodes` (tallies still from the aggregate route),
+`shape` pieces are drawn and the extension areas of an overflowing region hatched, regions
+are anchored at the heading, a pair's axis and trait sit on the parent's row, edits use
+the answers (`positions`, `overflow`, `metrics`, `events`), maps are created from an
+outline in one call and children with `new`, unfreezing sends `confirm`, editions are
+proposed with `kind` and drawn from `grid`, `snapshot`, `current` and `detail`, the hue
+report shows in the aggregation view, and model proposals are previewed through
+`POST …/structure {preview: true}` with their operations from
+`GET /api/kb/maps/{id}/proposals` (owner only; the pending `kb_propose` requests whose
+continuation names the map). The client fixture mode is removed.
+
+Seen against the mock-ups on the fixtures (`mado hub kb-fixtures`): the hybrid sheet keeps
+the mock-up's silhouette (territories, hub, branches, glyphs, the hatched outer lane of
+仮想記憶). The blocks arrangement of the same tree is less compact than the mock-up: the
+page is 5 lanes wide and a band of four regions gives 仮想記憶, 記憶装置と信頼性 and
+マルチプロセッサ one lane each, so the band is 27 rows tall and キャッシュ's two lanes and the
+band above keep half their area empty; the mock-up packs topics beside their parent
+(side form) on sub-columns. Weighting band waste more in `chooseBands` packs better but
+moves the conservative blocks edition (90 nodes, rows up to 14, 627 flips instead of one
+row and none), so it is left for the layouter.
+
+**Project maps.** A map has a `kind` (`kb_maps.kind`, `subject` by default, `project`),
+set at creation and changeable later (the statuses are kept). On a project map the colour
+shows each node's status instead of the person's understanding; layout, relations, side
+view, pages, drafts, freezing and editions are the same. The model is one row per (map,
+item) in `kb_node_status(user_id, map_id, item_id, status, note, actor_kind, model,
+session_id, at)`, added with `kb.AddSchema` from `internal/kb/maps_project.go`:
+`status` is `unverified`, `verified` or `refuted` (verification) or, for the steps of a
+sequence, `todo`, `doing` or `done` (progress); no row means unverified (todo). Who set it
+is the person or a model with its session (`Store.SetNodeStatus(…, Author)`, so a later
+tool can set it as an AI session); every change appends a map event of kind `status` with
+the summary `item: old -> new (note)`, which is the history
+(`Store.StatusHistory`). A status of a node that is no longer placed is not reported; a
+deleted map's statuses are deleted. The map view returns them in `nodes`; at fit zoom
+verified and done draw strong, doing middle, the rest faint, refuted apart (§33.15).
+
+### 33.18 Page UI (page-ui track, 2026-12-01; integrated with the real routes)
+
+The SPA's knowledge views: `/kb` (home), `/kb/pages/{id}`, `/kb/reading`,
+`/kb/sessions/{id}`. Labels are Japanese, like the pages and the approved mock-ups
+(K0's placeholders were English stand-ins; the sidebar links stay K0's). Light and dark
+follow the system setting like the rest of the SPA, so the mock-up's 自動/明/暗 switch is
+not repeated. Everything runs on the routes of §33.11; there is no fixture mode.
+
+**Modules.** `views/kb_home.js`, `kb_page.js`, `kb_reading.js`, `kb_session.js`;
+`kb/pages_api.js` (the pages, map, session and K0 calls the views make), `kb/marks.js`,
+`kb/page_render.js` (the allow-list renderer), `page_body.js` (what the page view and the
+compact view share: link targets, math, widgets, record embeds, references, the read
+toggle), `page_section.js` (the compact view, below), `page_math.js`, `page_widget.js`,
+`page_related.js`, `page_minimap.js`, `page_history.js`, `page_edit.js`, `page_manage.js`
+(new page, page menu, attachments), `page_parts.js`, `page_util.js`, `page_autoread.js`
+with `page_autoread_test.js`; styles `kb/page.css`, `home.css`, `reading.css`,
+`session.css`. Routes added for the views: `kb_pages_ui.go` (§33.11 "Page UI").
+
+**Rendering safety.** The page source is parsed with `DOMParser` into an inert document
+and walked; only the vocabulary's elements and attributes are recreated as Preact nodes
+(`renderBody`), attribute values are checked again, links are rebuilt from their
+`item:`/`page:`/`#`/`attachment:` form, references become links only for https and the
+known forms of their kind, and nothing of the source is ever assigned as markup. Section
+ids render as `kbs-<id>` so a section cannot collide with the app's own ids. Inline SVG
+ids (children of `defs`) render as `kbg<n>f<k>-<id>` (n per parsed article, k per figure),
+and `use href` and `clip-path` are rewritten to the same prefix only when they name a
+`defs` child of their own figure; anything else is dropped, so a reference never resolves
+into another figure, another page on screen or the app. Stroke and transform values are
+checked again against the vocabulary's grammars, `img` is built only from
+`attachment:NAME` (`ctx.attachment` gives the URL), and a code block with `data-lang` gets
+a small label and, for C, C++, Go, Python, JavaScript, shell, x86 assembly and PTX, token
+spans from `page_code.js` (text only split, never parsed as markup). Figures scale to the
+column (`.pg-figbox` scrolls only if a medium is still wider); `.line`/`.line-accent` set a
+stroke width only where neither the element nor an ancestor has `stroke-width`, since a
+class rule would beat the attribute. `page_render_test.js` checks scoping, dropping and
+images in a browser (run() from `/ui/<version>/kb/`). The region
+hue arrives as a class (`kb-hue` for the page tokens plus `colors.js` `hueClass`, the
+maps' `kbh-N`), never as an inline style, since the CSP forbids style attributes.
+
+**Math.** Vendored KaTeX 0.19.1 (`vendor/katex.mjs`, see `vendor/VENDOR.md`) with
+`output: "mathml"`, imported only when a page with math is shown. MathML output needs no
+inline styles, no `katex.css` and no fonts, so the CSP is unchanged; the TeX source shows
+until KaTeX has loaded, and a TeX error leaves the source in place marked as an error.
+
+**Widgets and the widget host.** A `srcdoc` frame inherits the app's policy
+(`script-src 'self'`), so a widget's inline script never runs there, and `data:` and
+`blob:` frames are refused by `frame-src`. Every widget therefore runs in the hub's
+widget host (`kb_pages_ui.go`):
+
+* `GET /kb/widget-host`, no authentication: a constant document that reads no user data,
+  needs no cookie and sets none;
+* headers `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src
+  'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; connect-src
+  'none'; media-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none';
+  manifest-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'`
+  (`kbWidgetHostCSP`), `X-Frame-Options: SAMEORIGIN` replacing the global `DENY` for this
+  response only, `Referrer-Policy: no-referrer`, `Content-Type: text/html; charset=utf-8`,
+  `Cache-Control: no-cache`;
+* body: a script that accepts one message `{type: "mado-widget-load", html}` from its
+  parent and replaces the document with it (`document.open/write/close`); the new document
+  keeps the response's policy and sandbox.
+
+The page loads it in `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer"
+src="/kb/widget-host">` and posts the widget document on the frame's `load`: the
+template's content, the theme variables `--bg --ink --soft --line --accent --accent-ink
+--tint --warn --font`, a height reporter and the CSP meta of §33.3. The app shell's
+policy gains `frame-src 'self'`:
+
+```
+- default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
++ default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
+```
+
+`frame-src` fell back to `default-src 'self'` before, so the effective policy is the same;
+the directive only states the dependency. Nothing else is loosened: every other response
+still carries `X-Frame-Options: DENY` and `frame-ancestors 'none'`, so the widget host is
+the only same-origin document a page can frame. Checked in headless Firefox (light, dark,
+desktop and phone width): the Tomasulo widget runs, steps, follows the theme and reports
+its height (466 px on a desktop, 641 px at phone width); inside it `fetch` to the hub (relative
+and absolute) and to another origin, an image, a nested frame, `document.cookie`,
+`localStorage` and `parent.document` all fail, while the same fetch from the page
+succeeds; no `securitypolicyviolation` reaches the page.
+
+**Mini-maps and 関連.** From `GET /api/kb/maps/{id}` of every map the page's item is placed
+on (the page route's `placements`): x = lane × (`lane_width` + `lane_gap`) + `indent` ×
+`indent_step`, all in width units of 7 px, rows of 22 px (the backend's metric figures);
+label widths from `grid.widths`; region lanes from `shape` anchored at the region heading
+as §33.17 states, detached pieces dashed; the stored hues; the page's item ringed, its
+sections' items dotted; the picture links to `/kb/maps/{id}?focus={item}`. Breadcrumbs,
+group kind and "N 番目" come from `GET /api/kb/items/{id}` `contexts`. 関連 keeps its three
+parts (共通, per map, 本文からの参照), with siblings, children, grandchildren and
+cross-links from the map views. Where an `item:` link goes comes from the maps' `nodes`,
+the page's `links` and, for the rest, the items' own links; an item without a page goes to
+its map position (未作成).
+
+**The compact view** (`page_section.js`) is the map side view's seam (§33.15):
+
+```js
+export function renderPageSection(container, pageId, sectionId)  // → Promise<{title, path}>
+```
+
+It renders the page into `container` with the allow-list renderer (content, math,
+widgets, record embeds, the read toggles with their 更新あり, understanding chips; no
+outline, no editing), starts at `sectionId` (the top-level sections before it are folded
+behind 「この節より前を表示」, empty `sectionId` = the whole page) and scrolls its scrolling
+ancestor to it. A second call on the same container unmounts the first; a missing page
+rejects with the route's error. Checked through the map view (a build whose `map_side.js`
+imports it) on a desktop and as the phone's bottom sheet.
+
+**Marks.** `kb/marks.js` keeps K0's interface (`setRead`, `setUnderstanding`,
+`setPosition`, `setBookmark`, `pending`, `flush`) and adds `sync`, `subscribe`, the
+readers (`readMark`, `readState`, `understanding`, `position`, `bookmarked`, `bookmarks`,
+`positions`), `syncError`, `bindUser` and `clearLocal`. Writes go to a queue in
+`localStorage` (the latest per key, with the client's `at`), flushed in batches of 1000 on
+every change, every 15 s while anything is pending, on `online` and when the tab is
+hidden; a copy of the hub's marks (pulled with `?since=`) serves the views; other tabs
+follow through `storage` events. Queue and copy are stored under
+`mado.kb.marks.{queue,cache}.<hash of the user id>`; the module learns the user from
+`GET /api/me` and keeps writes made before that in memory, so another login in the same
+browser never reads them. Logout drops every `mado.kb.marks.*` key after offering to send
+a queue not yet sent (§33.22). A save by the person marks the changed sections
+read at their new versions. The home and the reading list take unread counts from
+`GET /api/kb/marks/unread` (one request), the reading list its order from the map views
+(regions in tree order, then depth-first by sibling order, so sequences keep theirs).
+
+**Auto-read** (`page_autoread.js`). A section's own block runs from its top to its first
+nested section. The reading line is at 40 % of the scroller. Each 250 ms tick the focus
+is the section whose own block crosses the line, plus, only when the scroller is at its
+top, the sections wholly visible above the line, and only at its bottom, those wholly
+visible below it. The tick counts while the tab is visible, outside recall mode, after an
+input (wheel, touch, key, pointer) since the last jump (anchor, resume, outline) and
+within 90 s of that input, and is shared among the focus sections. A section is read when
+its start and its end were on screen while armed and its dwell reached clamp(characters ×
+40 ms, 1.5 s, 45 s). A page opened without an anchor starts armed (as in the mock-up). A
+section merely sitting below the one being read never gains time.
+
+**A page that changes while open.** The view polls `GET /api/kb/pages/{id}/head` every
+20 s while the tab is visible (and when it becomes visible); a newer version shows
+「このページは別の場所で更新された（版 N → M）」 with 読み込み直す, rather than replacing
+what the person may be reading or editing. A changed `?recall=` on the open page switches
+recall mode; `?edit=1` opens the first section's source (a new page), `?edit=<id>` that
+section's.
+
+**Editing (desktop only; hidden on touch-first and narrow screens).** A double click on a
+text block (`p li dt dd th td figcaption caption`) opens it as plain text; TeX shows as
+`$…$` and only its inside can change. The change (common prefix and suffix) must fall in
+one text run; the view sends `POST …/sections/{sid}/text` with the changed span and up to
+12 characters of context in that run, retries once with the whole run when the hub
+answers that the short form occurs more than once, and otherwise shows the refusal
+(ambiguous, spans markup, gone). The result is shown at once and rolled back on failure.
+A stale version reloads the page and shows the difference between the version edited and
+the current one, with 「今の版に同じ修正を当てる」, which sends the same span against the
+current version. The source editor edits one section's HTML with line numbers; the
+section spliced into the page goes to `POST /api/kb/check` 0.5 s after typing stops, and
+the checker's problems (and a rejected save's 422 problems) are listed with their lines
+mapped back into the section. Problems show in Japanese: `ui/kb/problems_ja.js` maps every
+code of `kb.ProblemCodes` (a hub test checks the table is complete) and keeps the names
+quoted in the English message; the English message, kept for models and logs, is the
+tooltip and the fallback for an unmapped code; any refused save's toast names its first
+problem the same way. 「次の節へ」 walks a new page section by section. 版の履歴
+lists the versions and shows the hub's diff (`GET …/diff?from=`) per section (changed,
+added, removed, moved; text or source); a changed section is restored as a `replace`
+patch keeping the current nested sections, a removed one as an `insert` after its previous
+surviving sibling (or first in its parent) without nested sections that still exist.
+
+**Organising pages (desktop).** 新しいページ on the home (and ＋ on an open folder): the
+type from `GET /api/kb/page-types` with its skeleton's headings, the path, the title, the
+id and an optional item, then `POST /api/kb/pages` and the page opens with `?edit=1`. The
+page's ページ menu sets the label (通常 `normal`, 要承認 `ask`, AI 不可 `never`; the
+effective label and its reason show when a map branch makes it stricter), moves the page
+(`PATCH …/meta {path}`) and deletes it after a confirmation. 出典 (or 参照 of a project)
+ends with the attachments: links, upload, delete (409 while a section links it is
+explained), and 「リンクを写す」 copying `<a href="attachment:NAME">NAME</a>`.
+
+**Provenance and sessions.** For every session in a page's events the view asks
+`GET /api/sessions/{id}/summary`; when the hub has the session the 履歴 entry links
+やり取り to `/s/{id}` and the session view (`/kb/sessions/{id}`) shows the summary's title,
+model, origin, machine, directory and times with 「やり取りを開く」; on a 404 it falls back
+to the `kb_sessions` row without a link (§34.14). Kb events carry no transcript sequence,
+so the link opens the transcript at its start. The person's saves in the browser have no
+session and show as 本人.
+
+**Verified** (headless Firefox, a scratch hub with `mado hub kb-fixtures`, desktop and
+phone width, light and dark, no `securitypolicyviolation` and no window error): the home
+(folders, unread counts, a two-character search, the scope, the maps), the four pages,
+mini-maps and 関連, math, the widget and its isolation, auto-read and manual marks and
+bookmarks read back through `/api/kb/marks`, the offline queue across a hub restart,
+resume, recall through `?recall=1` and understanding on the hub, history linking to a chat
+session of the scratch hub (an event added to the store for it), a text fix (saved,
+refused as ambiguous, retried after another client changed the section), the source
+editor's live problems and a rejected save, a diff with restore and the recovery of a
+deleted section, new pages of all five types, move, delete, label, an attachment and a
+link to it, the reader view's paging on a 31 KB page, the reading list, logout dropping
+the stored marks, and the compact view in the map's side pane and bottom sheet.
+
+### 33.19 AI tools and access (ai-tools track, 2026-12-01)
+
+Built: `kb.Access` and `kb.Decide` (`internal/kb/access.go`), the visible part of a map for
+a reader (`access_tree.go`), the outline (`outline.go`), the 関連 block, the guide, handles
+and the read audit (`tools_*.go`); the tools (`internal/hub/kb_tools*.go`), the access-aware
+record tools (`kb_tools_records.go`), the ask handler (`kb_tools_ask.go`), provider ids
+(`kb_tools_provider.go`), the routes (`kb_access_api.go`) and the view `/kb/access`
+(`ui/views/kb_access.js`, `ui/kb/access.css`, `ui/kb/access_api.js`). Tests:
+`internal/kb/access_test.go`, `outline_test.go`, `internal/hub/m30t_test.go`,
+`m30t_access_test.go`.
+
+**Provider ids** (who serves a session's model, from its kind, profile and main model):
+
+| id | session |
+|---|---|
+| `anthropic` | Claude Code on a subscription profile |
+| `anthropic-api` | any upstream whose base URL host is `api.anthropic.com` (chat model or router upstream) |
+| `chat:<name>` | a lightweight chat on the `[[chat.models]]` entry `<name>` |
+| `router:<profile>/<upstream>` | Claude Code on a router profile, the session's main upstream |
+
+A rule's provider `*` matches every provider. A session whose provider cannot be told
+(its profile, chat model or router upstream deleted) is the most restricted reader: every
+rule applies to it, whatever provider it names, so any rule that asks or denies for some
+provider asks or denies for it; with no rules nothing changes. `GET /api/kb/access` lists the providers of the hub's
+profiles and chat models.
+
+**Decision table** (`kb.Decide`, pure; `Access.Check` gathers the facts). In order:
+
+| step | input | outcome |
+|---|---|---|
+| 1 scope | `none` | deny `scope-none` |
+| | `unrecorded` | deny `scope-unrecorded` |
+| | `restricted`: a page under a listed path prefix (whole segments; the scope's leading `/` ignored) or describing an item placed on a listed map; a record type listed; a map or branch on a listed map | else deny `out-of-scope` |
+| 2 label | page: strictest of its own and the effective branch labels of every placement of every item it describes; record type: stored or `kb.DefaultTypeLabels`; branch: strictest on the path from the root; map: its root's | |
+| 3 rules | the reader's provider (or `*`): `record_type T`, `page P`, `map M` (the subject is on M), then `label L` on the label so far (twice, so `record_type → ask` then `ask → never` chain) | the strictest of label and matching effects; rules never loosen |
+| verdict | `never` | deny `label-never` / `provider-never` |
+| | `ask` | ask `label-ask` / `provider-ask` |
+| | `normal` | allow |
+
+An unknown subject is deny `unknown-subject`; the tools answer every deny with the same
+"not found: …" text as for an absent id. `GET /api/kb/access/explain?kind=&id=&map=&item=
+&provider=|session=` returns the decision and its facts.
+
+**Tools** (one registry provider `knowledge`, kinds chat, claude_chat and code, class
+normal; constant definitions, 11 tools, about 7.7 KB; a lightweight turn offering them may
+take 24 tool rounds). Every result is text of at most 16 KB (16384 bytes): a longer one
+returns its first part ending `[more: kb_more handle=h-… cursor=N]`, the whole text stored
+in `kb_tool_handles` for one hour, for that session only. A handle holds only text cleared
+when it was made: any change of a page, branch or record type label or of a provider rule
+drops all the user's handles, a scope change that session's (`kb_more` then answers "not
+found"); a page handle is also rechecked against the page. A map move that puts a node
+under a stricter branch does not drop handles (they expire within the hour).
+
+| tool | input | output |
+|---|---|---|
+| `kb_outline` | `{budget?}` (200..8000, default 1500 tokens) | the legend line, then per visible map `## map id title \| state \| N nodes`, then one line per node: indent = depth, `id label {alt\|seq\|parts\|axis}`, flags `p` page, `u` unread for the person, `k`/`v` known/vague, `[ask]`; over budget the deepest level of the largest map goes first (roots and regions stay), cut nodes show as `(+N)` and a line names `kb_map`; a project map's header ends `\| kind project` and its nodes carry `status=…` (none: unverified or todo) |
+| `kb_map` | `{map, root?, depth?}` | header, then the subtree as outline lines with `-> page#section vN`, then `links:` `from -> to label`; an `[ask]` root asks (grant key `kb_read:branch:<map>/<item>`) |
+| `kb_read` | `{page, section?, cursor?}` | `[page id vN \| path \| type]`, the reader view with `{#id … v=N}` on every section, record embeds through the access check (never: 記録なし; ask: a pointer to `record_query`), then the 関連 block (per visible placement of the article's item: breadcrumb, parent, siblings with their group mark, children, cross-links; hidden nodes left out) |
+| `kb_search` | `{q, prefix?, map?, limit≤20 pages}` | `id title \| path`, ` 要点1: lead`, up to 3 ` #section heading: snippet`; ask pages as `id [ask] title`; never pages absent |
+| `kb_page_create` | `{type, id, path, title, item?, sections?: [section html], summary?}` | the given sections in skeleton order (a part follows the section given before it), missing required ones empty; `created page … section versions …` and warnings, or the problems |
+| `kb_patch` | `{page, patches: [SectionPatch], summary}` | `saved page …`, the changed ids and every section's version, warnings; stale: the current version and reader text of each stale section; problems: one line each `severity section= line= code: message`, then `rules:` once per code |
+| `kb_item` | `{op: find\|create\|update\|link, q, id, ja, en, gloss_ja, gloss_en, page, section, version}` | find: `id ja / en \| gloss \| maps \| page`; link adds the id to the section's `data-item` through a version-guarded patch |
+| `kb_propose` | `{map, changes: [StructureOp], reason}` | `kbProposeStructure`'s approval (grant key `kb_structure:<map>`); items on hidden or ask branches read as absent, so a change naming one is refused at proposal time; a `remove` with `subtree` of a visible node counts the nodes below it the session cannot see, and the card (and the map's proposal banner, from `hidden` in `…/proposals`) says 「他に N 個の非表示の項目を含む」 |
+| `kb_more` | `{handle, cursor}` | the next part |
+| `kb_status` | `{map, item, status, note?}` (status: unverified, verified, refuted, todo, doing, done) | `status of item on map m: s`; project maps only (a subject map is an error), recorded with the model and session as a `status` map event, no approval; hidden, ask and out-of-scope nodes and maps read as absent. The description says to use it only after a verification result or a milestone change the model was told about |
+| `kb_guide` | `{topic?}` | topics: workflow, types, page, headings, checkpoints (the 要点 rule with its good and bad pair), blocks, links, math, figures, widgets, records, citations, problems, `type:<name>` (skeleton and empty page); excerpts of the embedded copy of `docs/page-vocabulary.md` (`go generate ./internal/kb`; a test fails when it drifts) and the page type files |
+
+Writes need the page readable (an ask page: a live `kb_read:<page>` grant of the session);
+the author is the session's model (`kb.Author` model, session), so a model's sections
+are unread for the person. Restricted sessions create pages only under their paths or for
+items on their maps. A model's save resolves link, `data-item` and record targets as that
+session sees them: a target it may not see (deny) gets the same `…-unknown` problem as an
+absent one, unless the stored page already names it; the person's checks are unchanged.
+
+**Records: one set.** There is no `kb_records`: the record tools of §29.4 are wrapped
+(`kbRecordTools`) and offered to coding sessions too. Types denied for the session are not
+listed (`record_types` result; the definitions name no types), not read and not written
+(`no record type`; a record of one reads as an absent id);
+ask types are listed, and `record_query` on one asks (grant key `kb_read:type:<type>`); a query
+without types covers the allowed ones and names the ask types it left out. `record_query`
+answers in compact rows: `records N`, then per type `type name title: id|date|time|<fields>|summary`
+and one row per record (cells cut at 60 characters, `|` escaped); aggregates as
+`period|from|to|n|value`. Writing an ask type and updating or deleting its records stay
+allowed without a card; `record_update` then answers `{"updated","type"}` only, since the
+stored record would be a read.
+
+**Ask flow.** The tool returns a §31 request: risk `other`, scopes once and session, the
+card naming the page (title, id, path, sections) or record type (dates, words), the model,
+the provider and why it asked. Approved, `kbAskHandler` (registered for `kb_read`,
+`kb_map`, `record_query`) repeats the call with that grant key opened (scope, never and
+provider rules are checked again) and the note carries the result (capped, with a handle);
+under a session grant later calls run at once. Rejection and expiry carry no content.
+
+**Read audit.** `read` events (`kb_events`, plus a `provider` column) name the session,
+model and provider and the sections given: `kb_read` and `kb_more` the sections whose text
+the part contains (the section the part starts in included); `kb_search` the sections of
+the snippets shown, summary `kb_search: lead and snippets` (a lead and a snippet count as a
+read of those sections); a stale patch the sections whose text it returned. The outline,
+maps, items and record reads write no page event. The session is put into `kb_sessions`
+with its provider on its first read. Routes: `GET /api/kb/access/audit[?session=&page=]`,
+`…/audit/sessions/{id}`, `…/audit/pages/{id}`.
+
+**Routes** (owner's data only): `GET /api/kb/access` (`{labels, type_labels: [{type, title,
+label, default, stored}], provider_rules, providers, maps}`), `PUT …/types/{type}`
+`{label}` (`""` restores the default), `GET …/maps/{map}/branches` (`{map, branches: [{item,
+ja, en, parent, depth, own, effective}]}`), `PUT …/maps/{map}/branches/{item}` `{label}`
+(`""` removes), `PUT …/providers` `ProviderRule` (effect `""` deletes; a label rule names
+normal or ask), `GET …/explain`, `GET …/sessions/{id}` (scope, provider and model; the scope
+is changed with `PATCH /api/sessions/{id}`), the audit. Page labels stay the pages routes'.
+
+**Corrections to §33.9 to §33.11.** The session scope is the hub's `session_opts` (§35.6),
+not `kb_session_scopes`, and restricted adds page path prefixes. Provider ids are the table
+above, not upstream names. `kb_search` takes `prefix` and `map` and limits pages;
+`kb_page_create` takes `sections` and `item`; `kb_records` is not built (the record tools
+are); `kb_item` and `kb_guide` are new. There is no `PUT /api/kb/access/pages/{id}` and no
+`PUT /api/kb/access/sessions/{id}`.
+
+**System prompts.** One stable sentence each: `chat.ClaudeSystem` and `chat.DefaultSystem`
+(only when `kb_outline` is offered) point at `kb_outline` and `kb_guide`.
+
+**Measured** (`TestKBScriptedTask`: outline, search, map, read, guide, a refused patch, a
+good patch, find, create and link an item, propose a node): 11 results, 18 102 bytes, about
+5 600 estimated tokens; the largest is `kb_read` of the TLB page (10 092 bytes, ~3 000),
+then `kb_outline` at budget 1500 (4 235 bytes, ~1 340; both fixture maps whole would be
+about 2 500). Token estimates are 0.85 per non-ASCII character and 0.35 per ASCII
+character (`kb.EstimateTokens`).
+
+**Project statuses.** `kb.MapStatus` (set in `maps_project.go`) gives a project map's kind
+and statuses to `kb_outline` and `kb_map`; subject maps get nothing, so their lines are
+unchanged. `kb_status` writes them (§33.17).
+
+**Left out.** `discussed` events from digests (a digest names no page ids yet; matching
+titles is guesswork); the 共通 grouping of relations identical on every map; provenance
+events for record reads (the approvals table audits ask types).
+
+### 33.20 Import (import track, 2026-12-01)
+
+Existing material comes in by mechanical conversion, without model calls: faithful,
+checker-clean, well-structured pages marked as imported; the important ones are
+rewritten later by a model through the tools, section by section. Code:
+`internal/kbimport` (converters, apply, figures), `internal/hub/kb_import_{api,run}.go`,
+`cmd/mado/kbimport.go`.
+
+**Pipeline.** A converter produces pages as a model (sections, blocks with their source
+text and line, pending links), plus the items and draft maps to create. `kbimport.Apply`
+then gives mapped pages their stored ids and new pages free ids and paths, creates the
+items, resolves links in a second pass (all ids known), and checks every page with
+`kb.Checker` against the batch's targets (other imported pages count as existing). A
+checker error inside a block shrinks that block to `<pre><code>` with its source (a 出典
+item to its text, the 概要 to plain sentences) and the page is checked again; an error
+outside any block skips the page, and links to it fall back to text. Pages are stored with
+`Store.CreatePageWith` / `ReplacePageWith` and the real checker (no person read marks, so
+imported sections are unread), attachments as hub files (`files.Classify`, the quota).
+Author: `kb.Author{Kind: import, SessionID: "import-<ms>"}` (no model) with summary
+`import: <source file>`, the session registered with source `import` and actor kind
+`import` (no model, no provider). The page UI shows it as 取り込み with the source file.
+
+**Re-import.** `kbimport_pages(user, source, key, page_id, html_hash, version)` maps each
+source file (vault-relative path; for books `ja/cNN/sMM`) to its page, with the hash of
+the generated HTML and the page version the import wrote. Same hash: unchanged. Else the
+page is replaced, except sections whose version is newer than the import's (someone edited
+them since: kept as stored and reported as conflicts) and sections present in the
+imported version but gone now (deleted on purpose: not brought back). A page deleted since
+is skipped. Draft maps are recorded in `kbimport_maps` with a fingerprint of the structure the import
+wrote (placements with parent, order and group fields, and links). A later import with a
+larger plan (the whole book after one chapter) adds the planned nodes the map lacks, under
+their planned parents in planned order, through `ApplyStructure`, and records the new
+fingerprint. A map frozen since, or whose structure no longer matches, is left alone and
+reported as conflicted; a row from before fingerprints counts as edited when the map has
+an event by anyone but an import. Maps are never recreated and nodes never moved or
+removed. `MapReport` carries `status` (created, updated, unchanged, conflicted, failed,
+planned), `added` and `conflict`.
+An import set needs a name (`source`; vault default `vault:<dir>`, books `latex:<CODE>`).
+
+**Obsidian vault → pages.** One page per note, `note`, or `project` when its top headings
+match a goal and two more project roles (目的/goal, 要件/保証, 設計, リスク, マイルストーン,
+進捗, スコープ, 参照; a mapping file overrides). Path = prefix + vault path without `.md`;
+id = ASCII slug of the file name, else `n-<hash>`. Title: a leading H1, front matter
+`title`, the file name. Front matter: `date`/`created` → 日付, `chapter` → 章 (note);
+`status` → 状態, `period` → 期間 (project); `tags` and inline `#tags` and other keys → a
+メタデータ part (a dl), tags optionally as items `tag-<slug>`. Headings: the shallowest level
+→ top-level parts, the next → nested parts, deeper → bold paragraphs; ids are ASCII slugs,
+or ASCII words plus a 6-hex hash for Japanese headings. Project headings take their role
+in skeleton order (the author's heading kept as a nested part or a bold first line);
+others become parts. 概要 = the first paragraph (two sentences at most), 要点 generated
+from the first sentence of each role section for projects; the report marks both as
+needing a rewrite. Lists nest, tasks read ☐/☑, tables pad ragged rows and drop an empty
+header row, code blocks keep their language as `data-lang` (normalised, lower case),
+`$…$`/`$$…$$` stay TeX (unbalanced braces → code), callouts map to note/tip/caution, plain
+quotes to note, `==x==` to strong, `~~x~~` stays literally `~~x~~` (no element says
+"struck"), horizontal rules and `%%` / HTML comments drop, raw HTML and Dataview-style
+plugin blocks become code. External links leave their text plus a `[n]` link to 出典
+(参照 for projects), where each URL is a `cite`: GitHub issues and pull requests
+`issue`/`pr` `owner/repo#N`, arXiv and DOI `paper`, other https `web`; plain http stays
+text. Footnotes become 出典 items `注id:`. Wikilinks (`[[Note]]`, `|alias`, `#Heading`,
+`#^block`, `[[#Heading]]`, aliases from front matter) and relative `.md` links become
+`page:` links; unresolved ones keep their text with ［未解決］ and are listed. An image on
+a line of its own (`![[x.png]]`, `![alt](x.png)`) becomes an image figure: the file an
+attachment, `<img src="attachment:…">` with the Markdown alt text (else the file name;
+`![[x.png|300]]` is a width, not alt), the caption from an italic line right after it
+(same or next paragraph) or else the file name, and the description `画像: <alt>`, which
+the report lists per page as `needs_description`. Images inside a sentence and PDFs stay
+attachment links; note embeds become links. A mapping file (TOML `[[rule]] path type label skip`, longest
+path wins) sets type and label per folder or file.
+
+**LaTeX lecture notes → pages** (the Japanese edition; `--english` adds the English one
+under `en/`, ids `en-…`). Per chapter: an overview page `…/NN-題名/00 概要` (lesson info
+dl, intro, the list of section pages, 要点 from the chapter's keypoints when they give 3 to
+6 points, else a 章のまとめ part; its 概要 names the chapter's topics from the lesson keywords, five
+at most, and adds the chapter's summary keypoint, one titled まとめ or Summary, else the
+last; a section page's 概要 is its own first keypoint; pages with neither keep the first
+sentences of their text) and one note page per `\section` (`NN.MM 題名`, id
+`<book>-<label>`), with `\subsection`s as parts (ids from their labels). Short sections are
+not merged, so every id stays stable. `definition` → a nested part titled by the
+definition, carrying the terms it defines as `data-item` (a dl when already nested);
+`example` → a nested `example` section; `keypoint`, `note` → note callouts;
+`\margin`/`\sidenote`/`\footnote` → note, `\tip` → tip, `\caution` → caution callouts after
+the paragraph they annotate; `\source` and `\cite` (resolved from the bib files) → 出典;
+`\cref` → `page:`/`#` links titled by the target (「節名」, 図（…）, 表（…）, 式, 例); `\term`
+→ strong and an item (id from the glossary's English term, labels from `glossary.tsv`),
+`\index` dropped; tables with booktabs → vocabulary tables (`\multicolumn` split into empty
+cells); `lstlisting` → code with its caption as a paragraph and its `language` as
+`data-lang` (`C++` → `c++`, `[x86masm]Assembler` → `x86asm`); math as TeX with the chapter's
+`\newcommand`s expanded and siunitx as text (`25.6 GB/s`, in math `\mathrm{}`).
+
+**Figures.** Each `\input{figures/…}` is copied to a scratch directory and compiled
+standalone in the TeX Live image (`docker run --rm --network none`, only the scratch
+directory mounted): XeLaTeX with the dvisvgm PGF driver (LuaTeX-ja refuses DVI) and
+`dvisvgm --no-fonts`, so glyphs are paths. Japanese fonts are scaled to the books'
+luatexja size (1zw = 0.962 em), so labels break where the PDF does. `NormalizeSVG` keeps
+each glyph outline once in the figure's `<defs>` and draws it with `<use href="#gN-M">`
+(the dvisvgm ids, scoped per figure by the checker and the renderer), keeps clip paths of
+plain shapes, drops metadata, maps fills to `box`/`box-accent`/`txt` by lightness and
+strokes to `line`/`line-accent`, keeps `stroke-width`, dash arrays (odd lists doubled),
+offsets, caps and joins as numbers (the figure's miter limit once on a wrapping group), and
+writes path data relative in hundredths (`svg_path.go`). Each figure is then checked inside
+a probe page; one that fails, or exceeds 256 KiB, or would push its page past 900 KiB,
+becomes an image figure of a PNG attachment (a second build with Ghostscript at 160 dpi,
+shown at its 96 dpi size). Every figure carries its caption and a description: the caption
+plus the sentence that first refers to it.
+
+**SVG whitelist (decided 2026-12-01).** The vocabulary gained the numeric stroke
+attributes, validated transforms, same-figure `defs`/`use`/`clipPath`, raster image
+figures and `data-lang` (§33.16); colours stay theme classes (`fill`/`stroke` values would
+ignore the theme and dark mode). Before, TeX output passed only by losing fidelity: dash
+patterns dropped in 56 figures, stroke widths quantised to three classes, every glyph
+occurrence copied, 111 code blocks without their language. Re-measured on both books
+(figures built, `TestRealBook`, scratch store; HTML of all stored pages):
+
+| book | page HTML before → after | of it inline SVG | largest page | time |
+|---|---|---|---|---|
+| CS6290 (217 pages, 97 figures) | 6.75 → 4.11 MB (1.64×) | 5.58 → 2.95 MB (1.89×) | l08-rob 183 → 96 KB | 24 s → 24 s |
+| CS7295 (60 pages, 100 figures) | 7.10 → 3.95 MB (1.80×) | 6.17 → 3.03 MB (2.04×) | l04-bank-conflicts 527 → 210 KB | 25 s → 24 s |
+
+All 197 figures inline, no fallback, no checker error; no figure is reported as
+approximated any more (49 pages carry dashed strokes, all 111 listings have a
+language). What remains approximate: colours (theme classes by lightness, so the books'
+red and accent fills read as grey or the region hue), opacity, and line breaks inside a
+few text-width nodes, where xeCJK and luatexja still break one character apart. The SVG
+is now mostly glyph outlines (about 4 of 6 MB before path shortening): Japanese glyphs
+rarely repeat within a figure, so `use` halves the SVG rather than shrinking it threefold,
+and glyphs are not shared across figures because ids are scoped per figure.
+
+**Routes** (cookie auth and CSRF; one running import per user, others 409):
+
+| route | answer |
+|---|---|
+| `POST /api/kb/import/markdown` `{path, source?, prefix?, include?, exclude?, mapping? (TOML), tag_items?, dry_run?}`, or multipart `file` (a zip) + `options` (that JSON) | 202 `{run}`; `path` must lie under `[kb_import] allow`; a zip is unpacked into the scratch directory (regular files, no paths leaving it) |
+| `POST /api/kb/import/latex` `{path, source?, prefix?, book?, figures?, english?, map?, chapters?, dry_run?}` | 202 `{run}`; figures only with `[kb_import] tex_image` |
+| `GET /api/kb/import/runs`, `GET …/runs/{id}` | `{runs}`, `Run {id, kind, source, state running\|done\|failed\|interrupted, dry_run, progress {phase, done, total, current}, error, started_at, ended_at, counts}` |
+| `GET …/runs/{id}/report?format=text` | the `Report` JSON, or its text |
+| `POST …/runs/{id}/resume` | 202; an interrupted or failed run again (unchanged pages are skipped) |
+
+`Report {kind, source, dry_run, duration_ms, pages: [{key, file, id, path, type, label,
+status created|updated|unchanged|conflicted|skipped|failed|planned, sections, bytes,
+needs_rewrite, warnings, conflicts, fallbacks, error}], counts, sections, warnings_by_code,
+approximations: [{file, line, kind, detail}], approximations_by_kind, unresolved_links,
+figures: [{file, figure, page, mode inline|attachment|missing, bytes, reason}], items,
+maps, tags}`. Runs are rows of `kbimport_runs`; a hub that stops marks running ones
+interrupted at the next start. `[kb_import]`: `allow` (directories), `tex_image`,
+`max_upload_mb` (200), `scratch`.
+
+**Measured** (2026-12-01, scratch hub, figures built; `mado hub kb-import latex`): CS6290,
+22 chapters: 217 pages, 1 039 sections, 97 figures all inline, 544 items (1 reused from
+the fixtures), map `cs6290-import` 545 nodes, 0 fallbacks, 0 unresolved, warnings
+heading-style 32 and point-statement 3, 24 s. CS7295, 12 lessons (through the route): 60
+pages, 614 sections, 100 figures inline, 494 items (46 shared with CS6290), map
+`cs7295-import` 541 nodes, warnings heading-style 107 and point-statement 4, 25 s. Database
+with both books and the fixtures: 51 MB. The synthetic vault (`internal/kbimport/testdata/
+vault`, 21 notes, one skipped by its mapping) imports with no checker error and no fallback.
+
+### 33.21 End-to-end check (2026-12-01)
+
+The merged system was used as a whole on a scratch hub (`--local-login`, fixtures, both
+lecture-notes books and the test vault imported: 432 pages, 1 309 items), a scratch worker
+with a fake Claude CLI that calls the hub tools through the MCP relay, synthetic terminal
+transcripts, and a scripted fake Messages API; headless Firefox at 1440 px and 390 px,
+light and dark. Fixed then: section anchors lost by the SPA router, fixtures stored with
+`IndexOnly` hashes (a one-word fix marked every section changed), a record embed checked
+as another record than the one rendered (octal parse) and page and record-type grants
+sharing keys, `kb_item` seeing under an ask branch, a panic placing the root of an empty
+hybrid map, a full scan in the relations aggregate (325 ms → 6 ms), labels of items made
+after the item index was cached, and several smaller UI gaps (focus on the open map, the
+status history of project nodes, the empty map, one label vocabulary). Measured on that
+hub: every knowledge route answers in under 10 ms, search 2 to 8 ms, the largest page
+(187 KB) and the 545-node draft map draw in about 110 ms; `kb_outline` takes 0.6 s,
+`kb_read` of a large page and `kb_map` of the draft map 0.4 s. Two gaps it found were
+closed afterwards: a tool call in flight when its worker disconnected waited for the MCP
+server's timeout (2 min 15 s for the normal class; now answered at once, §35.3), and a
+first import of one chapter left the book's draft map at that size (an untouched draft map
+now grows, §33.20). The open items it listed were closed or narrowed in the final pass:
+hidden targets in a model's save, unknown providers, `kb_more` after a tightening, hidden
+nodes in a subtree removal (§33.19), the Japanese texts, offline editing controls, project
+page chips, the map split action and the transcript's cut bodies.
+
+### 33.22 Offline reading and mark sync (offline track, 2026-12-01)
+
+On the iPhone the knowledge base is read-only and must be readable offline: pages (math,
+figures, record embeds as of the last sync, widgets), maps, the reading list and chosen
+transcripts. The only writes are the person's own marks (read, understanding, bookmarks,
+positions), queued and sent later, last write wins per key by client time (§33.7).
+
+**Decisions.**
+* The copies live in **IndexedDB, written by the page**, never in the service worker's
+  cache. The worker keeps its rule of §29.9 (no `/api`, SSE or `/files`): authenticated
+  JSON in a shared Cache Storage is hard to scope per user and to clear reliably, and a
+  worker cannot tell a logout from a lost network. The one exception is the widget host
+  `/kb/widget-host`, a constant document without credentials: the worker stores it at
+  install with its headers (the sandbox CSP comes with it) and serves it network first.
+  A sandboxed frame's own navigation bypasses the service worker, though (found in the
+  final pass: widgets failed offline in Firefox with the hub stopped), so the page loads
+  the host as `/kb/widget-host?v=<UI version>`, which the hub answers with `Cache-Control:
+  public, max-age=31536000, immutable` (the UI version hashes the host document too); the
+  browser's own cache then serves it offline. Unversioned it stays `no-cache`.
+  KaTeX (`vendor/katex.mjs`) is now among the precached versioned files (`ui_app.go`
+  takes `.mjs`); MapLibre stays out (knowledge maps are SVG). Navigations fall back to the
+  stored shell after 4 s, not only on failure: a hub behind a VPN that is off may never
+  answer.
+* **No new API route.** `GET /api/kb/pages` and `GET /api/kb/maps` already list every
+  page's `version` and `updated_at` and every map's `updated_at`, so a sync asks two lists
+  and then fetches only what changed; transcripts continue from their `after` cursor. A
+  bulk "which changed" route would save nothing. Added: the shell route `/kb/offline`
+  (`kb_offline.go`).
+* **Attachments** of pinned pages only, each up to 10 MB and 100 MB in all, as blobs in
+  the same database (one place to count, evict and delete; a per-user Cache would be a
+  second store to clear). Offline a tap on an attachment link opens the stored blob, or
+  says 「この添付はこの端末にない」.
+* Pages labelled `never` for AI are cached like any other: the label is about models, not
+  the owner's devices. 「この端末に残さない」 per page or folder prefix is the device-side
+  control.
+
+**Store** (`ui/kb/offline_db.js`, a small promise wrapper; `offline.js`). One database
+per user, `mado-offline-<hash of the user id>` (the hash of `marks.js`), with an `owner`
+row holding the id itself; a mismatch empties it.
+* `entries` (key `kind\0key`): `{kind, key, j (the route's JSON), ver, page, synced,
+  used, size, pin, search?}`. Kinds and their routes: `page` (`GET /api/kb/pages/{id}`,
+  `ver` = version and updated_at, `search` = title, path, lead, label and each section's
+  heading and own text, extracted once when stored), `records`, `prov` (the page's
+  records and provenance), `item` (`/api/kb/items/{id}`: contexts for 関連 and mini-maps),
+  `map` (the MapView), `counts` (`/api/kb/aggregate/maps/{id}`), `sum` (session summary),
+  `ksession`, `transcript` (`{session, blocks, last}`: the lite blocks of
+  `/api/sessions/{id}/blocks?after=`), and the lists `pages`, `folders`, `maps`, `unread`
+  (`|0`, `|1` for `sections=1`), `items`, `shared`, `ksessions`.
+* `blobs` (key `page/name`): attachments. `meta`: `owner`, `pins {maps, folders, pages,
+  sessions}`, `excl {pages, prefixes}`, `budget`, `sync {last}`, `persist`.
+* localStorage: `mado.offline.me` (the last identity `/api/me` gave, without the CSRF
+  token, for an offline start), `mado.offline.store` (which store this browser had, to
+  tell a system eviction from a first start), `mado.offline.logout` (below).
+
+**Reading through** (`offline_fetch.js`; `pages_api.js`, `maps_api.js` and `api.js`
+export its functions, so every view reads the same way). Online: the network, stored on
+success, with a 5 s timeout when a copy exists (the copy then, the answer still stored when
+it comes); 404 and 403 delete the copy. Stale while revalidate for the home lists, the
+reading list's inputs, map views and tallies: the copy at once, the network behind it,
+and `onFresh(kinds, fn)` listeners (home, reading list, map) reload in place when the
+answer differs, keeping scroll position and selection. Offline (browser offline, or a
+request failed with status 0, or a timeout): the copy; without one the views show
+「オフライン：この端末には保存されていない…」. While unreachable the module asks
+`/api/me` every 15 s, on `online` and when the app becomes visible; the answer brings the
+views fresh data. Map views offline show queued understanding marks on their nodes
+(`marks.js` gives `offline_fetch.js` the queued levels). Search offline (or when the hub
+fails) runs over the stored pages: NFKC, lower case, every term a substring of a section's
+heading and text or the title, results in the hub's shape.
+
+**Indicator.** Every knowledge view (and a stored transcript) shows a pill: 「オフライン ·
+12/01 18:20 に同期」 with the oldest sync time among the copies the current view was given
+(reset on each navigation), 「ハブに届かない · … に同期した版」 when online but a copy was
+used, 「同期中 ページ 3/20」 while syncing, and 「未送信の印 N 件」. It links to
+`/kb/offline`. While offline the root carries `mado-offline`: editing controls, the page
+menu, uploads and 新しいページ are hidden, the sidebar's new-chat links dimmed; any view
+outside the knowledge base says it needs the hub; `/s/{id}` shows the stored transcript
+when pinned (read-only, `Transcript` with no approvals).
+
+**What is kept** (policy). Every page opened (unless excluded); in the background the
+pages of pinned maps (their nodes' `page_id`) and pinned folders (path prefix), pinned
+pages, the first ten of 続きから読む, and every page already stored; pinned transcripts
+only. Pins: 「この端末に保存」 on the map toolbar, each folder of the home tree and the
+page toolbar; 「この会話を端末に保存」 on the knowledge session view and in a page's 履歴
+next to やり取り.
+
+**Sync** (`offline_sync.js`; iOS has no Background Sync or Periodic Sync, so it runs in
+the page while the app is open and the hub answers): 3 s after start, 2 s after a
+reconnect, every 10 minutes while visible, on 「今すぐ同期」 and after a pin. A run: flush and
+pull marks; refresh the lists; delete entries of pages gone from the hub; refresh tallies of
+every map and the views of pinned and stored maps; fetch the wanted pages whose
+`version`/`updated_at` differ from the stored `ver` (pinned first, two at a time, each
+fetch the same set of reads as the page view: page, maps, item, records, provenance, item
+targets, session summaries); mark the unchanged ones synced now; transcripts from their
+cursor; attachments; set the `pin` flags; evict. Each stored page is a finished step,
+so a run cut short (offline, 中止, the app closed) resumes by recomputing what differs.
+Writes during a run do not count as use.
+
+**Budget and eviction.** 100 MB by default (50 MB to 1 GB in the view). Over it, entries
+are removed least recently used first (`used` = the person's last read), a page with its
+records and history and attachments, never pinned entries nor the small lists; a
+`QuotaExceededError` evicts to 80 % and retries once. The view shows the store's own count
+by kind and the browser's `navigator.storage.estimate()`. `navigator.storage.persist()` is
+asked when the person pins something (a user action) and from the view's 「求める」; the
+view says what the browser granted.
+
+**App start without the hub.** `whoAmI` asks `/api/me` (5 s when an identity is stored).
+Status 0, a timeout or a 5xx with a stored identity starts offline with it (the marks
+queue is bound to it, so marks set now persist in localStorage and survive iOS closing the
+app); 401 is a logout as before (`api.js` goes to `/login`); no stored identity shows
+「ハブに接続できない」 with もう一度. Offline at `/` the app opens `/kb`.
+
+**Marks.** The queue of `marks.js` binds to the stored identity at an offline start
+(before, it waited for `/api/me` and kept marks in memory only). `ready()` no longer asks
+the hub once a user is bound; flush and pull time out after 20 s (a hanging request kept
+the queue from ever flushing); a failed request with status 0 marks the hub unreachable.
+The queue flushes on reconnect, on `online`, every 15 s while pending and on the first
+online start. Logout is guarded (`offline_ui.js` replaces the old drop-on-submit): with
+unsent marks online it asks, sends them and logs out (or asks again before discarding when
+sending fails); offline it asks before discarding. Then the marks copies and the store go,
+and the form is posted. A logout while the hub is away cannot reach it: the device data is
+deleted at once, `mado.offline.logout` is set, and the next start that reaches the hub
+posts `/logout` before storing anything.
+
+**Privacy.** Every database, localStorage key and blob is scoped by the user id (hash plus
+the `owner` row). Logout and 「この端末のデータを消す」 delete every `mado-offline-*`
+database of the origin, any `mado-user-*` cache (none are written), the identity, the
+marks copies and the knowledge views' unscoped localStorage (`mado.kb.*`: open folders,
+seen layouts). A start confirmed by the hub as user B deletes every other user's database
+and marks copies and, when another user's store was here before, the unscoped `mado.kb.*`
+keys, so a failed deletion never shows A's data to B.
+
+**iOS** (checked against WebKit's "Updates to Storage Policy", 2023, and "Full Third-Party
+Cookie Blocking and More", 2020, and MDN's storage quota page; not tried on a device):
+* Quota from iOS 17: up to 60 % of the disk per origin in a browser; a Home Screen web app
+  has the same origin quota. No prompt since Safari 17: a write over quota fails with
+  `QuotaExceededError` (handled as above).
+* The 7-day cap on script-writable storage (IndexedDB, localStorage, service worker
+  registrations and caches) applies to Safari tabs without user interaction; Home Screen
+  web apps keep their own day count and WebKit does not expect their data to be deleted.
+  Install the app to the Home Screen for offline reading.
+* `persist()` / `persisted()` exist from Safari 17; WebKit grants by heuristics such as
+  running as a Home Screen web app, without a prompt. Under storage pressure WebKit evicts
+  whole origins, least recently used first, skipping persistent ones.
+* A whole-origin eviction also takes localStorage (the identity, the queue, the pins): the
+  app then starts as on a first launch (the login cookie is not script storage) and
+  stores again what is opened; an emptied database with localStorage left is detected
+  (`mado.offline.store`) and said in the view, and the next sync refills it. Pins are lost
+  with the database.
+* Not verified here: whether a Home Screen app shares storage with Safari tabs (pin from
+  the installed app); Background Sync and Periodic Sync support (the design assumes none);
+  how long iOS keeps a service worker alive (the design never relies on it beyond
+  answering a fetch).
+* Tailscale off: the hub's name may not resolve or its address may not answer at all; the
+  worker's 4 s navigation fallback and the page's 5 s timeouts keep the start bounded.
+
+**Limits.** Record embeds and map node states are as of the last sync (understanding marks
+set offline are overlaid on map nodes; unread rings are not); a page kept by a pinned map
+or folder says so on its pin button (dashed, 「地図の保存で端末にある」); editing, chat, the
+hub's search, proposals and editions need the hub: offline the map view disables 編集 and
+hides the editing panel, the empty-map form, proposal decisions and status buttons under
+a line saying so, and the page view says editing waits for the hub; 「この会話を端末に保存」
+is also on `/s/{id}`; reading positions set offline are queued like other marks.
+
+**Measured** (scratch hub, fixtures: 4 pages of 10 to 23 KB HTML, two maps of 155 and 64
+nodes, headless Firefox): with map `ca` pinned the store holds 26 entries, 278 KB (pages
+77 KB without and about 120 KB with their search text, maps 99 KB, items list 52 KB, the
+rest small); Firefox's estimate for the origin was 3.9 MB with the precached shell
+(KaTeX 0.6 MB). A page entry is about 1.3 times its HTML plus its search text (0.4 to 0.9
+times the HTML; less with inline SVG), so 300 pages of 50 KB (the imported lecture notes)
+come to about 25 to 30 MB with their history and items: within the default budget.
+Verified: browsing with the hub stopped (no reload, after a full reload, after closing and
+reopening Firefox with the same profile) and in Firefox's own offline mode; the start on
+the knowledge home; pinned pages and the map with math, widgets running, mini-maps, 関連,
+a record table and an attachment; the reading list; a pinned transcript; 「この端末には
+保存されていない」 for a page never opened; read, bookmark, understanding and recall offline,
+queued (3 marks) and sent on reconnect; local search; a server change seen offline as the
+old version, then the "更新された" banner and 更新あり after the sync; eviction by use with
+pinned pages kept; logout online and offline (store, identity and marks gone; the hub's
+session ended at the next start); a second user in the same browser seeing nothing of the
+first; phone and desktop widths; no window error and no CSP violation.
+
+## 34. Complete session record: ingesting Claude Code transcripts (M32, decided 2026-12-01)
+
+The hub keeps the complete record of all AI sessions, including Claude Code sessions
+started outside mado in a terminal on any machine that runs a worker. Until now those
+existed only as JSONL transcripts on that machine (the M3 import of §14 was one-shot,
+admin-only and kept raw lines). Knowledge pages will record which session created or
+edited them and must find sessions from pages and projects in both directions; chat
+digests (§29.10) should cover every session. The hub's disk will be enlarged; the goal is
+"store everything", economically. The code is `internal/transcripts` (worker engine),
+`internal/worker/ingest*.go`, `internal/hub/{ingest,ingest_store,eventstore,sessions_api}.go`
+and the SPA's `components/sessionrecord.js`, `views/sessions.js`, `views/machine.js`.
+
+### 34.1 Decisions
+
+* **On by default.** `[ingest] enabled` defaults to true in `worker.toml` (the owner's goal
+  is the complete record; a machine opts out, or a project with `exclude`); `mado local`
+  defaults to false (hub and transcripts are on the same disk). The hub side
+  (`hub.toml [ingest] enabled`, default true) asks each capable worker for its transcripts
+  with an `ingest_rescan` after `hello`; an older hub never does, so a new worker sends it
+  nothing. `claude_history` (§14) still works with `[ingest]` off and is skipped with it on.
+* **External sessions are ordinary sessions** (`sessions.origin = 'external'`, kind `code`,
+  state `exited`): same list, transcript view, rename, delete, search and digests. They are
+  read-only: the control routes (`send`, `approve`, `interrupt`, `stop`, `mode`,
+  `auto_resume`) answer 400, `resumable` is false, reconcile never sees them (they are
+  ended). `created_at` is the first stored line's own timestamp, `last_ts` the newest one.
+* **One file, one session.** A file maps to at most one external session
+  (`ingest_files(machine_id, path) → session_id`); the session is created with the first
+  line the hub stores, so a file whose lines are all duplicates or covered creates nothing.
+* **The worker owns offsets, the hub owns the identity of lines.** The worker advances a
+  file's offset only after the hub acknowledged the batch, so a crash, a lost connection or
+  a refused batch re-sends lines and never skips any. The hub keys every stored line
+  (§34.4), so whatever is sent twice is stored once. Together: no gaps, no duplicates.
+* **mado-started conversations are not stored twice.** A mado session already has the
+  conversation as stream-json, which is richer (results, usage, approvals). Rule: a line
+  whose timestamp lies inside the span of a mado session of the same machine and
+  conversation id (`created_at − 5 s` to its last event `+ 5 s`, open while it has not
+  ended) is *covered* and skipped. Lines outside every span are attached: a conversation
+  continued in a terminal after the mado session ended (`claude --resume` there) becomes an
+  external session whose first stored line is the next human prompt (non-prompt lines
+  before it are dropped as the tail of the mado run). The worker also holds back the files
+  of live shims and every new file while a shim has not reported its conversation id, so
+  the hub learns the id before it sees the file. The covered and dropped counts are on the
+  machine page.
+* **Polling, no inotify.** The project uses no file watcher; a scan stats the transcript
+  directories every `poll` (10 s) and opens only files whose size, mtime or inode changed.
+* **Economical storage for every session** (§34.6), behind the existing store API: readers
+  that need the original (`Events`, `EventsBefore`, `LastEvents`, the rate-limit and chat
+  runner paths) get it back; the transcript view and the SSE catch-up page the inline form.
+* **The SQLite database holds the blobs.** `files.Blobs` (one file per sha256 on disk)
+  stays for uploads. Event bodies are many small strings (1 KB to a few MB) whose
+  references must change in the same transaction as the events; one file each would cost
+  an inode and a 4 KB block apiece and a second, non-transactional reference count.
+
+### 34.2 Format assumptions
+
+The transcript format is Claude Code's internal one. Everything below comes from this
+repository (§14, `internal/history`, the stream-json renderer and its fixtures), **not from
+real transcripts**, which were not read for this work; each needs checking against real
+files, and every one is parsed tolerantly (a missing field degrades, never fails a line):
+
+1. Transcripts live at `<config dir>/projects/<mangled cwd>/<session uuid>.jsonl`, one
+   JSON object per line, append-only in normal operation; subagent transcripts are in
+   deeper directories (`<session>/subagents/*.jsonl`) and are not ingested.
+2. Each line may have a string `uuid` that is unique and stays the same when Claude Code
+   copies the line into another file (a resume or fork that starts a new file) or rewrites
+   the file. Lines without one are keyed by a hash of the session id and their bytes.
+3. Each line may have a string `timestamp` in RFC 3339 (UTC); it is the line's time for
+   the session's start and end, for the mado-span rule and for the digests. A line without
+   one takes the previous line's, else the next one's, else the hub's clock.
+4. `cwd` on a line is the session's working directory (the first one wins).
+5. `type` is `user`, `assistant`, `system` or one of the bookkeeping types of §14
+   (`custom-title`, `file-history-snapshot`, `permission-mode`, …); `message.content` of
+   `user` and `assistant` lines has the stream-json shape (a string, or text, tool_use and
+   tool_result blocks) that `internal/render` already draws. `isMeta` and `isSidechain`
+   user lines are not prompts; `message.model` on an assistant line is the model.
+6. A `custom-title` line's `customTitle` is the session's title; otherwise the first human
+   prompt (not starting with `<`) is.
+7. `claude --resume` in a terminal appends to the same file (the conversation id is kept),
+   as `-p --resume` does (docs/claude-code-facts.md §5). If it starts a new file instead,
+   assumption 2 makes it a continuation (`resumed_from`) without duplicated lines.
+8. A compaction may rewrite a file; the rewrite keeps the old lines' `uuid`s.
+9. Large tool outputs appear twice in a line (in the `tool_result` block and in a
+   `toolUseResult` object), which the blob sharing absorbs.
+10. Lines may start with NUL bytes after a crash (§14); they are stripped.
+11. Stream-json events of a mado session and the transcript lines of the same conversation
+    share no identifier the hub can rely on, hence the time-span rule of §34.1.
+
+The synthetic fixtures (`internal/transcripts/synthetic.go`) follow these assumptions.
+
+### 34.3 The worker: discovery and the sync state machine
+
+Discovery lists `<dir>/projects/*/<uuid>.jsonl` (regular files, no symlinks) for every
+config dir: `claude_home` (the default one), `[ingest] config_dirs` and, with
+`mado_config_dirs`, `<claude_config_base>/claude-*`. Never `chat_dir` (§35.5): a Claude
+Code chat is a mado session already, and the time-span rule (§34.1) would not cover a
+deleted chat, whose transcript would come back as an external session; so a `config_dirs`
+entry inside it is refused at load and a `claude-*` match inside it is skipped. Per file
+the state file
+(`[ingest] state_file`, JSON, written atomically at most every 2 s and after each scan)
+keeps the offset (the byte after the last acknowledged line), device and inode, a sha256 of
+the first `head_len` ≤ 4096 bytes, a sha256 of the bytes `[tail_off, offset)` (≤ 4096 bytes
+before the offset), the generation, the cwd, size, mtime and the last error.
+
+Per scan and file:
+
+* *deferred*: the conversation of a live mado shim, or a new file while a shim is starting:
+  counted as backlog, nothing read.
+* *unchanged* (same device, inode, size, mtime): nothing opened.
+* *new*: identity recorded, cwd read from the first lines (else decoded from the directory
+  name); with `backfill_days` > 0 and an mtime older than that, the file is *skipped* up to
+  its current last complete line (only lines added later are sent).
+* *changed*: identity checked. Another inode (rotation, replacement by rename), a size
+  below the offset or below the head length (truncation), another head hash or another
+  tail hash (rewrite) start the file *over*: offset 0, generation + 1. The hub then stores
+  only what it lacks.
+* *excluded*: the include/exclude patterns match the cwd or the path (a directory or
+  `dir/**` covers everything below it, anything else is a `filepath.Match` glob; exclude
+  wins; re-evaluated each scan).
+* *shipping*: complete lines from the offset in batches of at most `batch_kb` (a longer
+  line alone; lines over 8 MiB become a `mado_oversize` placeholder); a last line without a
+  newline waits. Each batch waits for its `ingest_ack` (2 min timeout); OK advances the
+  offset and the tail hash. A failure stops the scan and the worker backs off (5 s doubling
+  to 5 min, or the hub's `retry_after_ms`). `max_kb_per_sec` paces the sending.
+* A file that disappears is forgotten; if it comes back it is sent again and deduplicated.
+
+Files are taken in this order: known files that grew (live tails), then new ones newest
+first, so a backfill does not hold up today's sessions for long.
+
+### 34.4 Frames and storing a batch
+
+| t | dir | payload |
+|---|---|---|
+| `ingest_batch` | w→h | `file{path, config_dir, default_config, claude_session_id, cwd, size, mtime}`, `gen`, `from`, `end`, `lines[]` |
+| `ingest_ack` | h→w | `ref`, `ok`, `error?`, `retry_after_ms?`, `session_id?`, `stored`, `duplicate`, `covered`, `dropped` |
+| `ingest_status` | w→h | `enabled`, `dirs[]`, `files`, `tracked`, `pending`, `skipped`, `excluded`, `deferred`, `backlog`, `last_scan`, `last_ack`, `shipped`, `errors[{path,error,at}]`, `backoff?` |
+| `ingest_rescan` | h→w | — (after `hello`; "Scan now"; an owner set) |
+
+The hub checks the frame (clean absolute path ending in `<claude_session_id>.jsonl`, at
+most 20 000 lines and 24 MiB), resolves the machine's owner (§34.5; none: refused with a
+10 min retry), and stores the batch in one transaction, one batch at a time. Per line:
+NULs stripped; blank lines dropped; lines older than the file's tombstone (§34.7) dropped;
+lines inside a mado span covered; key `sha256(machine id, uuid or session id + bytes)[:12]`
+in `ingest_keys` → duplicate (if the session is not created yet and the key belongs to
+another file, that file's session becomes `resumed_from`); else stored with the next seq,
+`ts` = the line's timestamp, a line that is not a JSON object wrapped as
+`{"type":"mado_unparsable"}`. Title, model, cwd and `last_ts` follow (§34.2). Status
+frames are kept in `ingest_status`. Viewers of the session get the new lines over SSE.
+Batches run in their own goroutine so a slow store never holds up a worker's live frames.
+
+### 34.5 Owner
+
+A worker runs as one OS user, so every transcript on a machine belongs to one person:
+machines get an owner. The rule, first match: the owner an admin set on the machine's page
+(`machines.owner_sub`, `PUT /api/admin/machines/{name}/owner`); `[ingest] owners` in
+`hub.toml` (machine name → e-mail or sub); the hub's only user when it has exactly one.
+Otherwise the machine's batches are refused (`retry_after_ms` 10 min) and stay on the
+worker, visible as backlog, until an owner is set; setting one sends `ingest_rescan`.
+Sessions keep the owner they were stored with. The session isolation of §2 holds: nobody
+else, admins included, sees them; admins see only counts and bytes.
+
+### 34.6 Storage layout and measured sizes
+
+* `events(session_id, seq, ts, raw)` keeps every event, but an event over 2 KiB keeps only
+  its structure inline: every string over 1 KiB in it (tool results, tool inputs such as a
+  written file, thinking, `toolUseResult` copies) is replaced by its first 240 characters
+  plus `…`, and a `"mado_elided":[{"p": JSON pointer, "h": sha256, "n": bytes}]` list is
+  added. Text the user or the model wrote (`message.content` as a string, top-level
+  `text` blocks) stays inline up to 32 KiB, so the transcript, `humanTurn`, the session
+  search and the digests read the hot table only.
+* `event_blobs(h, refs, size, zsize, data)`: each moved string once, zlib (best
+  compression), with a reference count per inline occurrence. Identical strings (a file
+  read twice, the two copies of a tool output) share a blob.
+* Rehydration rebuilds the original object (keys come back sorted, not byte-identical).
+  `EventsLite`/`EventsBeforeLite` serve the transcript; blocks of an elided event carry
+  `elided: true`, and `GET /api/sessions/{id}/events/{seq}` renders the original.
+* `sessions.bytes_inline`, `bytes_blob` (compressed size per reference, so a shared blob
+  counts for each session that uses it) and `bytes_raw` (original size) are kept on insert.
+* **Older rows**: `storage_v = 0` marks sessions from before; a background pass (every 2 s
+  while there is work, 200 events per step, one short transaction each) elides their
+  events and counts their bytes, then sets `storage_v = 1`. Nothing rewrites the table at
+  start-up. Free pages are reused by SQLite; `VACUUM` offline returns them to the disk.
+* `ingest_files` (per machine and path: session, generation, counters, last line time,
+  tombstone), `ingest_keys(k BLOB(12) PRIMARY KEY, file_id) WITHOUT ROWID` with an index on
+  `file_id`, `ingest_status(machine_id, json)`, and indexes `sessions(claude_session_id)`
+  and `sessions(owner_sub, created_at)`.
+
+Measured with `TestSessionRecordSizes` (`go test -v -run TestSessionRecordSizes
+./internal/hub`): 4 synthetic sessions of 40 turns, 1038 lines, 12.59 MB of transcript
+(3148 KB per session; many Read and Bash results of 2–30 KB, ten source files read
+repeatedly, each output also in `toolUseResult`):
+
+| | inline events | blobs | database growth (after VACUUM) | per session |
+|---|---|---|---|---|
+| raw rows (the events table and `history_lines` before) | 12.59 MB | – | 13.08 MB | 3271 KB |
+| §34.6 | 0.82 MB | 159 blobs: 2.22 MB of strings in 0.52 MB (2.66 MB if not shared) | 1.76 MB | 439 KB |
+
+13.4 % of before. Two factors dominate and both depend on the assumptions: the synthetic
+code compresses about 4.3× (real code and logs typically 3–5×), and every tool output
+appears twice per line (assumption 9). Without sharing the blobs would be 2.66 MB, about
+a quarter of before in total. The M3 smoke's 544 MB of real transcripts made a 609 MB
+database (§14); expect roughly a sixth to a third of that, to be measured on real data.
+
+### 34.7 Deletion and retention
+
+Deleting a session (any origin) drops one reference per elided string of its events and
+deletes blobs that reach zero, inside `DeleteSession`'s transaction. For an external
+session its line keys go and its files become tombstones (`deleted_at`): a worker that
+re-sends the file stores none of the lines up to the deletion; lines written later start a
+new session. The transcript on the machine is never touched. `/api/me/storage` is the
+caller's figure; `GET /api/admin/storage` the hub's (database and WAL size, inline and blob
+bytes, per user and per machine, the legacy import, the storage pass's remaining sessions).
+Nothing expires by default; `[ingest] retention_days` deletes external sessions whose
+last line is older, hourly (audited as `ingest_retention`).
+
+### 34.8 Search and digests
+
+External sessions are found like others: by title in the sidebar (which also matches the
+machine of an external session), and through `GET /api/sessions/find` by origin, machine,
+project directory (exact or below), time range (sessions active in it) and text (title,
+cwd, machine, conversation id). They are digested under the §29.10 rules (idle, daily
+time, skip rule, budget, owner pays) unless `[records.digest] include_external_sessions =
+false`. Because `events.ts` is the line's own time, the digester's start-up baseline works
+unchanged, and each stored batch moves the session's `digested_seq` past every line older
+than `backfill_days` (3), so a backfill of years digests only the last days (as code sessions, so `include_code_sessions = false` leaves them out too); those are
+digested once idle.
+
+### 34.9 Config keys
+
+`worker.toml [ingest]`: `enabled` (true; false under `mado local`), `config_dirs` ([]),
+`mado_config_dirs` (true), `include` ([]), `exclude` ([]), `backfill_days` (0 =
+everything), `poll` ("10s", ≥ 1s), `batch_kb` (1024, 16–8192), `max_kb_per_sec` (4096;
+−1 unlimited), `state_file` (`$XDG_STATE_HOME/mado/ingest.json`). `hub.toml [ingest]`:
+`enabled` (true), `owners` (machine name → e-mail or sub), `retention_days` (0).
+`[records.digest] include_external_sessions` (true).
+
+### 34.10 Routes
+
+```
+GET  /api/sessions/{id}/events/{seq}   {"seq","blocks"}: one event in full
+GET  /api/sessions/{id}/events/{seq}/body?part=&offset=&limit=   {"seq","part","offset","total","text","more","next"}:
+                                       a page of one block's whole body, in characters (limit 50000 by default, ≤ 500000);
+                                       &download=1 sends all of it as text/plain, attachment, nosniff
+GET  /api/sessions/{id}/summary        {"id","title","origin":"mado"|"external","kind","model","machine","machine_id",
+                                        "cwd","claude_session_id","started_at","ended_at","state","events","bytes",
+                                        "resumed_from","resumed_by","digests":[record ids],"link":"/s/{id}",
+                                        "link_event":"/s/{id}?seq={seq}"}
+GET  /api/sessions/lookup?claude_session_id=   {"sessions":[summary]}, oldest first (mado, its resumes, continuations)
+GET  /api/sessions/find?origin=&machine=&cwd=&under=1&since=&until=&q=&limit=&before=
+                                       {"sessions":[summary without events/digests],"more","next"}, newest first
+GET  /api/me/storage                   {"sessions","external","inline","blob","raw"}
+GET  /api/machines/{name}/ingest       status, file counts, storage (admin or the machine's owner; others: their storage)
+POST /api/machines/{name}/ingest/rescan
+PUT  /api/admin/machines/{name}/owner  {"user": e-mail or sub, "" clears}
+GET  /api/admin/storage
+```
+
+Session routes cover the caller's own sessions only (404 otherwise). Session ids are the
+hub's stable ids; `/s/{id}?seq=N` opens the transcript at event N (the page holding it, its
+chunk opened). `GET /api/sessions` and the session view carry `origin`, `ended_at` and
+`bytes`. The transcript caps a block's collapsed body at 8 000 characters
+(`render.MaxDetail`); a block cut there carries `full: {part, chars, shown}` (`part` is the
+block's index in the event's render, the lengths in characters), and the body route renders
+the event again without the cap and serves that block's body. Elided previews carry no
+reference; the full render does, as does an inline event whose rendered body passes the cap.
+
+### 34.11 UI
+
+The sidebar marks a recorded session with a terminal icon and its machine, and has a
+"terminal" switch beside "digests"; "All sessions" (`/sessions`) is the filterable list
+with the user's storage. A recorded session shows "recorded" as its state, a notice instead
+of the composer, and its own details panel (origin, machine, cwd, model, start, last
+activity, conversation id, events, stored bytes, a link to the project's other sessions,
+Rename, Delete, the digest section). Previews of stored bodies have "Show full". A collapsed body past the cap shows how many of
+its characters are loaded, "Show more" (the next 50 000) and "Download full text";
+thinking shows its whole body. The
+machine's page (`/machines/{name}`, linked from the machine list and the panel) shows the
+ingestion state, files tracked, backlog, last sync, skipped and excluded files, errors, the
+hub's counts and the storage of its sessions, and for admins the owner form; the admin
+machine list ends with the storage summary.
+
+### 34.12 Limits and left out
+
+Subagent transcripts (assumption 1); attaching lines of a terminal continuation to the mado
+session itself (they become a linked external session); full-text search inside events
+(titles, directories, machines and ids only, as for other sessions); "Resume in mado" for a
+recorded session (the old `/history` page still offers it for imported files); moving the
+§14 import's rows into sessions (`history_files`/`history_lines` stay readable on
+`/history`; the new ingestion sends those transcripts again); inotify; per-file progress in
+the UI; deleting an external session's transcript on the machine.
+
+### 34.13 M32 notes (2026-12-01)
+
+Tests use synthetic transcripts only: `internal/transcripts` (append, a partial last line,
+truncation, a rewrite caught by the head hash and one caught by the tail hash, rotation, a
+failed batch and a restart from the state file without gap or duplicate, the state file
+lost, a slow hub with overlapping batches checked, batch bounds and the rate limit,
+include/exclude, the backfill horizon, deferral), `internal/worker` (config defaults,
+`mado local` off, the deferral rule), and `internal/hub/m32_test.go` (an external session
+and its metadata, resent batches, a custom title, read-only routes, malformed frames, the
+status frame; the mado-started rule with a live and an ended session and a terminal
+continuation; blob offload, previews, "Show full", rehydration, sharing, deletion with a
+shared blob, tombstones; find, summary, lookup, isolation from another user, a machine
+without owner and the admin setting one, storage figures; the background pass on rows of
+an older hub; digest eligibility and the backfill rule with the switch on and off; the
+worker engine end to end over the worker socket). The worker test rigs that run a daemon
+now set `[ingest] enabled = false` and a temporary `claude_home`.
+
+The UI was checked with headless Firefox over WebDriver against a scratch hub and worker
+whose `HOME`, state and Claude config dir were temporary directories filled by
+`TestWriteSyntheticConfigDir` (6 transcripts in 4 projects, one excluded): the list and its
+filters, an external session with previews, "Show full", a deep link, a line appended
+while the session was open appearing live, the machine page and the storage summary, and
+the phone layout.
+
+### 34.14 Relation to knowledge provenance (§33.8)
+
+§33's `kb_sessions` and `kb_events.session_id` hold the **hub session id** whenever the
+session exists on the hub: mado sessions and sessions recorded from terminals alike. A
+writer that knows only a Claude Code conversation id resolves it with
+`GET /api/sessions/lookup?claude_session_id=` and records the hub id of the session that did
+the work (a resume or continuation is its own hub session).
+
+The registry stays for sessions that are not on the hub (`source` `import` or `editor`, and
+rows whose hub session was deleted) and keeps what §34 does not carry, such as `provider`.
+For hub sessions its title and model are a cache; the summary route is authoritative.
+
+The knowledge UI (`/kb/sessions/{id}`, the provenance lists of a page) gets a session's
+title, model, origin, machine, cwd and times from `GET /api/sessions/{id}/summary`, and
+links to the transcript with `/s/{id}`, or `/s/{id}?seq=N` to open it at event N (the
+summary's `link` and `link_event`). A 404 (deleted, or not the caller's) falls back to the
+`kb_sessions` row without a link. The sessions that worked on a project come from
+`GET /api/sessions/find?cwd=&under=1`, next to `SessionsUnder` for those with page events.
+
+## 35. Hub tools for every session and Claude Code chats (M31, decided 2026-12-01)
+
+**Why.** Chat in mado is normally a Claude Code session from now on: it reads and writes
+the owner's knowledge (records now, pages and maps with §33) through hub-side tools, is
+recorded on the hub like every session, and runs on the Claude subscription or on a router
+profile with an open-weight model, all with one UI. Until M31 the hub's tools reached Claude
+Code only as a fixed short list (`web_search`, `fetch_url`) written in four places
+(`tools.CodeTools`, `approve.HubToolDef`, the hub's `onToolCall` filter, the worker's
+whitelist and `--allowedTools`), each call had 25 s on the hub and 30 s on the worker, and
+nothing went through the approval gate of §31. The hub's lightweight chat runner (§17.3)
+stays for background jobs (chat digests, the auto-mode classifier, the concierge) and as a
+selectable backend ("Light"), but is no longer the default for a new chat.
+
+### 35.1 One registry (`internal/hub/hubtools.go`)
+
+`toolProviders()` is the single list of hub tool sets. Each provider has a name, the
+*tool kinds* of session it is offered to (`chat` = the lightweight runner, `concierge`,
+`claude_chat`, `code`, `job` = a Claude Code digest job), optionally the profile kinds
+(`router`, `subscription`), a `knowledge` flag the session's scope consults (§35.6), a
+timeout class per tool, whether claude asks its own permission prompt first (`ask`), and
+the function that builds the set for a session (definitions and handler, the
+`chat.ToolSet` of §17.7). `toolsFor(toolCtx)` returns the session's list: every set whose
+provider applies, the definitions **sorted by name**, a name owned by the first set that
+defines it. Nothing in a definition depends on the turn or the time, so the bytes are the
+same on every turn of a session and across sessions of the same owner (prompt caching
+holds). The lightweight runner's turns take their tools from it (`chatTurn`), as does the
+relay for Claude Code sessions, and the session panel lists the same names.
+
+| provider | kinds | tools | class | knowledge |
+|---|---|---|---|---|
+| web | chat, claude_chat, code | `web_search` (fast), `fetch_url` (normal; asks in a code session, like WebFetch), `generate_image` (slow; the runner only) | | no |
+| concierge | concierge | the concierge's tools (§20.2) | slow | no |
+| inbox | chat, concierge, claude_chat | the inbox tools (§23.7); not with scope restricted | fast | yes |
+| records | chat, claude_chat, code | `record_*`, `propose_record_type` (§29.4), under the access labels (§33.19) | fast; propose normal | yes |
+| demo | chat, claude_chat | `demo_approval` when `[chat.tools.demo_approval] enabled` | normal | no |
+| vault | chat | `site_logins`, `site_login` (hidden without a browser, §32.6) | normal | no |
+| knowledge | chat, claude_chat, code | `knowledgeTools(c)`: the kb tools (§33.19) | normal | yes |
+| digest | job | the digest job's `propose_task` (§23.6) | fast | no |
+
+Code sessions had the web tools only (as since M8); since §33.19 they also get the records
+and knowledge tools, since project pages record the sessions that worked on them. Adding a hub tool is a hub-only
+change: a set and one provider entry.
+
+### 35.2 Frames and version skew
+
+* `start_session.tool_defs` (`[{name, description, input_schema, timeout_ms, ask}]`) is
+  the session's list. A hub since M31 always sends the field (`[]` for none), so a worker
+  tells "no tools" from an old hub; it also still sends the old `tools` names (only
+  `web_search`/`fetch_url` of a code session, `propose_task` of a job) for an old worker.
+* The worker validates the list as untrusted input (names `[a-z][a-z0-9_]{0,63}` without
+  `__` and not `approve`, JSON object schemas, at most 64 tools, 64 KiB each, 512 KiB in
+  all, timeouts 1 s..15 min), passes it to the shim in the spawn (`Spawn.HubTools`), and
+  starts the MCP server as `mado approve-tool --socket … --hub-tools`. Every tool without
+  `ask` gets `--allowedTools mcp__mado__<name>`: the hub's gate decides those, so claude
+  does not ask as well. The MCP config gives claude `timeout` = 15 min 30 s for the server,
+  because a refresh may add a slow tool.
+* The MCP server connects to the shim with role `tools`, gets the list (local frame
+  `tools`) and every replacement; it advertises `tools.listChanged` and sends
+  `notifications/tools/list_changed` after a change. A call of a tool not on the current
+  list is refused at once; a call waits the tool's timeout plus 15 s (`proto.ToolMargin`).
+* `session_tools {session_id, tool_defs}` (hub → worker) replaces a live session's list.
+  The hub sends it only to a worker with the capability `hub_tools` and only when the list's
+  hash differs from the one it last sent (`session_opts.tools_hash`): on a scope change and
+  on a reconnect (so a hub upgrade that adds a tool reaches running sessions).
+* `tool_result.event` is a transcript event the shim stores just before it answers the
+  call: the card of a call that waits for the owner (§35.4).
+* `user_message.content` / `echo` / `echo_note`: the content claude gets (attachments,
+  the date block), the content the transcript stores, and a note mark (§35.4).
+* Hello capabilities: `hub_tools` (all of the above), `chat` (`chat = true` in
+  `worker.toml`), `chat_subscription` (a login in the chats' config dir, §35.5).
+
+| hub | worker | behaviour |
+|---|---|---|
+| new | new | the hub's list, refreshes, classes, chats |
+| new | old | the worker reads `tools` and offers `web_search`/`fetch_url` with its built-in definitions and 30 s; the hub runs its calls with 25 s; no `session_tools` and no chats are sent to it (the chat start needs `chat` and `hub_tools`) |
+| old | new | no `tool_defs`: the worker maps the names to its legacy definitions (`approve.LegacyDefs`: 30 s, `web_search` without a prompt, `fetch_url` with one), as before M31 |
+| new | new worker, old shim | a shim from before M31 (a session started before the upgrade) ignores the `tools` frame and the card event; its list stays as it was |
+
+An unknown frame type is logged and skipped by both sides (as since M8).
+
+### 35.3 Timeouts
+
+Three classes: fast 30 s (lookups, searches, writes to the hub's database), normal 2 min
+(fetching pages, a run under a grant, whose handler has the §31 default of 2 min), slow
+10 min (long actions; the concierge). The hub runs a call within its class (the lightweight
+runner too, inside its own 4 minute backstop); the worker's MCP server waits the class plus
+15 s, so the hub's own error ("the tool took longer than 2m0s") is what claude reads. A
+tool that needs the owner's decision never blocks: the gate answers at once with the
+"pending the owner's decision" text of §31 and the card.
+
+A call whose connection goes away does not wait for that timeout. The shim remembers which
+daemon connections a call was queued for and answers it when the last of them closes; the
+daemon remembers which hub connection carried each call it forwarded and answers it when
+that connection ends (a drop, a hub restart, or a failed ping, noticed within 45 s); the
+hub cancels the calls of a worker connection that closed and sends nothing for them. The
+error says the connection was lost and the outcome is unknown (the tool may have run), so
+the model checks before trying again; a real answer after it is ignored and its card not
+stored. Still waiting for the timeout: a hub that never answers on a live connection (the
+protocol has no per-call acknowledgement), and a call cannot be carried across a
+reconnect (that would need call ids that outlive the connection and a result replay).
+
+### 35.4 Approvals in Claude Code sessions
+
+A hub-tool call from a Claude Code session goes through the same `approvalGate` as a
+lightweight turn (`relayToolCall`): the request row, the grant match (a call under a grant
+runs inside the call and returns its result), the audit rows and the push notification are
+the §31 ones. The card event (`system/mado_approval`, or a tool's own card such as the
+record type proposal) travels in `tool_result.event`; the shim stores it before claude's
+`tool_result`, so the card renders between the call and its result, as in a chat. The
+decision route, the state machine, expiry and grants are unchanged.
+
+The outcome: where the lightweight runner starts a new turn on its note, the hub sends the
+note to the session as a **user message** (the mechanism of a typed message) with
+`echo_note`, so claude answers it and the transcript shows it as a mado note (`mado_note`,
+rendered like the chat's). A quiet note (an expiry, a closer's quiet note, or any note while
+the owner is over budget on a router profile) is stored with `append_note` (§26.2) and claude
+does not see it; this differs from the lightweight chat, whose stored note is part of the
+next request. A note for a session whose machine is offline is queued
+(`session_notes_out`) and sent when the worker lists the session again. The "Reply ready"
+push of §31.9 is not sent for Claude Code sessions.
+
+Claude Code's own permission prompts (its tools, `AskUserQuestion`, mado auto of §18) stay
+on their path. One addition: a permission prompt for `mcp__mado__<tool>` that the session
+is offered without `ask` (a tool a refresh added after claude started, so not in
+`--allowedTools`) is allowed at once (`decided_by rule:hub-tool`); the hub's gate decides it
+when it runs.
+
+### 35.5 Claude Code chats
+
+A session of kind `claude_chat` is a worker session in every other respect (shim,
+transcript, usage from `result.modelUsage` with usage kind `claude_chat`, stop, Resume on
+the same machine with the same scope, the rate-limit auto-resume of §26). Created by
+`POST /api/sessions {"kind":"chat","backend":"claude","profile","main_model","scope"}` (or
+`"kind":"claude_chat"`); the call returns once the worker has started claude, so the first
+message can follow. The machine is `[chat.claude] machine` or the first online worker by
+name with `chat` and `hub_tools` (and `chat_subscription` for the subscription profile).
+
+What the worker runs (`buildChatSpawn`):
+
+* cwd `<chat_dir>/home/<key>`, `key` = 16 hex digits of SHA-256 over the owner's sub (no
+  name or e-mail on disk), created 0700. Not a project directory.
+* `CLAUDE_CONFIG_DIR=<chat_dir>/config/<profile>`: the chats' own Claude Code config, so the
+  machine's personal `~/.claude` (CLAUDE.md, memory, skills, settings, plugins, MCP
+  servers, transcripts) is not read, and chat transcripts are not shipped to the history page
+  (§14 scans `~/.claude` and `claude-*`). Plus `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` (no
+  CLAUDE.md from the directories above the cwd, such as `~/CLAUDE.md`) and
+  `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`.
+* `--tools ""` (no built-in tools: no files, shell, local web fetch, subagents, skills),
+  `--disable-slash-commands`, `--exclude-dynamic-system-prompt-sections` (cwd and machine
+  details go to the first message instead of the system prompt), `--strict-mcp-config` with
+  the mado server only, `--permission-mode default` (refused otherwise; nothing remains for
+  claude to ask about but its MCP tools, which are allowed), `--model`, and
+  `--append-system-prompt chat.ClaudeSystem`: a short, generic, byte-stable prompt (mado,
+  the user's language, Markdown, no local tools, the `<context>` block, ending the turn when
+  an action waits for the owner). No `--agents`, no guard hook, no role split.
+* Web: claude's own `WebSearch`/`WebFetch` are off on every profile; the hub's `web_search`
+  and `fetch_url` (§17.7, with the SSRF guard) are offered when configured, so both profile
+  kinds behave alike and nothing fetches from the worker's network.
+* A router profile gets the router env of §3.2 with the chat config dir.
+
+**The subscription login.** Claude Code keeps the login under `CLAUDE_CONFIG_DIR` (on Linux
+`.credentials.json`; on macOS a keychain item per config dir), so the chats' dir starts
+without one. The owner logs in once per machine:
+`CLAUDE_CONFIG_DIR=<chat_dir>/config/subscription claude` and `/login` (a second login of
+the same account; refresh tokens of the two logins rotate independently). Copying or
+linking `~/.claude/.credentials.json` is not supported: both copies would refresh the same
+token and one of them would end up logged out. The worker advertises `chat_subscription`
+only when that file exists (always on macOS, which it cannot check); router profiles need
+no login.
+
+**Messages.** `claudeChatSend` builds the content claude gets: a `<context>` text block with
+`chat.DateLine` (the date in the owner's zone) when the owner's date differs from the last
+one sent to this session (`session_opts.last_date`), then the attachments expanded as in the
+lightweight chat (§17.4: text files as `<document>` blocks, PDFs as extracted text, images
+as `image` blocks), then the text. The transcript stores `mado_file` blocks and the text,
+never the context or base64. At most 20 files and 12 MiB of content per message (the
+worker reads frames up to 16 MiB). The title is the first message, as in a chat.
+
+**Digests and search.** Chat digests (§29.10) treat `claude_chat` as a chat (always
+eligible, "a chat with the model …" in the prompt). Unrecorded sessions are never digested
+(§35.6).
+
+### 35.6 Scope
+
+`session_opts(session_id, scope, scope_detail, tools_hash, last_date)` with `scope`
+`normal` | `restricted` | `none` | `unrecorded` and `scope_detail` `{maps, record_types,
+paths}` (restricted only; ids, type names, absolute path prefixes without `..`; at most 100
+each). Chosen in the new-chat form for both backends, changed with `PATCH
+/api/sessions/{id} {"scope": {...}}` (audit `session_scope`), shown in `GET /api/sessions`
+and `GET /api/sessions/{id}` (`scope`, `backend`), and changeable in the panel.
+
+* `none` and `unrecorded`: providers with `knowledge` are not offered at all (records,
+  inbox, the knowledge tools); the model does not even see them.
+* `restricted`: the records tools see only the listed record types (`records.ChatTools`
+  `Restricted`/`Allowed`: other types are neither listed nor read nor written, a record of
+  another type is "not found", `propose_record_type` is not offered); the inbox is not
+  offered; the knowledge tools get the scope in `toolCtx` and must honour maps and path
+  prefixes.
+* `unrecorded`: as `none`, plus the digester skips the session (`eligible`, `candidates`,
+  `baseline`), and `Store.SessionUnrecorded` / `UnrecordedSessions(owner)` are the hook any
+  search across sessions uses to leave it out. The transcript stays until deleted. The UI
+  marks it in the transcript and the sidebar ("off record").
+
+A live Claude Code chat gets its new list at once (`session_tools`); a lightweight chat's
+next turn uses it.
+
+### 35.7 Start-up latency and a pre-warmed process (designed, not built)
+
+Measured with the fake CLI on the real hub, daemon, tmux, shim and MCP server
+(`TestClaudeChatThroughWorker`): create (tmux window, shim, claude, MCP server, the ack)
+about 110 ms, first message to the first assistant event about 55 ms. The harness is not the
+cost; the real CLI's own start (its runtime, the MCP handshake, the first API call) is, and
+must be measured on a real machine.
+
+Design for later: per (owner, profile, chat machine) keep at most one idle chat started
+ahead (a `claude_chat` row hidden from lists, `session_opts.prewarm = 1`, normal scope),
+replaced when used and stopped after 30 minutes idle or when the hub config changes. "New
+chat" with that profile adopts it: the row is unhidden and titled, the scope stored and the
+tool list refreshed (`session_tools`; the prompt and the definitions are the same bytes, so
+nothing else differs), and the first message sent; a new one is started in the background.
+Left out for now because an idle process per user holds a router token and a subscription
+session, a prewarm left over after a hub restart needs its own reconciliation, and Claude
+Code may contact the API at start, which costs nothing but should be confirmed first.
+
+### 35.8 UI
+
+The new-chat form has the backend (Claude Code preselected when `GET /api/me`
+`claude_chat.available`, else Light, with the reason), for Claude Code the profile and the
+main model, for Light the model and the system prompt, the scope (four choices; restricted
+lists the owner's record types as checkboxes and takes maps and folder prefixes), and the
+first message. A Claude Code chat takes files in the composer, shows "Claude Code · profile
+· model" where a chat shows its model picker, and its panel has backend, machine, profile,
+main model, hub tools, the scope with Change, the Models panel, limits, usage, attachments,
+grants, Stop and Resume. Approval cards render as in a chat.
+
+### 35.9 Config
+
+```toml
+[chat.claude]            # hub.toml
+# enabled = true         # Claude Code chats (they also need a worker with chat = true)
+# machine = ""           # pin the chats to one worker; "" = the first online chat worker
+# profile = "subscription"  # the form's default profile
+```
+
+```toml
+# worker.toml
+chat = true                              # run Claude Code chats here
+# chat_dir = "~/.local/state/mado/chat"  # home/<key> cwds and config/<profile> dirs (0700)
+```
+
+### 35.10 Left out
+
+* (Records and the knowledge tools reach coding sessions since §33.19.)
+* The pre-warmed process (§35.7).
+* Claude Code's `WebSearch` on the subscription; the hub's search is the one web search.
+* PDFs as native `document` blocks through Claude Code (sent as text); images go as
+  `image` blocks and a router model that cannot see them answers as it does.
+* Delivering a quiet note to claude later; the "Reply ready" push after a decision.
+* Per-tool timeouts in claude's own MCP config (one value per server).
+
+### 35.11 To check with the real CLI on a real machine
+
+The flags and variables were found in the bundle of Claude Code 2.1.332 (the installed
+version here, read with `strings`), not run; `mado print-argv --chat --cwd <chat_dir>`
+prints what the worker spawns.
+
+1. A subscription login inside `<chat_dir>/config/subscription` (`/login` with
+   `CLAUDE_CONFIG_DIR` set) works, chats run on it, and `~/.claude`, `~/.claude.json` and
+   the normal login are untouched (nothing new written there, the normal CLI still logged
+   in); on macOS the keychain item is separate.
+2. With `--tools ""` the `system/init` event lists only `mcp__mado__*` (no `Agent`,
+   `Skill`, `TodoWrite`, `WebSearch`, `WebFetch`, `Bash`); `--disable-slash-commands` turns
+   a typed `/model` into plain text.
+3. `--exclude-dynamic-system-prompt-sections` and `--disable-slash-commands` are accepted
+   by the worker's pinned version (an older CLI exits on an unknown option).
+4. `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` keeps a `~/CLAUDE.md` above the cwd out of the
+   context; `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` writes no memory files.
+5. An `image` block in a stream-json user message reaches the model (subscription; a router
+   profile with a vision model) and appears in the transcript JSONL.
+6. The `timeout` of the stdio server in `--mcp-config` lets a 10-minute call finish; what
+   `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` does to a long call.
+7. `notifications/tools/list_changed` makes claude refetch the list mid-session, and a tool
+   added that way is asked through the permission prompt tool (then allowed by the hub).
+8. A user message sent while a turn runs (an approval's note) is queued and answered after
+   the turn.
+9. `--resume` of a chat finds its transcript under the chat config dir and cwd.
+10. `result.modelUsage` and `rate_limit_event` of a subscription chat look as in a code
+    session.
+
+### 35.12 M31 notes (2026-12-01)
+
+Built: `internal/proto/hubtools.go` (definitions, `session_tools`, capabilities,
+`ChatSpec`), the MCP server's watched list and per-tool waits (`internal/approve`), the
+shim's tool list and card events, the worker's definitions, chat spawn and config, the
+hub's registry, relay, approval notes for Claude Code sessions, `claude_chat` sessions,
+`session_opts`, scopes in records and digests, and the UI. Tests: the registry per kind,
+profile and scope, byte stability, classes, frames old and new in both directions, a
+record tool and the full approval cycle (card, approve, note as a user message, a grant, a
+rejection, an expiry, a note waiting for an offline machine) from a Claude Code chat, scopes,
+digests, resume, uploads, and an end-to-end run through a real worker, tmux window, shim and
+MCP server with a fake claude (`TestClaudeChatThroughWorker`). UI checked in headless
+Firefox against a scratch hub and worker with the fake CLI (1440 px light and dark, 390 px):
+the form, a restricted scope, the card and its note turn, an image upload, the unrecorded
+marks, the phone sheet; no horizontal scroll, no page errors.

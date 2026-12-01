@@ -1,0 +1,34 @@
+name = "weight"
+title = "Weight"
+icon = "⚖️"
+description = "A body weight measurement."
+summary = '{kg} kg[ · {body_fat_pct} % fat][ · {note}]'
+
+[[fields]]
+key = "kg"
+label = "Weight"
+type = "number"
+unit = "kg"
+required = true
+min = 1
+max = 500
+
+[[fields]]
+key = "body_fat_pct"
+label = "Body fat"
+type = "number"
+unit = "%"
+min = 1
+max = 80
+
+[[fields]]
+key = "note"
+label = "Note"
+type = "text"
+
+[views]
+columns = ["kg", "body_fat_pct", "note"]
+
+[views.chart]
+fields = ["kg"]
+agg = "avg"

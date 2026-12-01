@@ -26,6 +26,7 @@ import (
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/router"
 	"github.com/kinginu/mado/internal/shim"
+	"github.com/kinginu/mado/internal/vault"
 )
 
 // Version is set by the main package.
@@ -40,15 +41,33 @@ type Daemon struct {
 
 	claudeVersion string
 
-	hubMu sync.Mutex
-	hub   *websocket.Conn
+	hubMu  sync.Mutex
+	hub    *websocket.Conn
+	hubGen uint64 // counts hub connections; a forwarded call remembers its own
 
-	history *historyShipper // nil unless claude_history
+	// calls are the hub tool calls forwarded and not yet answered (DESIGN §35).
+	callsMu sync.Mutex
+	calls   map[callKey]fwdCall
+
+	history *historyShipper // nil unless claude_history (and no [ingest])
+	ingest  *ingestRunner   // nil unless [ingest] is on (DESIGN §34)
+	vault   *vault.Broker   // nil unless vault_file is set and usable (DESIGN §32)
+	fillers *vault.Registry // the browsers; empty until the browser milestone supplies one
 
 	mu       sync.Mutex
 	sessions map[string]*session
 	starting map[string]bool // startSession in progress; discover keeps off
 }
+
+type callKey struct{ sessionID, callID string }
+
+type fwdCall struct {
+	s   *session
+	gen uint64
+}
+
+// ErrHubLost answers a hub tool call whose hub connection ended before its result.
+const ErrHubLost = "mado: the connection to the hub was lost during this call, so its outcome is unknown (the tool may or may not have run); check before trying again"
 
 type session struct {
 	id          string
@@ -79,11 +98,44 @@ func New(cfg *Config, log *slog.Logger) (*Daemon, error) {
 	}
 	d := &Daemon{cfg: cfg, log: log, token: strings.TrimSpace(string(b)),
 		tmux:     Tmux{Bin: cfg.TmuxBin, Socket: cfg.TmuxSocket, SystemdRun: UseScope(cfg.TmuxScope, os.Getenv, exec.LookPath), Log: log.Warn},
-		sessions: map[string]*session{}, starting: map[string]bool{}}
+		sessions: map[string]*session{}, starting: map[string]bool{}, calls: map[callKey]fwdCall{}}
 	if out, err := exec.Command(cfg.ClaudeBin, "--version").Output(); err == nil {
 		d.claudeVersion = strings.TrimSpace(string(out))
 	}
+	d.fillers = &vault.Registry{}
+	d.vault = newVault(cfg, d.fillers, log)
+	d.fillers.OnChange(d.sendVaultStatus)
 	return d, nil
+}
+
+// newVault starts the credential broker when vault_file is set; a file with a wider
+// mode, a bad entry or a missing bw turns the feature off with an error in the log.
+func newVault(cfg *Config, fillers *vault.Registry, log *slog.Logger) *vault.Broker {
+	if cfg.VaultFile == "" {
+		return nil
+	}
+	b, err := vault.New(VaultOptions(cfg, fillers, log))
+	if err != nil {
+		log.Error("vault feature off", "err", err)
+		return nil
+	}
+	log.Info("vault broker ready", "accounts", len(b.Accounts()))
+	return b
+}
+
+// VaultOptions are the broker options of a worker config (also for `mado vault`).
+func VaultOptions(cfg *Config, fillers *vault.Registry, log *slog.Logger) vault.Options {
+	return vault.Options{File: cfg.VaultFile, Dir: cfg.VaultDir, Bin: cfg.BWBin, Fillers: fillers,
+		ReleasesPerHour: cfg.VaultReleasesPerHour, Log: log}
+}
+
+// Fillers is the browser registry the browser milestone attaches to.
+func (d *Daemon) Fillers() *vault.Registry { return d.fillers }
+
+func (d *Daemon) sendVaultStatus() {
+	if d.vault != nil {
+		_ = d.send(&proto.VaultStatus{Users: d.vault.Users()})
+	}
 }
 
 func (d *Daemon) Run(ctx context.Context) error {
@@ -115,7 +167,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.log.Warn("router_listen uses a random port: router sessions break when the daemon restarts")
 	}
 
-	if d.cfg.ClaudeHistory {
+	if d.cfg.Ingest.On() {
+		d.ingest = newIngestRunner(d)
+		go d.ingest.run(ctx)
+		if d.cfg.ClaudeHistory {
+			d.log.Info("claude_history is superseded by [ingest]; the one-shot import is not run")
+		}
+	} else if d.cfg.ClaudeHistory {
 		d.history = newHistoryShipper(d)
 		go d.history.run(ctx)
 	}
@@ -177,11 +235,14 @@ func (d *Daemon) connectOnce(ctx context.Context) (up time.Duration, err error) 
 	c.SetReadLimit(16 << 20) // a digest's records arrive as one user_message (≤ 4 MiB of text)
 	d.hubMu.Lock()
 	d.hub = c
+	d.hubGen++
+	gen := d.hubGen
 	d.hubMu.Unlock()
 	defer func() {
 		d.hubMu.Lock()
 		d.hub = nil
 		d.hubMu.Unlock()
+		d.failCalls(func(f fwdCall) bool { return f.gen == gen }, ErrHubLost)
 	}()
 	d.log.Info("connected to hub", "url", d.cfg.HubURL)
 
@@ -190,15 +251,33 @@ func (d *Daemon) connectOnce(ctx context.Context) (up time.Duration, err error) 
 	if d.history != nil {
 		caps = append(caps, "history")
 	}
+	if d.ingest != nil {
+		caps = append(caps, proto.CapIngest)
+	}
 	jobDir := ""
 	if d.cfg.JobsReady(runtime.GOOS) {
 		caps, jobDir = append(caps, proto.CapJobs), d.cfg.JobDir
 	} else if d.cfg.Jobs {
 		d.log.Warn("jobs = true but no subscription login found; not offering jobs", "credentials", filepath.Join(d.cfg.ClaudeHome, ".credentials.json"))
 	}
+	if d.vault != nil {
+		caps = append(caps, proto.CapVault)
+	}
+	caps = append(caps, proto.CapHubTools) // DESIGN §35
+	if d.cfg.Chat {
+		caps = append(caps, proto.CapChat)
+		if d.cfg.ChatSubscriptionReady(runtime.GOOS) {
+			caps = append(caps, proto.CapChatSubscription)
+		}
+	}
 	if err := d.send(&proto.Hello{Machine: d.cfg.MachineName, Version: Version, ClaudeVersion: d.claudeVersion,
 		Capabilities: caps, Projects: ListProjects(d.cfg.ProjectRoots), Roots: d.cfg.ProjectRoots, JobDir: jobDir}); err != nil {
 		return 0, err
+	}
+	d.sendVaultStatus()
+	if d.ingest != nil {
+		d.ingest.hubReady.Store(false) // until this hub's ingest_rescan
+		d.ingest.sendStatus()
 	}
 	d.discover(ctx)
 	// The hub answers with profile refreshes, resyncs (from its own last contiguous
@@ -237,6 +316,12 @@ func (d *Daemon) connectOnce(ctx context.Context) (up time.Duration, err error) 
 			d.log.Warn("bad hub frame", "err", err)
 			continue
 		}
+		if m, ok := f.(*proto.ToolResult); ok {
+			// Before the read can fail: an answer read here is not failed as lost.
+			d.callsMu.Lock()
+			delete(d.calls, callKey{m.SessionID, m.CallID})
+			d.callsMu.Unlock()
+		}
 		go d.handleHub(ctx, f)
 	}
 }
@@ -254,6 +339,57 @@ func (d *Daemon) send(f proto.Frame) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	return d.hub.Write(ctx, websocket.MessageText, b)
+}
+
+// forwardCall sends a shim's tool call to the hub and remembers it under the current
+// hub connection, so the call fails at once if that connection ends first.
+func (d *Daemon) forwardCall(s *session, f *proto.ToolCall) error {
+	b, err := proto.Encode(f)
+	if err != nil {
+		return err
+	}
+	d.hubMu.Lock()
+	defer d.hubMu.Unlock()
+	if d.hub == nil {
+		return errors.New("hub not connected")
+	}
+	key := callKey{s.id, f.CallID}
+	d.callsMu.Lock()
+	if d.calls == nil {
+		d.calls = map[callKey]fwdCall{}
+	}
+	d.calls[key] = fwdCall{s: s, gen: d.hubGen}
+	d.callsMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := d.hub.Write(ctx, websocket.MessageText, b); err != nil {
+		d.callsMu.Lock()
+		delete(d.calls, key)
+		d.callsMu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// failCalls answers the forwarded calls that match with an error; text empty only
+// forgets them (their shim is gone).
+func (d *Daemon) failCalls(match func(fwdCall) bool, text string) {
+	d.callsMu.Lock()
+	var lost []callKey
+	var to []*session
+	for k, f := range d.calls {
+		if match(f) {
+			delete(d.calls, k)
+			lost, to = append(lost, k), append(to, f.s)
+		}
+	}
+	d.callsMu.Unlock()
+	if text == "" {
+		return
+	}
+	for i, k := range lost {
+		_ = to[i].lc.Write(proto.Local{T: proto.LToolResult, CallID: k.callID, Text: text, IsError: true})
+	}
 }
 
 func (d *Daemon) ack(ref string, err error) {
@@ -297,7 +433,19 @@ func (d *Daemon) handleHub(ctx context.Context, f proto.Frame) {
 		}
 		d.ack(ref, d.startSession(ctx, m))
 	case *proto.UserMessage:
-		d.ack(ref, d.toShim(m.SessionID, proto.Local{T: proto.LUserMessage, Text: m.Text, Note: m.Note, Message: m.NoteText}))
+		d.ack(ref, d.toShim(m.SessionID, proto.Local{T: proto.LUserMessage, Text: m.Text, Note: m.Note, Message: m.NoteText,
+			Content: m.Content, Echo: m.Echo, EchoNote: m.EchoNote}))
+	case *proto.SessionTools:
+		// DESIGN §35: the hub's refreshed list; the shim tells the MCP server.
+		err := proto.ValidateToolDefs(m.Tools)
+		if err == nil {
+			tools := m.Tools
+			if tools == nil {
+				tools = []proto.ToolDef{}
+			}
+			err = d.toShim(m.SessionID, proto.Local{T: proto.LTools, Tools: tools})
+		}
+		d.ack(ref, err)
 	case *proto.SetPermissionMode:
 		// DESIGN §25.3: the shim answers with mode_result; without a shim we answer.
 		err := errors.New("permission mode " + m.Mode + " is not allowed")
@@ -323,7 +471,13 @@ func (d *Daemon) handleHub(ctx context.Context, f proto.Frame) {
 		d.ack(ref, d.toShim(m.SessionID, proto.Local{T: proto.LApprovalResponse, RequestID: m.RequestID, Decision: m.Decision, Message: m.Message,
 			UpdatedInput: m.UpdatedInput}))
 	case *proto.ToolResult:
-		if err := d.toShim(m.SessionID, proto.Local{T: proto.LToolResult, CallID: m.CallID, Text: m.Content, IsError: m.IsError}); err != nil {
+		// Forgotten in the read loop; a late answer to a failed call goes on and the
+		// shim ignores it.
+		ev := m.Event
+		if len(ev) > 0 && (ev[0] != '{' || !json.Valid(ev) || len(ev) > 256<<10) {
+			ev = nil
+		}
+		if err := d.toShim(m.SessionID, proto.Local{T: proto.LToolResult, CallID: m.CallID, Text: m.Content, IsError: m.IsError, Raw: ev}); err != nil {
 			d.log.Info("tool result for a session without a shim", "session", m.SessionID)
 		}
 	case *proto.ListSessions:
@@ -339,12 +493,23 @@ func (d *Daemon) handleHub(ctx context.Context, f proto.Frame) {
 		if d.history != nil {
 			d.history.poke()
 		}
+	case *proto.IngestAck:
+		if d.ingest != nil {
+			d.ingest.onAck(m)
+		}
+	case *proto.IngestRescan:
+		if d.ingest != nil {
+			d.ingest.hubReady.Store(true)
+			d.ingest.poke()
+		}
 	case *proto.FSInspect:
 		_ = d.send(d.fsInspect(ctx, m))
 	case *proto.FSPrepare:
 		_ = d.send(d.fsPrepare(ctx, m))
 	case *proto.FSRead:
 		_ = d.send(d.fsRead(m))
+	case *proto.VaultList, *proto.VaultPrepare, *proto.VaultFill:
+		_ = d.send(d.vaultFrame(ctx, f))
 	case *proto.GC:
 		if ids := CollectSpools(d.cfg.SpoolDir, m.SessionIDs, d.live, d.cfg.Retention(), time.Now()); len(ids) > 0 {
 			d.log.Info("spools collected", "sessions", len(ids))
@@ -352,6 +517,23 @@ func (d *Daemon) handleHub(ctx context.Context, f proto.Frame) {
 	default:
 		d.ack(ref, fmt.Errorf("unexpected frame %s", proto.HeaderOf(f).T))
 	}
+}
+
+// vaultFrame answers a broker frame; without the feature every one is not_configured.
+func (d *Daemon) vaultFrame(ctx context.Context, f proto.Frame) *proto.VaultResult {
+	if d.vault == nil {
+		var id string
+		switch m := f.(type) {
+		case *proto.VaultList:
+			id = m.RequestID
+		case *proto.VaultPrepare:
+			id = m.RequestID
+		case *proto.VaultFill:
+			id = m.RequestID
+		}
+		return &proto.VaultResult{RequestID: id, Code: proto.VaultNotConfigured}
+	}
+	return d.vault.Handle(ctx, f)
 }
 
 func (d *Daemon) toShim(id string, m proto.Local) error {
@@ -425,6 +607,9 @@ func (d *Daemon) startSession(ctx context.Context, m *proto.StartSession) error 
 		ClaudeConfigBase: d.cfg.ClaudeConfigBase}
 	if d.cfg.Jobs {
 		params.JobDir = d.cfg.JobDir
+	}
+	if d.cfg.Chat {
+		params.ChatDir = d.cfg.ChatDir
 	}
 	var token string
 	if m.Profile.Kind == proto.KindRouter {
@@ -548,6 +733,7 @@ func (d *Daemon) relay(ctx context.Context, s *session) {
 		d.mu.Lock()
 		delete(d.sessions, s.id)
 		d.mu.Unlock()
+		d.failCalls(func(f fwdCall) bool { return f.s == s }, "") // the shim fails them itself
 		if s.routerToken != "" {
 			d.router.Unregister(s.routerToken)
 		}
@@ -594,7 +780,7 @@ func (d *Daemon) relay(ctx context.Context, s *session) {
 			if len(args) == 0 || !json.Valid(args) {
 				args = json.RawMessage("{}")
 			}
-			if err := d.send(&proto.ToolCall{SessionID: s.id, CallID: m.CallID, Name: m.ToolName, Args: args}); err != nil {
+			if err := d.forwardCall(s, &proto.ToolCall{SessionID: s.id, CallID: m.CallID, Name: m.ToolName, Args: args}); err != nil {
 				_ = s.lc.Write(proto.Local{T: proto.LToolResult, CallID: m.CallID, Text: "mado: the hub is not connected", IsError: true})
 			}
 		}

@@ -59,7 +59,8 @@ func (s *Store) EventsDownFrom(sessionID string, seq int64, n int) ([]StoredEven
 	if err != nil {
 		return nil, err
 	}
-	return scanEvents(rows)
+	evs, err := scanEvents(rows)
+	return s.rehydrateAll(evs), err
 }
 
 // EchoesAfter returns the user's own messages (the shim's "mado":"echo" events) after
@@ -69,5 +70,6 @@ func (s *Store) EchoesAfter(sessionID string, seq int64) ([]StoredEvent, error) 
 	if err != nil {
 		return nil, err
 	}
-	return scanEvents(rows)
+	evs, err := scanEvents(rows)
+	return s.rehydrateAll(evs), err
 }

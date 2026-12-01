@@ -7,6 +7,7 @@ import { api, get } from "../api.js";
 import { toast } from "../components/toast.js";
 import { Page } from "./page.js";
 import { fmtTime } from "../util.js";
+import { StorageSummary } from "./machine.js";
 
 export function MachinesView({ app }) {
   const [ms, setMs] = useState(null);
@@ -41,7 +42,7 @@ export function MachinesView({ app }) {
       : html`<div class="table-wrap"><table class="data users">
       <thead><tr><th>machine</th><th>status</th><th>last seen</th><th>version</th><th></th></tr></thead>
       <tbody>${ms.map((m) => html`<tr key=${m.id}>
-        <td class="u-main"><strong>${m.name}</strong></td>
+        <td class="u-main"><a href=${"/machines/" + encodeURIComponent(m.name)}><strong>${m.name}</strong></a></td>
         <td data-label="status">${m.online ? html`<span class="pill ok">online</span>` : html`<span class="pill">offline</span>`}</td>
         <td data-label="last seen">${fmtTime(m.last_seen) || html`<span class="muted">never</span>`}</td>
         <td data-label="version">${m.version || html`<span class="muted">-</span>`}${m.claude_version && html` <span class="muted small">claude ${m.claude_version}</span>`}</td>
@@ -49,5 +50,6 @@ export function MachinesView({ app }) {
           onClick=${() => remove(m)}>Remove</button>`}</td>
       </tr>`)}</tbody>
     </table></div>`}
+    <${StorageSummary} />
   <//>`;
 }

@@ -116,7 +116,12 @@ type shim struct {
 	exitErr   string
 	daemons   map[*daemonConn]bool
 	pending   map[string]*pendingApproval
-	calls     map[string]*proto.LineConn // tool calls waiting for the hub (M8)
+	calls     map[string]*toolCall // tool calls waiting for the hub (M8)
+	// hubTools are the session's hub tools and toolWatch the MCP servers following
+	// them (M31, DESIGN §35).
+	hubTools  []proto.ToolDef
+	toolWatch map[*proto.LineConn]bool
+	toolMu    sync.Mutex // orders the lists each MCP server gets
 	stdin     io.WriteCloser
 	proc      *os.Process
 	started   bool
@@ -131,10 +136,18 @@ type shim struct {
 
 type daemonConn struct {
 	lc     *proto.LineConn
+	conn   net.Conn
 	hold   bool        // control frames only, until a replay
 	cursor int64       // last seq sent
 	ctrl   []ctrlFrame // queued state / approval frames
 	reset  chan int64
+}
+
+// close ends the connection, so serveDaemon's read returns and drops it.
+func (d *daemonConn) close() {
+	if d.conn != nil {
+		d.conn.Close()
+	}
 }
 
 // ctrlFrame is sent after every event up to and including seq "after".
@@ -142,6 +155,16 @@ type ctrlFrame struct {
 	f     proto.Local
 	after int64
 }
+
+// toolCall is a hub tool call waiting for its answer; to are the daemon connections
+// it was queued for, and the call fails when the last of them goes away.
+type toolCall struct {
+	lc *proto.LineConn
+	to map[*daemonConn]bool
+}
+
+// ErrDaemonLost answers a tool call whose daemon connection closed before its result.
+const ErrDaemonLost = "mado: the connection to the worker daemon was lost during this call, so its outcome is unknown (the tool may or may not have run); check before trying again"
 
 type pendingApproval struct {
 	req proto.Local
@@ -186,7 +209,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	sockPath, spoolPath := SockPath(cfg.RuntimeDir, cfg.SessionID), SpoolPath(cfg.SpoolDir, cfg.SessionID)
 	s := &shim{cfg: cfg, log: cfg.Log, changed: make(chan struct{}), state: proto.StateStarting, base: cfg.SeqBase,
-		claudeSID: cfg.ResumeID, daemons: map[*daemonConn]bool{}, pending: map[string]*pendingApproval{}, calls: map[string]*proto.LineConn{}, exited: make(chan struct{}),
+		claudeSID: cfg.ResumeID, daemons: map[*daemonConn]bool{}, pending: map[string]*pendingApproval{}, calls: map[string]*toolCall{}, exited: make(chan struct{}), toolWatch: map[*proto.LineConn]bool{},
 		controls: map[string]chan controlResponse{}}
 	if err := s.loadSpool(spoolPath); err != nil {
 		return err
@@ -427,16 +450,18 @@ func (s *shim) handle(c net.Conn) {
 	}
 	switch hello.Role {
 	case "daemon":
-		s.serveDaemon(lc, hello.FromSeq, hello.Hold)
+		s.serveDaemon(c, lc, hello.FromSeq, hello.Hold)
 	case "approver":
 		s.serveApprover(lc)
 	case "tool":
 		s.serveTool(lc)
+	case "tools":
+		s.serveToolWatch(lc)
 	}
 }
 
-func (s *shim) serveDaemon(lc *proto.LineConn, fromSeq int64, hold bool) {
-	d := &daemonConn{lc: lc, cursor: fromSeq, hold: hold, reset: make(chan int64, 1)}
+func (s *shim) serveDaemon(c net.Conn, lc *proto.LineConn, fromSeq int64, hold bool) {
+	d := &daemonConn{lc: lc, conn: c, cursor: fromSeq, hold: hold, reset: make(chan int64, 1)}
 	s.mu.Lock()
 	s.daemons[d] = true
 	d.ctrl = append(d.ctrl, ctrlFrame{s.stateFrameLocked(), 0})
@@ -445,11 +470,7 @@ func (s *shim) serveDaemon(lc *proto.LineConn, fromSeq int64, hold bool) {
 	}
 	s.notifyLocked()
 	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		delete(s.daemons, d)
-		s.mu.Unlock()
-	}()
+	defer s.dropDaemon(d)
 	done := make(chan struct{})
 	defer close(done)
 	go s.pump(d, done)
@@ -472,7 +493,9 @@ func (s *shim) serveDaemon(lc *proto.LineConn, fromSeq int64, hold bool) {
 			if m.Note != "" {
 				s.appendEvent(noteEvent(m.Note, m.Message))
 			}
-			s.sendUser(m.Text)
+			s.sendUserMessage(m)
+		case proto.LTools:
+			s.setHubTools(m.Tools)
 		case proto.LNote:
 			if m.Note != "" {
 				s.appendEvent(noteEvent(m.Note, m.Text))
@@ -506,11 +529,35 @@ func (s *shim) serveDaemon(lc *proto.LineConn, fromSeq int64, hold bool) {
 	}
 }
 
+// dropDaemon forgets a closed daemon connection and fails the tool calls only it
+// was carrying: their answers can no longer arrive.
+func (s *shim) dropDaemon(d *daemonConn) {
+	s.mu.Lock()
+	delete(s.daemons, d)
+	var lost []*toolCall
+	var ids []string
+	for id, c := range s.calls {
+		if !c.to[d] {
+			continue
+		}
+		delete(c.to, d)
+		if len(c.to) == 0 {
+			delete(s.calls, id)
+			lost, ids = append(lost, c), append(ids, id)
+		}
+	}
+	s.mu.Unlock()
+	for i, c := range lost {
+		_ = c.lc.Write(proto.Local{T: proto.LToolResult, CallID: ids[i], Text: ErrDaemonLost, IsError: true})
+	}
+}
+
 // pump streams spool entries after d.cursor, then live ones, interleaving control
 // frames at the position they were raised.
 func (s *shim) pump(d *daemonConn, done <-chan struct{}) {
 	sendEvent := func(e SpoolEntry) bool {
 		if err := d.lc.Write(proto.Local{T: proto.LEvent, Seq: e.Seq, Raw: e.Raw}); err != nil {
+			d.close()
 			return false
 		}
 		s.mu.Lock()
@@ -545,6 +592,7 @@ func (s *shim) pump(d *daemonConn, done <-chan struct{}) {
 				batch = batch[:len(batch)-1]
 			}
 			if err := d.lc.Write(c.f); err != nil {
+				d.close() // frames after this one are lost: end the connection
 				return
 			}
 		}
@@ -596,7 +644,7 @@ func (s *shim) serveApprover(lc *proto.LineConn) {
 
 // serveTool relays one hub tool call from the mado MCP server to the daemon and
 // waits for the answer; the MCP server enforces the timeout. Calls are not kept
-// for a daemon that attaches later: they are short, and the caller times out.
+// for a daemon that attaches later: one whose daemon connections all close fails.
 func (s *shim) serveTool(lc *proto.LineConn) {
 	var req proto.Local
 	if err := lc.Read(&req); err != nil || req.T != proto.LToolCall || req.CallID == "" {
@@ -608,7 +656,11 @@ func (s *shim) serveTool(lc *proto.LineConn) {
 		_ = lc.Write(proto.Local{T: proto.LToolResult, CallID: req.CallID, Text: "mado: the worker daemon is not connected", IsError: true})
 		return
 	}
-	s.calls[req.CallID] = lc
+	c := &toolCall{lc: lc, to: map[*daemonConn]bool{}}
+	for d := range s.daemons {
+		c.to[d] = true
+	}
+	s.calls[req.CallID] = c
 	s.enqueueLocked(proto.Local{T: proto.LToolCall, CallID: req.CallID, ToolName: req.ToolName, Input: req.Input})
 	s.mu.Unlock()
 	var sink proto.Local
@@ -621,9 +673,15 @@ func (s *shim) serveTool(lc *proto.LineConn) {
 
 func (s *shim) answerTool(m proto.Local) {
 	s.mu.Lock()
-	lc := s.calls[m.CallID]
+	var lc *proto.LineConn
+	if c := s.calls[m.CallID]; c != nil {
+		lc = c.lc
+	}
 	delete(s.calls, m.CallID)
 	s.mu.Unlock()
+	if lc != nil && len(m.Raw) > 0 && m.Raw[0] == '{' && json.Valid(m.Raw) {
+		s.appendEvent(append(json.RawMessage(nil), m.Raw...)) // the call's card, before its result
+	}
 	if lc != nil {
 		_ = lc.Write(proto.Local{T: proto.LToolResult, CallID: m.CallID, Text: m.Text, IsError: m.IsError})
 	}
@@ -669,6 +727,9 @@ func (s *shim) start(sp *proto.Spawn) error {
 			return fmt.Errorf("persist router token: %w", err)
 		}
 	}
+	s.mu.Lock()
+	s.hubTools = sp.HubTools // before claude starts its MCP server
+	s.mu.Unlock()
 	cmd := exec.Command(sp.ClaudeBin, args...)
 	cmd.Dir = sp.CWD
 	cmd.Env = childEnv(os.Environ(), sp.Env)
@@ -777,9 +838,17 @@ func childEnv(base []string, add map[string]string) []string {
 	return out
 }
 
-func (s *shim) sendUser(text string) {
-	msg := map[string]any{"type": "user", "message": map[string]any{"role": "user",
-		"content": []any{map[string]any{"type": "text", "text": text}}}}
+func (s *shim) sendUser(text string) { s.sendUserMessage(proto.Local{Text: text}) }
+
+// sendUserMessage writes one user message to claude and stores its echo. Content
+// (M31) replaces the text block for claude, Echo the stored content, and EchoNote
+// stores the message as a mado note claude did see (DESIGN §35).
+func (s *shim) sendUserMessage(m proto.Local) {
+	var content any = []any{map[string]any{"type": "text", "text": m.Text}}
+	if isJSONArray(m.Content) {
+		content = m.Content
+	}
+	msg := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": content}}
 	line, _ := json.Marshal(msg)
 	s.mu.Lock()
 	w, closed := s.stdin, s.stdinDone
@@ -788,11 +857,67 @@ func (s *shim) sendUser(text string) {
 		s.appendEvent(localEvent("mado_error", "message", "claude is not running; message dropped"))
 		return
 	}
-	echo := map[string]any{"type": "user", "mado": "echo", "message": msg["message"]}
+	echoContent := content
+	if isJSONArray(m.Echo) {
+		echoContent = m.Echo
+	}
+	echo := map[string]any{"type": "user", "mado": "echo", "message": map[string]any{"role": "user", "content": echoContent}}
+	if m.EchoNote != "" {
+		echo["mado_note"] = m.EchoNote
+	}
 	eb, _ := json.Marshal(echo)
 	s.appendEvent(eb)
 	if err := s.writeStdin(w, line); err != nil {
 		s.appendEvent(localEvent("mado_error", "message", "write to claude failed: "+err.Error()))
+	}
+}
+
+func isJSONArray(b json.RawMessage) bool {
+	t := strings.TrimSpace(string(b))
+	return strings.HasPrefix(t, "[") && json.Valid(b)
+}
+
+// setHubTools replaces the session's hub tools and tells every MCP server following them.
+func (s *shim) setHubTools(defs []proto.ToolDef) {
+	s.toolMu.Lock()
+	defer s.toolMu.Unlock()
+	s.mu.Lock()
+	s.hubTools = defs
+	var ws []*proto.LineConn
+	for lc := range s.toolWatch {
+		ws = append(ws, lc)
+	}
+	s.mu.Unlock()
+	if defs == nil {
+		defs = []proto.ToolDef{}
+	}
+	for _, lc := range ws {
+		_ = lc.Write(proto.Local{T: proto.LTools, Tools: defs})
+	}
+}
+
+// serveToolWatch gives an MCP server the session's hub tools and every later change.
+func (s *shim) serveToolWatch(lc *proto.LineConn) {
+	s.toolMu.Lock()
+	s.mu.Lock()
+	s.toolWatch[lc] = true
+	defs := s.hubTools
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.toolWatch, lc)
+		s.mu.Unlock()
+	}()
+	if defs == nil {
+		defs = []proto.ToolDef{}
+	}
+	err := lc.Write(proto.Local{T: proto.LTools, Tools: defs})
+	s.toolMu.Unlock()
+	if err != nil {
+		return
+	}
+	var sink proto.Local
+	for lc.Read(&sink) == nil {
 	}
 }
 

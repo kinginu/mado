@@ -21,9 +21,9 @@ import (
 
 	"github.com/kinginu/mado/internal/chat"
 	"github.com/kinginu/mado/internal/files"
-	"github.com/kinginu/mado/internal/inbox"
 	"github.com/kinginu/mado/internal/policy"
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/records"
 	"github.com/kinginu/mado/internal/tools"
 	"github.com/kinginu/mado/internal/usage"
 )
@@ -72,9 +72,17 @@ type Hub struct {
 	stop, done    chan struct{}      // housekeeping
 	planState                        // running concierge plans (DESIGN §20)
 	inbox         *inboxState        // nil: [inbox] off (DESIGN §23)
+	records       *records.Store     // nil: [records] off (DESIGN §29)
+	kb            *kbState           // the knowledge base (DESIGN §33)
+	loc           *locState          // nil: [location] off (DESIGN §30)
+	digests       *chatDigester      // nil: chat digests off (DESIGN §29.10)
 	jobs          jobState           // running digest jobs (DESIGN §23.6)
 	modes         modeWaiters        // set_permission_mode requests (DESIGN §25.3)
 	rl            *rateLimits        // rate-limit auto-resume (DESIGN §26)
+	approvalState                    // chat tool approval handlers (DESIGN §31)
+	push          *pushState         // nil: [push] off (DESIGN §31.9)
+	vaultState                       // credential broker requests in flight (DESIGN §32)
+	rec           *sessionRecord     // transcript ingestion and the storage pass (DESIGN §34)
 
 	mu      sync.Mutex
 	workers map[string]*workerConn // machine id -> connection
@@ -92,6 +100,8 @@ type workerConn struct {
 	// From hello, guarded by Hub.mu: the capabilities and the project roots.
 	caps, roots []string
 	jobDir      string // with capability jobs: the cwd of job sessions (DESIGN §23.6)
+	// From vault_status, guarded by Hub.mu: the mado users with an agent account there.
+	vaultUsers []proto.VaultUser
 }
 
 func (w *workerConn) send(ctx context.Context, f proto.Frame) error {
@@ -168,6 +178,9 @@ func New(cfg *Config, store *Store, secrets *Secrets, opt Options) (*Hub, error)
 	if err := h.setupChat(); err != nil {
 		return nil, err
 	}
+	if err := h.store.setupSessionOpts(); err != nil { // DESIGN §35; the digester reads it
+		return nil, err
+	}
 	if err := h.setupAuto(); err != nil {
 		return nil, err
 	}
@@ -175,6 +188,28 @@ func New(cfg *Config, store *Store, secrets *Secrets, opt Options) (*Hub, error)
 		return nil, err
 	}
 	if err := h.setupInbox(); err != nil {
+		return nil, err
+	}
+	if err := h.setupRecords(); err != nil {
+		return nil, err
+	}
+	if err := h.setupLocation(); err != nil {
+		return nil, err
+	}
+	h.setupKB() // DESIGN §33
+	if err := h.setupChatDigest(); err != nil {
+		return nil, err
+	}
+	if err := h.setupApprovals(); err != nil {
+		return nil, err
+	}
+	if err := h.setupPush(); err != nil {
+		return nil, err
+	}
+	if err := h.setupVault(); err != nil {
+		return nil, err
+	}
+	if err := h.setupSessionRecord(); err != nil {
 		return nil, err
 	}
 	h.startHousekeeping()
@@ -192,6 +227,7 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("POST /enroll", h.handleEnroll)
 	mux.HandleFunc("GET /ws/worker", h.handleWorkerWS)
 	h.uiRoutes(mux)
+	h.appRoutes(mux)
 	mux.HandleFunc("GET /s/{id}/events", h.requireUser(h.handleSSE))
 	h.apiRoutes(mux)
 	return securityHeaders(mux)
@@ -200,7 +236,7 @@ func (h *Hub) Handler() http.Handler {
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hd := w.Header()
-		hd.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		hd.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		hd.Set("X-Content-Type-Options", "nosniff")
 		hd.Set("Referrer-Policy", "same-origin")
 		hd.Set("X-Frame-Options", "DENY")
@@ -323,8 +359,11 @@ func (h *Hub) handleWorkerFrame(ctx context.Context, wc *workerConn, f proto.Fra
 			jobDir = m.JobDir
 		}
 		h.mu.Lock()
-		wc.caps, wc.roots, wc.jobDir = m.Capabilities, roots, jobDir
+		wc.caps, wc.roots, wc.jobDir, wc.vaultUsers = m.Capabilities, roots, jobDir, nil
 		h.mu.Unlock()
+		if slices.Contains(m.Capabilities, proto.CapIngest) && h.cfg.Ingest.on() {
+			_ = wc.send(ctx, &proto.IngestRescan{}) // DESIGN §34.3: the worker may send
+		}
 		if slices.Contains(m.Capabilities, "history") {
 			if states, err := h.store.HistoryStates(wc.machineID); err == nil {
 				_ = wc.send(ctx, &proto.HistoryOffsets{Files: states})
@@ -332,6 +371,12 @@ func (h *Hub) handleWorkerFrame(ctx context.Context, wc *workerConn, f proto.Fra
 		}
 	case *proto.HistorySession:
 		h.onHistory(ctx, wc, m)
+	case *proto.IngestBatch:
+		go h.onIngestBatch(ctx, wc, m)
+	case *proto.IngestStatus:
+		if err := h.store.PutIngestStatus(wc.machineID, m); err != nil {
+			h.log.Warn("ingest status", "err", err)
+		}
 	case *proto.Sessions:
 		h.store.TouchMachine(wc.machineID)
 		h.reconcile(ctx, wc, m)
@@ -371,13 +416,13 @@ func (h *Hub) handleWorkerFrame(ctx context.Context, wc *workerConn, f proto.Fra
 		if !h.ownsSession(wc.machineID, m.SessionID) || m.CallID == "" || len(m.CallID) > 64 {
 			return
 		}
-		if m.Name == inbox.ToolProposeTask {
-			go h.onJobToolCall(ctx, wc, m)
-			return
-		}
-		go h.onToolCall(ctx, wc, m)
+		go h.relayToolCall(ctx, wc, m) // DESIGN §35
 	case *proto.FSResult:
 		h.onFSResult(wc, m)
+	case *proto.VaultStatus:
+		h.onVaultStatus(wc, m)
+	case *proto.VaultResult:
+		h.onVaultResult(wc, m)
 	case *proto.ModeResult:
 		h.onModeResult(wc, m)
 	case *proto.Ack:
@@ -401,32 +446,9 @@ func (h *Hub) handleWorkerFrame(ctx context.Context, wc *workerConn, f proto.Fra
 	}
 }
 
-// codeToolTimeout leaves the worker's 30 s wait room for the answer to travel.
+// codeToolTimeout leaves the worker's 30 s wait room for the answer to travel (an
+// old worker's wait; hub tools have their own classes since M31, DESIGN §35).
 const codeToolTimeout = 25 * time.Second
-
-// onToolCall runs a web tool for a code session (DESIGN §17.12). Only the tools the
-// hub offers code sessions are run; searches cost no tokens, so no budget applies.
-func (h *Hub) onToolCall(ctx context.Context, wc *workerConn, m *proto.ToolCall) {
-	res := &proto.ToolResult{SessionID: m.SessionID, CallID: m.CallID}
-	if !slices.Contains(h.tools.CodeNames(), m.Name) {
-		res.Content, res.IsError = "mado: the tool "+m.Name+" is not enabled on this hub", true
-	} else {
-		tctx, cancel := context.WithTimeout(ctx, codeToolTimeout)
-		out, err := h.tools.Run(tctx, m.Name, m.Args)
-		cancel()
-		switch {
-		case err == nil:
-			res.Content = out.Text
-		case errors.As(err, new(tools.Error)):
-			res.Content, res.IsError = "Error: "+err.Error(), true
-		default:
-			res.Content, res.IsError = "Error: the tool failed or took too long", true
-		}
-	}
-	if err := wc.send(ctx, res); err != nil {
-		h.log.Warn("tool result not delivered", "session", m.SessionID, "err", err)
-	}
-}
 
 func approvalRule(tool string, input json.RawMessage) string {
 	if tool == "Bash" {
@@ -462,6 +484,14 @@ func (h *Hub) onApprovalRequest(ctx context.Context, wc *workerConn, m *proto.Ap
 		a.State = "pending"
 		h.publishApproval(m.SessionID, a)
 		return
+	}
+	// A hub tool claude asks about (one a refresh added after its start): the hub's own
+	// gate decides it when it runs, so claude's prompt is answered at once (DESIGN §35).
+	if err == nil && h.hubToolAllowed(s, m.ToolName) {
+		if ok, _ := h.store.DecideApproval(m.SessionID, m.RequestID, proto.DecisionAllow, "rule:hub-tool"); ok {
+			_ = wc.send(ctx, &proto.ApprovalResponse{SessionID: m.SessionID, RequestID: m.RequestID, Decision: proto.DecisionAllow})
+			return
+		}
 	}
 	if h.store.HasSessionRule(m.SessionID, approvalRule(m.ToolName, m.Input)) {
 		decided := false
@@ -556,6 +586,8 @@ func (h *Hub) reconcile(ctx context.Context, wc *workerConn, m *proto.Sessions) 
 					MainModel: s.MainModel, Refresh: true})
 			}
 			_ = wc.send(ctx, &proto.Resync{SessionID: s.ID, FromSeq: h.store.ContiguousSeq(s.ID)})
+			h.refreshSessionTools(ctx, s) // DESIGN §35
+			h.flushNotesOut(ctx, s)
 			continue
 		}
 		// starting without a claude id: a new session the worker is still bringing up.
@@ -612,10 +644,11 @@ func (h *Hub) resume(ctx context.Context, wc *workerConn, s *Session) {
 	}
 	h.store.ExpireApprovals(s.ID) // the claude that asked is gone
 	mode := claudeMode(s, prof)
+	defs, names := h.startToolDefs(s)
 	frame := &proto.StartSession{Header: proto.Header{ID: proto.NewID()}, SessionID: s.ID, CWD: s.CWD,
 		Profile: h.resolveProfile(*prof), MainModel: s.MainModel, PermissionMode: mode,
 		ResumeClaudeSessionID: s.ClaudeSessionID, SeqBase: h.store.MaxSeq(s.ID), FromSeq: h.store.ContiguousSeq(s.ID),
-		Tools: h.tools.CodeNames()}
+		Tools: names, ToolDefs: defs, Chat: h.chatSpec(s, defs)}
 	h.mu.Lock()
 	h.starts[frame.ID] = s.ID
 	h.mu.Unlock()

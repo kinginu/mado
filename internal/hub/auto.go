@@ -136,7 +136,7 @@ func (h *Hub) autoView(s *Session) map[string]any {
 		"classifier": h.store.Setting(SettingClassifier).Value}
 }
 
-// ruleAllowAll names the decision of a profile with auto_allow_all (DESIGN §29).
+// ruleAllowAll names the decision of a profile with auto_allow_all (DESIGN §18.7).
 const (
 	ruleAllowAll   = "allow-all"
 	reasonAllowAll = "the profile allows every request (auto_allow_all)"

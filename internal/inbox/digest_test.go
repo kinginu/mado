@@ -98,17 +98,22 @@ func TestDigestInputBatching(t *testing.T) {
 	}
 }
 
-func waitDigest(t *testing.T, s *Store, owner string, id int64) *Digest {
+// waitDigest waits for the run goroutine to return, not for the stored state: the row
+// is final before the audit and the release of the running flag.
+func waitDigest(t *testing.T, d *Digester, owner string, id int64) *Digest {
 	t.Helper()
-	for i := 0; i < 400; i++ {
-		dg, err := s.DigestByID(owner, id)
-		if err == nil && dg.State != DigestRunning {
-			return dg
-		}
-		time.Sleep(5 * time.Millisecond)
+	finished := make(chan struct{})
+	go func() { d.wg.Wait(); close(finished) }()
+	select {
+	case <-finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("digest did not finish")
 	}
-	t.Fatal("digest did not finish")
-	return nil
+	dg, err := d.Store.DigestByID(owner, id)
+	if err != nil || dg.State == DigestRunning {
+		t.Fatalf("digest %d after its run: %+v %v", id, dg, err)
+	}
+	return dg
 }
 
 func TestDigestSuccessFailureAndTasks(t *testing.T) {
@@ -127,7 +132,7 @@ func TestDigestSuccessFailureAndTasks(t *testing.T) {
 		t.Fatalf("second digest: %v", err)
 	}
 	close(ex.gate)
-	got := waitDigest(t, s, "u1", dg.ID)
+	got := waitDigest(t, d, "u1", dg.ID)
 	if got.State != DigestDone || got.Text != ex.text || got.ItemCount != 3 || got.SessionID != fmt.Sprintf("sess-%d", dg.ID) ||
 		got.Cost != 0.5 || got.Executor != "chat" || got.Model != "m" {
 		t.Fatalf("digest %+v", got)
@@ -160,7 +165,7 @@ func TestDigestSuccessFailureAndTasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got = waitDigest(t, s, "u1", dg2.ID)
+	got = waitDigest(t, d, "u1", dg2.ID)
 	if got.State != DigestFailed || !strings.Contains(got.Error, "upstream 500") {
 		t.Fatalf("failed digest %+v", got)
 	}
@@ -169,8 +174,11 @@ func TestDigestSuccessFailureAndTasks(t *testing.T) {
 	}
 	// Empty text counts as a failure.
 	d.Executor = &fakeExec{name: "chat", text: "  "}
-	dg3, _ := d.Start("u1", nil, "api")
-	if got = waitDigest(t, s, "u1", dg3.ID); got.State != DigestFailed {
+	dg3, err := d.Start("u1", nil, "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got = waitDigest(t, d, "u1", dg3.ID); got.State != DigestFailed {
 		t.Fatalf("empty text: %+v", got)
 	}
 	// Another owner's digest is not visible.

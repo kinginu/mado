@@ -21,6 +21,8 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
   const ta = useRef(null);
   const fileInput = useRef(null);
   const isChat = s.kind === "chat";
+  const cc = s.kind === "claude_chat"; // a Claude Code chat takes files too (DESIGN §35)
+  const takesFiles = isChat || cc;
 
   useEffect(() => { setText(""); setFiles([]); if (ta.current) ta.current.focus(); }, [s.id]);
   useEffect(() => {
@@ -28,7 +30,7 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
   }, [dropFiles]);
 
   const addFiles = (/** @type {File[]} */ list) => {
-    if (!isChat) { toast("code sessions take no attachments"); return; }
+    if (!takesFiles) { toast("code sessions take no attachments"); return; }
     for (const f of list) {
       const local = nextLocal++;
       setFiles((xs) => [...xs, { local, name: f.name || "pasted", size: f.size }]);
@@ -64,7 +66,7 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
     setSending(true);
     try {
       const body = { text: value };
-      if (isChat) body.file_ids = fs.map((f) => f.id);
+      if (takesFiles) body.file_ids = fs.map((f) => f.id);
       const r = await api("POST", `/api/sessions/${s.id}/send`, body);
       setText("");
       setFiles([]);
@@ -89,13 +91,13 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
   };
   const onPaste = (e) => {
     const fs = e.clipboardData && e.clipboardData.files;
-    if (fs && fs.length && isChat) {
+    if (fs && fs.length && takesFiles) {
       e.preventDefault();
       addFiles([...fs]);
     }
   };
   const rows = Math.min(10, Math.max(1, text.split("\n").length));
-  const placeholder = s.concierge ? "What do you want to start?" : isChat ? "Message mado, or /new plan"
+  const placeholder = s.concierge ? "What do you want to start?" : isChat || cc ? "Message mado, or /new plan"
     : 'Message, or /new <machine> "<project>" [profile] [mode], or /new plan';
 
   return html`<form class="composer" onSubmit=${(e) => { e.preventDefault(); send(); }}>
@@ -105,7 +107,7 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
     <textarea ref=${ta} rows=${rows} value=${text} placeholder=${placeholder} aria-label="Message"
       onInput=${(e) => setText(e.currentTarget.value)} onKeyDown=${onKeyDown} onPaste=${onPaste}></textarea>
     <div class="c-bar">
-      ${isChat && html`<button type="button" class="icon-btn" aria-label="Attach files" title="Attach files"
+      ${takesFiles && html`<button type="button" class="icon-btn" aria-label="Attach files" title="Attach files"
           onClick=${() => fileInput.current && fileInput.current.click()}><${IconClip} /></button>
         <input ref=${fileInput} type="file" multiple class="hidden-input"
           onChange=${(e) => { addFiles([...e.currentTarget.files]); e.currentTarget.value = ""; }} />`}
@@ -114,6 +116,7 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
             ${chatModels.map((m) => html`<option key=${m.name} value=${m.name}>${m.label || m.name}</option>`)}
             ${!chatModels.some((m) => m.name === s.model) && html`<option value=${s.model}>${s.model}</option>`}
           </select>`
+        : cc ? html`<span class="picker static" title="Claude Code chat: profile and main model">Claude Code · ${s.profile} · ${s.main_model}</span>`
         : html`<span class="picker static" title="Permission mode (change it in the details panel)">${permissionLabel(s)}</span>`}
       <span class="spacer"></span>
       ${running && html`<button type="button" class="icon-btn stop" aria-label="Interrupt (Esc)" title="Interrupt (Esc)" onClick=${onInterrupt}><${IconStop} /></button>`}

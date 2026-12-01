@@ -5,13 +5,36 @@ token_file = "~/.config/mado/machine.token"   # from `mado enroll`
 project_roots = ["~/work", "~/src"]
 claude_bin = "~/.local/bin/claude"
 tmux_socket = "mado"
+# tmux_bin = "/usr/bin/tmux"            # default /usr/bin/tmux, else tmux on PATH, else Homebrew's
+# shim_bin = ""                         # the mado binary tmux runs as the shim; default this executable
 router_listen = "127.0.0.1:8742"      # default; fixed so claude children survive a daemon restart
 # runtime_dir = "/run/user/1000/mado"   # default $XDG_RUNTIME_DIR/mado
 # claude_config_base = "~/.mado"        # CLAUDE_CONFIG_DIR = <base>/claude-<profile> for router profiles
 # spool_dir = "~/.local/state/mado/spool"   # spools + router token files; on disk so they survive a reboot
 # tmux_scope = "auto"                   # auto (systemd-run scope when run by systemd) | always | never
 # spool_retention = "168h"              # spools/token files of sessions the hub reports dead are deleted after this
-# claude_history = false                # ship ~/.claude/projects/*/*.jsonl to the hub, read-only (admins see /history)
-# claude_home = "~/.claude"             # default Claude Code config dir scanned for history
+# claude_home = "~/.claude"             # the user's Claude Code config dir (transcripts, subscription login)
+# claude_history = false                # old one-shot import (admins' /history); superseded by [ingest]
 # jobs = false                          # true: run inbox digest jobs on this machine's subscription login (DESIGN §23.6)
 # job_dir = "~/.local/state/mado/jobs"  # cwd of job sessions (default $XDG_STATE_HOME/mado/jobs), created at start
+# vault_file = "~/.config/mado/vault.toml"   # credential broker for the browser VM (DESIGN §32); mode 0600
+# bw_bin = "bw"                             # the Bitwarden CLI (default: bw on PATH)
+# vault_dir = "~/.local/state/mado/vault"   # per-account bw data, listing caches, release log (0700)
+# vault_releases_per_hour = 10              # sign-ins per mado user
+# chat = false                              # true: run Claude Code chats here (DESIGN §35); log in once with
+#                                           # CLAUDE_CONFIG_DIR=<chat_dir>/config/subscription claude for the subscription
+# chat_dir = "~/.local/state/mado/chat"     # per-user chat cwds (home/<key>) and isolated config dirs (config/<profile>)
+
+# Every Claude Code transcript on this machine, including sessions started in a terminal,
+# shipped continuously to the hub (DESIGN §34). On by default; the values are the defaults.
+# [ingest]
+# enabled = true
+# config_dirs = []                      # more Claude config dirs besides claude_home, e.g. ["~/.claude-work"]; not chat_dir
+# mado_config_dirs = true               # also <claude_config_base>/claude-* (mado's sessions are not stored twice)
+# include = []                          # only these projects (a directory covers everything below; or a glob)
+# exclude = []                          # never these, e.g. ["~/work/secret"]
+# backfill_days = 0                     # first run: 0 = everything, N = files modified in the last N days
+# poll = "10s"
+# batch_kb = 1024                       # one batch; the next waits for the hub's acknowledgement
+# max_kb_per_sec = 4096                 # -1 = unlimited
+# state_file = "~/.local/state/mado/ingest.json"   # offsets and file identities

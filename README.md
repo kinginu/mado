@@ -16,6 +16,8 @@ One binary, `mado`:
 | `mado worker` | each machine | systemd user service: hub connection, `tmux -L mado`, shim discovery, loopback model router |
 | `mado shim --session ID` | inside tmux | owns one `claude -p` stream-json child, spool, unix socket, readable log |
 | `mado approve-tool --socket S [--tools …]` | spawned by claude | MCP server for `--permission-prompt-tool mcp__mado__approve`, and the hub's `web_search`/`fetch_url` |
+| `mado vault check [--account N]` | the browser VM | checks the credential broker's Bitwarden setup without printing secrets, refreshes its list of logins |
+| `mado vault log` | the browser VM | the worker's own log of credential releases |
 | `mado session-models <spool>` | anywhere | models, turns, Agent calls and tokens of one session |
 | `mado guard-tool --enforce M` | spawned by claude | PreToolUse hook: denies the main model's edit tools (roles.enforce) |
 | `mado print-argv --profile P --cwd D` | anywhere | prints the claude argv and env the worker would spawn (debugging) |
@@ -161,7 +163,8 @@ web app:
   (subscription sessions), the Models panel and pending approvals, plus "New session here"; for chat sessions the model, the enabled tools, tokens
   and cost this session and this month, and the attachments (generated images included). Rename, Interrupt, Stop (code) and Delete
   (chat always; code once stopped).
-* **New session** (`/new`): a Chat tab (model, optional system prompt and first message) and
+* **New session** (`/new`): a Chat tab (the backend, Claude Code or Light, its profile or
+  model, the knowledge scope and an optional first message; see "Chats on Claude Code") and
   a Code tab (machine, project from the machine's list, profile, main model, permission mode).
 
 * **Usage** (`/usage`): tokens (input, cache read and write, output) and cost of a UTC
@@ -176,6 +179,60 @@ web app:
 
 Light and dark follow the system setting.
 
+## Knowledge views
+
+The knowledge views (DESIGN §33.18), labelled in Japanese like the pages:
+
+* **知識** (`/kb`): search over headings and text (optionally under one folder), 続きから
+  読む, the folder tree of pages with unread counts, the maps with their understanding
+  tallies, links to the reading list and the aggregation view, a sessions × pages table,
+  and on a desktop 新しいページ (a type's skeleton, opened in the source editor).
+* **A page** (`/kb/pages/{id}`): the page drawn from its checked HTML by an allow-list
+  renderer, TeX as MathML (vendored KaTeX), widgets in the hub's sandboxed widget host
+  (`/kb/widget-host`: no network, no storage, no access to the app), record embeds, the map
+  chips, mini-maps and the generated 関連 block from the maps, the outline, the 履歴
+  timeline (linking to a session's transcript when the hub has it) and 更新 marks.
+  Sections are marked read automatically when read through (or by hand), changed sections
+  show 更新あり, bookmarks and the reading position are kept, marks set offline are sent
+  later, and a change made elsewhere shows "このページは別の場所で更新された". 想起モード
+  (also `?recall=1`) hides everything but the headings and the map position, then asks
+  「説明できた？」. "AI が読む形" shows the reader view in the parts a model reads. On a
+  desktop a double click corrects a paragraph in place, "ソース" edits one section's HTML
+  with the hub's checker running as you type, 版の履歴 compares versions, restores a
+  section or brings back a deleted one, the ページ menu sets the AI label (通常, 要承認,
+  AI 不可), moves or deletes the page, and 出典 lists, uploads and deletes attachments.
+* **読む順** (`/kb/reading`): unread sections in map order, pages in progress, bookmarks.
+* **A session** (`/kb/sessions/{id}`): what it created, edited, read or discussed, and a
+  link to its transcript when it is a session of this hub.
+* **A map** (`/kb/maps/{id}`, DESIGN §33.15): the sheet drawn from the hub's grid, the
+  colour showing understanding (subject maps) or each node's status (project maps:
+  verified, refuted, done, in progress). A node opens its page section beside the map (a
+  bottom sheet on a phone) where understanding or status is set; `?focus={item}` links to
+  a node. On a phone the map opens whole, then offers region chips; a double tap zooms
+  to a block, 現在地 returns to the last node. On a desktop 編集 changes the structure
+  (the hub reports what moved), freezes the layout, compares new editions with their
+  cost before adoption, and previews and decides an AI's structure proposals.
+* **対応表** (`/kb/links`): items × maps × pages, tallies per map and the colour report.
+* **モデルに渡すもの** (`/kb/access`, sidebar "AI access"): what models may read. Labels
+  on record types and map branches, the provider rules matrix, and the list of what models
+  read, with the session, model and provider.
+
+* **オフライン** (`/kb/offline`, DESIGN §33.22): reading without the hub, for the phone.
+  Every page opened is kept on the device; 「この端末に保存」 on a map, a folder or a page
+  (and 「この会話を端末に保存」 on a session) keeps it and what it shows in sync while the
+  app is open (at start, on reconnect, every 10 minutes, 今すぐ同期), fetching only what
+  changed. Offline the knowledge views, the reading list, mini-maps, 関連, math, widgets,
+  record tables as last synced and pinned transcripts open from the store with
+  「オフライン · 12/01 18:20 に同期」; read marks, bookmarks, understanding and recall
+  work and are sent later; search looks through the pages on the device. The view shows
+  the pins, storage against the budget (100 MB by default, least recently used first),
+  the last sync, unsent marks, 「この端末に残さない」 exclusions, whether the browser keeps
+  the data persistently, and 「この端末のデータを消す」. The app also starts without the
+  hub (a VPN that is off is not a logout) and opens the knowledge home.
+
+Read marks and the offline store are kept in the browser per user. Logging out deletes
+them, after offering to send unsent marks (or asking before discarding them offline).
+
 ## Tools
 
 `[chat.tools]` in `hub.toml` enables tools on the hub (see `deploy/hub.toml.example`):
@@ -189,13 +246,98 @@ Light and dark follow the system setting.
   the chat; the model only hears that it was shown. Its token counts are priced through
   `[[prices]]`.
 
-Chat sessions offer every enabled tool (at most `max_tool_rounds` rounds per message).
+Chat sessions offer every enabled tool (at most `max_tool_rounds` rounds per message; a
+tool set may raise it for its own turns, `[concierge] max_tool_rounds` sets the
+concierge's). At the limit the turn ends with a notice, and the model gets one more call
+without tools to say what is done and what is left.
 Code sessions get `web_search` and `fetch_url` as `mcp__mado__web_search` and
 `mcp__mado__fetch_url`: the worker's MCP server relays each call to the hub, which runs it
 (keys and backends never reach the worker); `web_search` needs no approval, `fetch_url`
 asks like `WebFetch`. `fetch_url` and SearXNG refuse loopback, private, CGNAT (the
 tailnet), link-local and ULA addresses, checked on every connection and redirect, unless
 `allow_private = true` (`[chat.tools]` for fetch, `[chat.tools.search]` for SearXNG).
+
+### Approvals and notifications
+
+Some chat tools act only after you approve (DESIGN §31): the reply says nothing has run
+yet and a card shows what the tool wants to do, how risky it is (payment, credential,
+irreversible or other), and Approve and Reject. Approve once, or, where the tool allows it,
+for the rest of the chat or for a time, so later calls of the same tool for the same
+target run without asking; payments and credential releases are always approved one at
+a time. Reject takes an optional reason the assistant reads. After your decision the
+assistant is told the outcome and replies. **Approvals** in the sidebar lists what waits
+in all your chats; the details panel of a chat lists what runs without asking, with
+Revoke. A request expires after its time (an hour by default) and then never runs.
+The record type proposals use the same mechanism.
+
+**Notifications.** Under Settings, *Turn on notifications on this device* subscribes the
+browser to Web Push: you get "Approval needed" with the chat's title (never the action,
+amounts or links), and "Reply ready" when the assistant has answered after your
+decision while the chat is not open. On an iPhone, add mado to the Home Screen first
+(Safari, Share → Add to Home Screen), open it from there, then turn notifications on;
+iOS asks for permission only from a tap. *Send test notification* checks the device;
+devices the push service reports gone are removed by themselves.
+
+```toml
+[push]
+enabled = true                     # default
+subject = "https://mado.example"   # the VAPID contact; default base_url
+```
+
+`[chat.tools.demo_approval] enabled = true` adds `demo_approval`, a harmless tool that
+writes a line into a scratch table after approval, for trying the card.
+
+### Signing in to sites (credential broker)
+
+For the browser the assistant drives on a VM (a later milestone), a worker there can type
+logins from Bitwarden into the page without the assistant or the hub ever seeing a
+password (DESIGN §32). The assistant gets `site_logins` (references: a ref, the login's
+name, its sites, whether it has a one-time code) and `site_login(ref)`, which shows a
+**Credential** card: the login, a masked username, the exact site it will be typed into
+and the machine. Each sign-in is approved on its own (never "for this chat"), the card
+expires after 5 minutes, and the worker checks again right before typing that the page
+is still on that site. Both tools appear only while that worker is online with a browser
+attached for you, so until the browser milestone they stay hidden.
+
+Setup, per person: a separate Bitwarden account for the agent, a collection in your
+organization shared with it ("Can view") holding only the logins it may use, and its API
+key (web vault → Settings → Security → Keys). One-time codes need Premium on the agent
+account or a paid organization plan. On the VM, install the Bitwarden CLI (`bw`), copy
+`deploy/vault.toml.example` to `~/.config/mado/vault.toml`, fill it in, `chmod 600` it, add
+`vault_file = "~/.config/mado/vault.toml"` to `worker.toml`, run `mado vault check` and
+restart the worker. Revoke by removing the item from the collection or rotating the agent's
+API key. `mado vault check` again refreshes the list after you add logins (every sign-in
+refreshes it too). `[vault] enabled = false` in `hub.toml` turns the tools off hub-wide;
+`releases_per_hour` (default 10) limits sign-ins per person.
+
+## Chats on Claude Code
+
+A new chat runs on Claude Code by default (DESIGN §35): `claude -p` on a worker, on the
+subscription or on a router profile, with no files, shell or other local tools, only the
+hub's tools (records, inbox, web search and fetch, the approval-gated tools) through the
+mado MCP server. The transcript, usage, stop and Resume, the usage-limit auto-resume and the
+chat digests work as for any session. "Light" in the form is the hub's own chat runner,
+which starts at once and takes a system prompt.
+
+Set up a chat worker:
+
+1. In `worker.toml`: `chat = true` (optional `chat_dir`, default
+   `~/.local/state/mado/chat`). Restart the worker.
+2. For the subscription: log Claude Code in once in the chats' own config dir,
+   `CLAUDE_CONFIG_DIR=~/.local/state/mado/chat/config/subscription claude`, then `/login`.
+   It is a second login of your account; your normal `~/.claude` (CLAUDE.md, memory, skills,
+   settings) never reaches a chat. Router profiles need no login.
+3. Optional in `hub.toml`: `[chat.claude] machine = "box"` to pin chats to one worker,
+   `profile` for the form's default.
+
+Each chat has a **knowledge scope**, chosen in the form and changeable in the details
+panel: *Normal*; *Restricted* to some record types, maps and page folders; *None* (no
+knowledge tools); *Unrecorded* (as None, never summarised into
+a digest and never found from other chats; marked "off record"). An action that needs your
+approval shows the same card as in a Light chat, and your decision goes back to Claude Code as
+a message it answers.
+
+`mado print-argv --chat --cwd <chat_dir>` prints what the worker runs for a chat.
 
 ## Inbox
 
@@ -389,6 +531,147 @@ for review requests, mentions, assignments and threads where someone waits for y
 accept it under Tasks. mado never polls faster than GitHub's `X-Poll-Interval`; when the
 rate limit runs out the account backs off and the error names the reset time.
 
+## Records
+
+Records are a life log in the hub database (DESIGN §29): weights, meals, workouts, chat
+digests and any type you add. Chat sessions get `record_types`, `record_add`,
+`record_query`, `record_update`, `record_delete` and `propose_record_type`, so the model
+writes what you tell it ("72.4 kg this morning") and answers from the log instead of
+guessing; you correct values in the UI and every change is kept as a revision. A new type
+the model proposes is shown as a card and becomes usable when you approve it. On by
+default; times are read in your time zone (`PATCH /api/me {"timezone": "Asia/Tokyo"}`),
+else the hub default:
+
+```toml
+[records]
+enabled = true                 # default
+timezone = "Asia/Tokyo"        # users without their own zone; default UTC
+```
+
+Built-in types are TOML files in `internal/records/builtin/`; a type of your own is the same
+definition as JSON (`POST /api/record-types`). The API is listed in DESIGN §29.6.
+
+In the browser: **Today** in the sidebar opens the day page (tap a record to correct it,
+Add for a new one, History for who changed what), **Records** lists the types, each with a
+table and a chart, and your own types as JSON. Set your time zone under Settings. On an
+iPhone, open mado in Safari and use Share → Add to Home Screen: it starts as a standalone
+app. The service worker only caches the app's static files, never your data.
+
+**Chat digests** (DESIGN §29.10). With `[records.digest] model` set, every chat (and code)
+session leaves a `chat_digest` record per day of activity: a title, a summary, decisions,
+facts, tasks, people and projects, in the language of the conversation. A session is
+digested once it has been quiet for `idle` (30 minutes), and at `daily_at` (03:00 in your
+zone) whatever is still pending; a day that grows later is digested again in place, unless
+you edited its record, which then stays as you left it. The model sees your and the
+assistant's text and the names of the tools that ran, never tool inputs or outputs; very
+short sessions ("hi") get no call and no record. Digests appear on the day page (with a link
+to the session), are found by `record_query` ("what did we decide about X last week?"),
+and cost the session owner (usage kind `chat_digest`; skipped until the next day when the
+budget is used up). **Summarise now** in a session's details panel
+(`POST /api/sessions/{id}/digest`) digests it at once; the panel also lists the days it
+has digests for (`GET /api/sessions/{id}/digests`), and Settings shows what is pending and
+the last error (`GET /api/records/digest-status`).
+
+```toml
+[records.digest]
+model = "glm-5.3-flash"        # a [[chat.models]] name; omit = no digests
+idle = "30m"
+daily_at = "03:00"
+```
+
+## Knowledge pages
+
+Pages in the knowledge base (DESIGN §33) are HTML in the fixed vocabulary of
+`docs/page-vocabulary.md`: an `article` of `section`s with stable ids and roles (概要,
+要点, 定義, …), checked on every save and kept as versions. The checker refuses anything
+outside the vocabulary with a code, a line and a column (`POST /api/kb/check` validates
+without saving), so stored pages are safe to show; widgets run only in a sandboxed frame.
+Page types are TOML files in `internal/kb/pagetypes/` (`concept`, `comparison`,
+`procedure`, `project`, `note`); a new type is a new file. Create a page from a type's
+skeleton (`POST /api/kb/pages {"id", "path", "type", "title"}`), edit it section by section
+(`PATCH` with the versions you read; a stale version answers 409 with the current ones),
+replace it whole (`PUT`), or fix a typo in place
+(`POST /api/kb/pages/{id}/sections/{sid}/text {"version", "old", "new"}`). Your own edits
+and reviews count as read; a model's edits show up as unread. Versions, a per-section diff,
+the provenance of every change, PDF and image attachments, record embeds and search
+(Japanese two-character terms included) are under `/api/kb/…` (DESIGN §33.11, §33.16).
+Models read pages as light text (`GET /api/kb/pages/{id}/reader`).
+
+## Knowledge tools for models
+
+Chats (Claude Code and Light) and coding sessions get the knowledge tools (DESIGN §33.19):
+`kb_outline` (the compact outline of your maps, the cheap entry point), `kb_map`, `kb_read`,
+`kb_search`, `kb_page_create`, `kb_patch` (section edits guarded by versions), `kb_item`,
+`kb_propose` (map structure changes, which wait for your approval), `kb_status` (a node's
+status on a project map, after a result it was told about), `kb_more` and
+`kb_guide` (the page vocabulary for writers), plus the record tools. Every result is at
+most 16 KB; longer ones continue with `kb_more`. What a model may read is decided by the
+hub, never by the prompt, in this order: the session's scope, the label (**通常** normal,
+**要承認** ask: the read becomes an approval card, once or for the session; **AI 不可**
+never: absent for every model), then the rules per model provider (`anthropic`,
+`anthropic-api`, `chat:<model>`, `router:<profile>/<upstream>`), which only tighten. Stays,
+trips, weight, meals and workouts start as ask. Everything a model reads is recorded with
+its session, model and provider (`/kb/access`, `GET /api/kb/access/audit`). A model's edits
+show as unread to you until you read them.
+
+## Knowledge maps
+
+A map is a flat sheet of items laid out on a row grid (DESIGN §33.6, §33.17). Create one
+from an outline in one call (`POST /api/kb/maps` with `outline`), change it while it is a
+draft (it is laid out afresh each time), then freeze it (`POST /api/kb/maps/{id}/freeze`):
+from then on new items only push their later siblings down one row inside their block, and
+a region that runs out extends outward and is flagged. Propose an edition
+(`POST …/editions {kind: conservative|grow-only, arrangement?}`), compare it with the
+current layout and its stability metrics, then adopt or discard it. A model's structure
+changes arrive as approval cards. `mado hub kb-fixtures` loads the sample maps laid out,
+grown and frozen (DESIGN §33.17).
+
+In the map view (see Knowledge views) arrow keys walk siblings, parent and child, Enter
+opens the side view and the search box centres a node; 編集 (desktops) adds, renames,
+moves (drag onto a node, or onto its upper or lower edge), reorders and removes nodes and
+sets group kinds, axes and cross-links. 「新しい地図…」 in the ⋯ menu creates a map from an
+indented outline (`日本語 / English {id} [手順]`).
+
+## Importing notes into the knowledge base
+
+An Obsidian vault or a LaTeX lecture-notes book (the `lnotes` class) becomes knowledge
+pages by mechanical conversion; every page passes the page checker, its versions are
+authored by `import`, and its sections start unread (DESIGN §33.20).
+
+```
+mado hub kb-import vault ~/Notes --user <sub> --prefix メモ --mapping rules.toml --dry-run
+mado hub kb-import vault ~/Notes --user <sub> --prefix メモ --mapping rules.toml --report vault.json
+mado hub kb-import latex ~/books/cs6290-notes --user <sub> --report cs6290.json
+```
+
+The first prints what would happen and stores nothing. Re-running an import updates only
+pages whose source changed, keeps sections someone edited since the last import, and never
+brings back a section deleted since. `--include`/`--exclude` take globs (`**` crosses
+folders); `--tag-items` makes an item per tag; the mapping file sets page type and access
+label per folder or file:
+
+```toml
+[[rule]]
+path = "Daily"
+label = "never"
+
+[[rule]]
+path = "Projects/Plan.md"
+type = "project"
+```
+
+A book's TikZ figures are compiled in the TeX Live Docker image (`--tex-image`, default
+`latex-lecture-notes:tl2025`; `--no-figures` skips them); `--english` adds the English
+edition under `en/`, `--chapters 1,2` limits the chapters and `--no-map` skips the draft
+map `<book>-import`. From the browser, `POST /api/kb/import/markdown` (a path or a zip)
+and `/latex` start background runs; a server path must lie under a directory listed in
+
+```toml
+[kb_import]
+allow = ["/srv/notes"]
+tex_image = "latex-lecture-notes:tl2025"   # omit: books without figures
+```
+
 ## Usage and budgets
 
 Every model response is a row in the `usage` table (code sessions from claude's stream,
@@ -398,6 +681,53 @@ is their own (set by an admin on `/admin/users`) or `[budgets] default_monthly`;
 neither there is no limit. Once the month-to-date cost reaches it, chat messages, new chats,
 new code sessions on router profiles and messages into them are refused (HTTP 402, with the
 amounts) until the next UTC month; subscription sessions are never refused.
+
+## Location history
+
+A private timeline (DESIGN §30): phones post their position to the hub, which turns the
+points into `stay` and `trip` records that appear on the day pages and answer
+`record_query`. A journey with several modes (a walk to the station, then the train)
+becomes one trip per leg. Phones cannot tell a train from a car and neither can the
+speed in a city, so a vehicle leg is `driving` unless a motion hint or Google says transit
+or its median speed is above 120 km/h; correct the mode on the trip when it is wrong, and
+detection keeps your correction. A stay that runs past midnight counts towards each day
+in the per-day totals. Each user sees only their own locations.
+
+Everything below is on the **Location** page (Settings → Location settings, or `/location`);
+the API calls are named for scripts.
+
+1. Add a phone (`POST /api/loc/devices {"name": "iPhone", "kind": "owntracks"}`). The page
+   shows a button that opens the app's setup link and a QR code of it for setting up a
+   phone from a desktop screen. The answer carries the token (shown once) and two links that configure the apps:
+   `owntracks_config_link` for [OwnTracks](https://owntracks.org) (HTTP mode) and
+   `overland_setup_link` for [Overland](https://github.com/aaronpk/Overland-iOS). Open the
+   link on the phone, or enter the URL and the token by hand. In OwnTracks, leave payload
+   encryption off: the hub does not decrypt.
+2. Past history: export it from Google Maps (Timeline, "Export timeline data" on the phone,
+   or the older Takeout `Records.json` and `Semantic Location History` files) and upload the
+   files with `POST /api/loc/imports` (multipart). Uploading a file twice adds nothing.
+3. Name places: tap an unnamed stay on its day page and give it a name
+   (`POST /api/loc/places`); stays within a place's radius take its name.
+
+The day page shows a map of the day when the hub has location data for it. Tiles come
+through the hub (`GET /api/loc/tiles/…`), which caches them on disk for at least 7 days
+(300 MB at most by default), so phones never talk to a tile server.
+
+```toml
+[location]
+enabled = true            # default; needs [records]
+min_interval = "10s"      # thinning: a point closer than both of these to the last kept one
+min_distance_m = 15       #   is not stored
+stay_radius_m = 100       # detection: a stay stays within this radius
+stay_min = "5m"           #   for at least this long
+max_import_mb = 1024      # per uploaded file
+
+[location.map]
+tiles = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"   # "" turns the map off
+cache_mb = 300            # on-disk tile cache cap
+```
+
+Every key and the API are in DESIGN §30.
 
 ## Worker
 
@@ -447,6 +777,9 @@ the login is in the keychain, so `jobs = true` is enough). Job sessions run in `
 (outside `project_roots`) with the default Claude Code config dir, so their transcripts land
 in `~/.claude/projects/` like any session. Pin the machine with `[inbox.digest] machine =
 "<name>"` in `hub.toml`; check the argv with `mado print-argv --job digest --cwd <job_dir>`.
+
+Spools and token files of sessions the hub reports as ended or unknown are deleted by the
+worker once they are older than `spool_retention` (default `168h`).
 
 ## Profiles
 
@@ -580,7 +913,7 @@ auto` starts such a session from the composer. `[auto] allow` and `deny` add RE2
 the defaults (see `deploy/hub.toml.example`); without `classifier` only the rules run.
 `auto_allow_all = true` on a router profile skips all of that for its sessions: in auto
 mode every request is allowed at once (still recorded as an auto-allowed card and in the
-audit log); questions still come to you (DESIGN §29).
+audit log); questions still come to you (DESIGN §18.7).
 
 **Which model did the work.** The session's details panel has a Models panel (turns per
 model, main vs subagent, Agent calls, tokens), and `GET /api/sessions` carries the same
@@ -595,9 +928,37 @@ the machine's project list; default profile `subscription`, default mode `defaul
 the session's project preselected. Interrupt ends the current turn (also Esc in the
 composer); Stop ends the turn and lets claude exit.
 
-## Claude Code history (read-only)
+## Every Claude Code session (complete session record)
 
-With `claude_history = true` in `worker.toml` the worker ships the transcripts of the
+The hub keeps the record of every AI session, also Claude Code sessions started in a terminal
+on any machine that runs a worker (DESIGN §34). The worker tails the JSONL transcripts under
+`claude_home` (default `~/.claude`), mado's per-profile dirs and any `[ingest] config_dirs`,
+every `poll` (10 s), and ships new complete lines in batches of at most `batch_kb`; each batch
+waits for the hub's acknowledgement, so a slow or absent hub only makes the worker wait. The
+worker remembers per file its offset, inode and hashes of the first and last bytes in
+`[ingest] state_file`: an appended line is sent once, a truncated, rotated or rewritten file is
+read again from the start (the hub stores only the lines it does not have yet). Conversations
+of mado's own sessions are not stored twice. `exclude = ["~/work/secret"]` keeps a project off
+the hub; `backfill_days` limits the first run. It is on by default (off under `mado local`);
+`[ingest] enabled = false` turns it off.
+
+On the hub such a session is an ordinary session of the machine's owner with a terminal mark
+(sidebar, `/sessions`), read-only: no composer, no stop or resume. The owner is set on the
+machine's page (`/machines/<name>`, admins), else in `[ingest] owners` in `hub.toml`, else it is
+the hub's only user; a machine without one keeps its transcripts until an owner is set. Large
+tool results and other long bodies are stored compressed and shared by content; the transcript
+shows a preview with "Show full". `/sessions` filters every session by origin, machine,
+project directory, time and text; the machine's page shows the ingestion status (files, backlog,
+last sync, errors) and the storage its sessions use; `/admin/machines` has the hub-wide storage
+summary. Recorded sessions get chat digests like other sessions (`[records.digest]
+include_external_sessions`); lines older than `backfill_days` there count as digested, so the
+first run does not send years of transcripts to the model. Nothing expires unless `[ingest]
+retention_days` is set. For links from other pages: `GET /api/sessions/lookup?claude_session_id=`,
+`GET /api/sessions/find?…`, `GET /api/sessions/{id}/summary` and `/s/{id}?seq=N`.
+
+### The older one-shot import
+
+With `claude_history = true` (and `[ingest] enabled = false`) in `worker.toml` the worker ships the transcripts of the
 user's own Claude Code (`~/.claude/projects/*/*.jsonl`, or `claude_home`) and of mado's
 per-profile config dirs (`~/.mado/claude-*/projects/*/*.jsonl`) to the hub. Nothing is ever
 written to those files. After each connect the hub tells the worker how far it has each file;
@@ -606,11 +967,8 @@ once with "Rescan now" on `/history`). A last line without a newline is held bac
 complete; a file that shrank is sent again from the start. Every line is stored raw; lines
 that are not JSON are kept and shown as "unparsable", unknown entry types as collapsed JSON.
 
-`/history` (admins only for now: machines have no owner yet) lists transcripts by machine with
+`/history` (admins only) lists transcripts by machine with
 a search over title and directory; `/history/{id}` renders one with the session view's
 transcript (same blocks and tool chunks), 300 lines per page. "Resume in mado" starts a subscription session with
 `claude --resume <id>` in the transcript's directory (which must lie inside one of the
 machine's projects); it is offered only for transcripts from `~/.claude`.
-
-Spools and token files of sessions the hub reports as ended or unknown are deleted by the
-worker once they are older than `spool_retention` (default `168h`).

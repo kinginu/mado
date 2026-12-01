@@ -1,0 +1,38 @@
+/* access settings (DESIGN §33.19): owned by the ai-tools track. */
+.kba { max-width: 980px; margin: 0 auto; }
+.kba-sec { margin: 18px 0 26px; }
+.kba-sec h2 { font-size: 16px; margin: 0 0 8px; }
+.kba-note { font-size: 13px; margin: 6px 0 10px; }
+.kba-help { display: grid; gap: 6px; margin: 0; }
+.kba-help div { display: flex; gap: 10px; align-items: baseline; }
+.kba-help dd { margin: 0; font-size: 14px; }
+.kba-chip { display: inline-block; min-width: 5.5em; text-align: center; padding: 1px 8px; border-radius: 10px; font-size: 13px;
+  border: 1px solid var(--border); }
+.kba-chip.kba-ask { border-color: var(--warn, #b7791f); }
+.kba-chip.kba-never { border-color: var(--danger, #c53030); }
+.kba-table { border-collapse: collapse; width: 100%; font-size: 14px; }
+.kba-table th, .kba-table td { text-align: left; vertical-align: top; padding: 5px 8px; border: 0; border-bottom: 1px solid var(--border);
+  background: none; }
+.kba-table thead th { font-size: 12px; color: var(--muted); font-weight: 600; }
+.kba-table tbody th { font-weight: 500; }
+.kba-scroll { overflow-x: auto; }
+.kba-matrix td, .kba-matrix th { white-space: nowrap; }
+.kba-models { font-weight: 400; font-size: 11px; white-space: normal; max-width: 14em; }
+.kba-sel { font-size: 13px; padding: 2px 4px; }
+.kba-eff-ask { border-color: var(--warn, #b7791f); }
+.kba-eff-never { border-color: var(--danger, #c53030); }
+.kba-pick { display: inline-flex; gap: 8px; align-items: center; font-size: 14px; }
+.kba-tree { list-style: none; margin: 8px 0 0; padding: 0; max-height: 60vh; overflow-y: auto; border: 1px solid var(--border);
+  border-radius: 6px; }
+.kba-node { display: flex; align-items: center; gap: 6px; padding: 2px 8px; font-size: 14px; border-bottom: 1px solid var(--border); }
+.kba-node:last-child { border-bottom: 0; }
+.kba-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kba-node.kba-ask .kba-label { color: var(--warn, #b7791f); }
+.kba-node.kba-never .kba-label { color: var(--muted); text-decoration: line-through; }
+.kba-inh { font-size: 12px; color: var(--muted); }
+.kba-nowrap { white-space: nowrap; }
+.kba-sum { font-size: 12px; }
+.kba-link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font-size: 13px; }
+@media (max-width: 640px) {
+  .kba-audit th:nth-child(5), .kba-audit td:nth-child(5) { display: none; }
+}

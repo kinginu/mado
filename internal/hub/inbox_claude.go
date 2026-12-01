@@ -207,6 +207,7 @@ func (e claudeDigestExecutor) Run(ctx context.Context, in inbox.DigestInput) (in
 		Profile: proto.Profile{Name: proto.KindSubscription, Kind: proto.KindSubscription}, MainModel: model,
 		PermissionMode: "default", Tools: []string{inbox.ToolProposeTask},
 		Job: &proto.Job{Kind: proto.JobDigest, MainModel: model, System: in.System}}
+	frame.ToolDefs, _ = h.startToolDefs(&s) // the digest's own tools, from the registry (DESIGN §35)
 	h.mu.Lock()
 	h.starts[frame.ID] = s.ID
 	h.acks[frame.ID] = ack

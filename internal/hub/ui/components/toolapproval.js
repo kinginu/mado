@@ -1,0 +1,116 @@
+// The approval card of a chat tool (DESIGN §31.10), one for every request; the detail
+// is text, never HTML.
+import { html, useState, useEffect } from "../lib.js";
+import { api } from "../api.js";
+import { toast } from "./toast.js";
+import { cx, fmtTime } from "../util.js";
+
+export const riskText = {
+  payment: "Payment",
+  credential: "Credential",
+  irreversible: "Irreversible",
+  other: "Action",
+};
+const riskNote = {
+  payment: "Spends money. Approve each payment on its own.",
+  credential: "Releases a stored secret. Approve each use on its own.",
+  irreversible: "Cannot be undone.",
+};
+export const stateText = {
+  pending: "waiting for you", running: "running", done: "done", failed: "failed", rejected: "rejected", expired: "expired",
+};
+
+const rank = { pending: 0, running: 1, done: 2, failed: 2, rejected: 2, expired: 2 };
+
+/** Merges a request's view into a map by id; a state never moves back (the decision's
+ * answer can arrive after the SSE event that finished the request). */
+export function mergeApproval(/** @type {Record<string,any>} */ m, /** @type {any} */ a) {
+  const old = m[a.id];
+  if (old && (rank[old.state] || 0) > (rank[a.state] || 0)) return m;
+  return { ...m, [a.id]: a };
+}
+
+/** "in 52 min", "in 3 h" */
+function until(/** @type {number} */ ms) {
+  const m = Math.round((ms - Date.now()) / 60000);
+  if (m <= 0) return "now";
+  return m < 90 ? `in ${m} min` : `in ${Math.round(m / 60)} h`;
+}
+
+/** The scope a decision covers, in words. */
+export function scopeText(/** @type {any} */ a, /** @type {string} */ s) {
+  if (s === "session") return "for this chat";
+  if (s === "timed") return `for ${a.timed_minutes >= 120 ? `${Math.round(a.timed_minutes / 60)} hours` : `${a.timed_minutes} minutes`}`;
+  return "once";
+}
+
+/**
+ * @param {{a:any, onDecided:(a:any)=>void, link?:boolean}} props
+ */
+export function ToolApprovalCard({ a, onDecided, link }) {
+  const [busy, setBusy] = useState(false);
+  const [scope, setScope] = useState("once");
+  const [rejecting, setRejecting] = useState(false);
+  const [reason, setReason] = useState("");
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!a || a.state !== "pending" || !a.expires_at) return;
+    const t = setInterval(() => tick((n) => n + 1), 30000);
+    return () => clearInterval(t);
+  }, [a && a.state]);
+  if (!a) return null;
+  const scopes = a.scopes || ["once"];
+  const pending = a.state === "pending" && !(a.expires_at && a.expires_at <= Date.now());
+  const decide = async (/** @type {any} */ body) => {
+    setBusy(true);
+    try {
+      onDecided(await api("POST", `/api/approvals/${encodeURIComponent(a.id)}`, body));
+      setRejecting(false);
+    } catch (e) {
+      const ex = /** @type {any} */ (e);
+      toast(ex.message);
+      if (ex.status === 409 && ex.data && ex.data.approval) onDecided(ex.data.approval);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fields = (a.detail && a.detail.fields) || [];
+  return html`<div id=${"approval-" + a.id} class=${cx("blk", "ta-card", "risk-" + a.risk, "ta-" + a.state)}>
+    <div class="ta-head">
+      <span class=${"ta-risk r-" + a.risk}>${riskText[a.risk] || a.risk}</span>
+      <span class="ta-title">${a.title}</span>
+      <span class=${"state s-ta-" + a.state}>${stateText[a.state] || a.state}</span>
+    </div>
+    ${riskNote[a.risk] && pending && html`<div class="ta-risk-note">${riskNote[a.risk]}</div>`}
+    ${fields.length > 0 && html`<dl class="ta-fields">${fields.map((f, i) => html`<div key=${i} class="ta-field">
+      <dt>${f.key}</dt><dd>${f.value}</dd></div>`)}</dl>`}
+    ${a.detail && a.detail.text && html`<div class="ta-text">${a.detail.text}</div>`}
+    <div class="ta-meta muted small">${a.tool}${link && a.session_title ? html` · <a href=${"/s/" + a.session_id + "?approval=" + a.id}>${a.session_title}</a>` : ""}
+      ${pending && a.expires_at ? ` · expires ${until(a.expires_at)}` : ""}
+      ${!pending && a.decided_at ? ` · ${fmtTime(new Date(a.decided_at).toISOString())}` : ""}</div>
+    ${pending && !link && html`<div class="ta-actions">
+      ${scopes.length > 1 && !rejecting && html`<fieldset class="ta-scopes"><legend class="small muted">Approve</legend>
+        ${scopes.map((s) => html`<label key=${s} class=${cx("ta-scope", scope === s && "on")}>
+          <input type="radio" name=${"scope-" + a.id} value=${s} checked=${scope === s} onChange=${() => setScope(s)} />
+          ${scopeText(a, s)}</label>`)}
+        ${scope !== "once" && html`<div class="small muted ta-covers">Later calls of ${a.tool} for <code>${a.grant_key}</code> run without asking ${scopeText(a, scope)}.</div>`}
+      </fieldset>`}
+      ${rejecting ? html`<form class="ta-reject" onSubmit=${(e) => { e.preventDefault(); decide({ decision: "reject", reason }); }}>
+          <textarea rows="2" maxlength="500" placeholder="Reason (optional, the assistant reads it)" value=${reason}
+            onInput=${(e) => setReason(e.currentTarget.value)}></textarea>
+          <div class="buttons">
+            <button type="submit" class="deny" disabled=${busy}>Reject</button>
+            <button type="button" class="secondary" disabled=${busy} onClick=${() => setRejecting(false)}>Back</button>
+          </div></form>`
+        : html`<div class="buttons">
+          <button type="button" disabled=${busy} onClick=${() => decide({ decision: "approve", scope })}>${scope === "once" ? "Approve" : "Approve " + scopeText(a, scope)}</button>
+          <button type="button" class="deny" disabled=${busy} onClick=${() => setRejecting(true)}>Reject…</button>
+        </div>`}
+    </div>`}
+    ${pending && link && html`<a class="button ta-open" href=${"/s/" + a.session_id + "?approval=" + a.id}>Open to decide</a>`}
+    ${a.state === "pending" && !pending && html`<div class="muted small">The time to decide has passed.</div>`}
+    ${a.state !== "pending" && a.scope && a.scope !== "once" && html`<div class="small muted">Approved ${scopeText(a, a.scope)}.</div>`}
+    ${a.state === "rejected" && a.reason && html`<div class="ta-reason">${a.reason}</div>`}
+    ${(a.state === "done" || a.state === "failed") && a.outcome && html`<div class=${cx("ta-outcome", a.state === "failed" && "err-text")}>${a.outcome}</div>`}
+  </div>`;
+}

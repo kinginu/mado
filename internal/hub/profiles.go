@@ -25,7 +25,7 @@ type profileDoc struct {
 	Aliases   map[string]string      `json:"aliases,omitempty"`
 	Upstreams map[string]upstreamDoc `json:"upstreams,omitempty"`
 	Roles     *rolesDoc              `json:"roles,omitempty"`
-	// AutoAllowAll: DESIGN §29, router profiles only.
+	// AutoAllowAll: DESIGN §18.7, router profiles only.
 	AutoAllowAll bool `json:"auto_allow_all,omitempty"`
 }
 
@@ -286,7 +286,7 @@ func (h *Hub) refreshProfileSessions(name string) {
 			continue
 		}
 		for _, s := range ss {
-			if s.Kind != KindCode || s.ProfileName != name || !resumable[s.State] {
+			if (s.Kind != KindCode && s.Kind != KindClaudeChat) || s.ProfileName != name || !resumable[s.State] {
 				continue
 			}
 			go func() {

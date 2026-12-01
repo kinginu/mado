@@ -1,0 +1,63 @@
+<article data-type="note">
+<header>
+  <h1>キャッシュ一貫性</h1>
+  <dl>
+    <dt>日付</dt><dd>2026-11-12</dd>
+    <dt>章</dt><dd>19</dd>
+  </dl>
+</header>
+
+<section id="summary" data-role="summary">
+  <h2>概要</h2>
+  <p>複数のコアがそれぞれ私的なキャッシュをもつと，同じアドレスのコピーが食い違うことがある．キャッシュ一貫性プロトコルは，どのコアから見ても 1 つのアドレスへの書き込みが同じ順序で見えるようにする．</p>
+</section>
+
+<section id="intro" data-role="part">
+  <h2>導入</h2>
+  <p>複数のコアがそれぞれ私的なキャッシュをもつと，同じアドレスのコピーが食い違うことがある．キャッシュ一貫性プロトコルは，どのコアから見ても 1 つのアドレスへの書き込みが同じ順序で見えるようにする．#cache</p>
+</section>
+
+<section id="s-924f93" data-role="part">
+  <h2>問題の形</h2>
+  <p>コア 0 が <span class="math">x</span> に書き込んだ直後にコア 1 が <span class="math">x</span> を読むと，コア 1 のキャッシュに古い値が残っていれば古い値が返る．一貫性は次の 2 つを要求する．</p>
+  <ul><li><strong>書き込みの伝搬</strong>: 書き込みはいずれ他のコアから見える</li><li><strong>書き込みの直列化</strong>: 同じアドレスへの書き込みは，全コアに同じ順序で見える<ul><li>異なるアドレスの間の順序は <em>一貫性モデル</em> の問題で，ここでは扱わない</li></ul></li></ul>
+  <aside data-kind="note"><p><strong>用語</strong></p><p>一貫性（coherence）は 1 アドレスの性質，順序一貫性（consistency）は複数アドレスの性質である．</p></aside>
+</section>
+
+<section id="s-b20d32" data-role="part">
+  <h2>スヌープ方式</h2>
+  <p>すべてのキャッシュがバスを監視（スヌープ）し，他のコアの書き込みを見たら自分のコピーを無効化する．状態遷移は <a href="page:mesi-protocol#states">MESI の状態表</a> にまとめた．</p>
+  <p>バスの帯域は <span class="math">O(n)</span> でしか伸びないので，コア数が増えると破綻する<a href="#sources">[注bus]</a>．</p>
+  <aside data-kind="tip"><p>小規模なマルチコアではスヌープ方式が最も単純である．</p></aside>
+
+  <section id="s-d58907" data-role="part">
+    <h3>書き込み無効化と書き込み更新</h3>
+    <table><thead><tr><th scope="col">方式</th><th scope="col">書き込み時の動作</th><th scope="col">向く場面</th></tr></thead><tbody><tr><td>無効化</td><td>他のコピーを無効化</td><td>同じコアが続けて書く</td></tr><tr><td>更新</td><td>他のコピーを新しい値で更新</td><td>生産者と消費者が交互に読む</td></tr></tbody></table>
+  </section>
+</section>
+
+<section id="s-df15da" data-role="part">
+  <h2>ディレクトリ方式</h2>
+  <p>メモリ側のディレクトリが各ブロックの共有者を記録し，必要なコアにだけメッセージを送る．必要な記憶容量は</p>
+  <div class="math">\text{ディレクトリの大きさ} = \frac{\text{メモリ容量}}{\text{ブロックサイズ}} \times (n + 2)\ \text{ビット}</div>
+  <p>である．</p>
+  <aside data-kind="caution"><p><strong>注意</strong></p><p>共有者ビットベクタは <span class="math">n</span> に比例して大きくなるので，数百コアでは粗いベクタや限定ポインタ方式を使う．</p></aside>
+</section>
+
+<section id="s-e88745" data-role="part">
+  <h2>関連するメモ</h2>
+  <ul><li><a href="page:tlb">TLB</a> の無効化（シュートダウン）も同じ問題を抱える</li><li><a href="page:attention-is-all-you-need">Attention Is All You Need</a> とは無関係だが，同じ週に読んだ</li></ul>
+</section>
+
+<section id="meta" data-role="part">
+  <h2>メタデータ</h2>
+  <dl><dt>タグ</dt><dd><a href="item:tag-architecture">#architecture</a>，<a href="item:tag-cache">#cache</a></dd></dl>
+</section>
+
+<section id="sources" data-role="sources">
+  <h2>出典</h2>
+  <ul>
+    <li>注bus: バスの調停とスヌープ応答の両方が直列化点になる．</li>
+  </ul>
+</section>
+</article>

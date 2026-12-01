@@ -1,0 +1,14 @@
+/* reading styles (DESIGN §33.12, §33.18): owned by the page-ui track. */
+.kbr-intro { font-size: 13px; line-height: 1.7; margin: 0 0 8px; }
+.kbr h2 { font-size: 17px; margin: 26px 0 6px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.kbr h2 small { font-weight: 400; font-size: 12.5px; }
+.kbr h2 a { color: var(--fg); text-decoration: none; }
+.kbr-progress { display: block; width: 100%; height: 4px; border-radius: 2px; margin: 4px 0 10px; }
+.kbr-progress .kbr-bg { fill: var(--bg-soft); }
+.kbr-progress .kbr-done { fill: var(--muted); }
+.kbr-region h3 { font-size: 13.5px; margin: 14px 0 4px; color: var(--pg-text); }
+.kbr ul { margin: 0; padding-left: 1.1em; }
+.kbr li { padding: 3px 0; font-size: 14.5px; line-height: 1.6; }
+.kbr-region li::marker { color: var(--pg-stroke); }
+.kbr a { color: var(--fg); text-underline-offset: 0.2em; text-decoration-color: var(--border-strong); }
+.kbr-chg { font-size: 10.5px; padding: 0 6px; border-radius: 8px; background: var(--pg-chip); color: var(--pg-text); margin-left: 4px; }

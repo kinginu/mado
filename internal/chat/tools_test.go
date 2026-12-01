@@ -184,24 +184,134 @@ func TestToolLoop(t *testing.T) {
 	}
 }
 
-func TestToolRoundLimit(t *testing.T) {
-	up := newUpstream(t, func(w http.ResponseWriter, r *http.Request, n int) {
+// loopUpstream calls web_search forever, except when tool_choice is none.
+func loopUpstream(t *testing.T) *upstream {
+	var up *upstream
+	up = newUpstream(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		if tc := up.req(n - 1).ToolChoice; tc != nil && tc.Type == "none" {
+			sseWrite(w, toolStream(fmt.Sprint("m", n), "I searched twice; the third search is left."))
+			return
+		}
 		sseWrite(w, toolStream(fmt.Sprint("m", n), "", [2]string{"web_search", `{"query":"again"}`}))
 	})
+	return up
+}
+
+func TestToolRoundLimit(t *testing.T) {
+	up := loopUpstream(t)
 	h := &fakeHost{}
 	r := newRunner(h)
 	r.MaxToolRounds = 2
 	r.Tools = &tools.Registry{Search: &fakeSearch{}}
 	r.Send(turn(testModel(up.srv.URL), "loop"))
 	r.Wait("s1")
-	if got := strings.Join(h.types(), ","); got != "user,assistant,user,assistant,user,assistant,user,system/mado_tool_limit,result/success" {
+	// Two rounds run, the third call is answered "not run", the user gets the notice
+	// and the model one call without tools to say where it stopped.
+	if got := strings.Join(h.types(), ","); got != "user,assistant,user,assistant,user,assistant,user,system/mado_tool_limit,assistant,result/success" {
 		t.Fatalf("events %s", got)
 	}
-	if len(up.reqs) != 3 || !strings.Contains(h.raw(6), "Not run: the limit of 2 tool rounds") {
+	if len(up.reqs) != 4 || !strings.Contains(h.raw(6), "Not run: this message reached its limit of 2 tool rounds") {
 		t.Fatalf("requests %d, last results %s", len(up.reqs), h.raw(6))
+	}
+	if tc := up.req(3).ToolChoice; tc == nil || tc.Type != "none" || len(up.req(3).Tools) == 0 {
+		t.Errorf("wrap-up request tool_choice %+v", tc)
 	}
 	bs := render.Blocks([]byte(h.raw(7)))
 	if len(bs) != 1 || !strings.Contains(bs[0].Text, "stopped after 2 tool rounds") {
+		t.Errorf("notice %+v", bs)
+	}
+	if !strings.Contains(h.raw(8), "the third search is left") {
+		t.Errorf("wrap-up answer %s", h.raw(8))
+	}
+}
+
+// A model that ignores tool_choice none still ends the turn, with its calls answered.
+func TestToolRoundLimitIgnoredToolChoice(t *testing.T) {
+	up := newUpstream(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		sseWrite(w, toolStream(fmt.Sprint("m", n), "", [2]string{"web_search", `{"query":"again"}`}))
+	})
+	h := &fakeHost{}
+	r := newRunner(h)
+	r.MaxToolRounds = 1
+	r.Tools = &tools.Registry{Search: &fakeSearch{}}
+	r.Send(turn(testModel(up.srv.URL), "loop"))
+	r.Wait("s1")
+	if got := strings.Join(h.types(), ","); got != "user,assistant,user,assistant,user,system/mado_tool_limit,assistant,user,result/success" {
+		t.Fatalf("events %s", got)
+	}
+	if len(up.reqs) != 3 || !strings.Contains(h.raw(7), "no tools are left") {
+		t.Fatalf("requests %d, %s", len(up.reqs), h.raw(7))
+	}
+}
+
+type limitedSet struct {
+	ToolSet
+	rounds int
+}
+
+func (l limitedSet) MaxToolRounds() int { return l.rounds }
+
+// The limit is the highest of the runner's, the turn's and the tool set's own.
+func TestToolRoundLimitPerSet(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		runner, tn, set int
+		want            int
+	}{{"runner", 2, 0, 0, 2}, {"turn", 2, 3, 0, 3}, {"set", 2, 0, 4, 4}, {"set below runner", 3, 0, 1, 3}} {
+		t.Run(c.name, func(t *testing.T) {
+			up := loopUpstream(t)
+			h := &fakeHost{}
+			r := newRunner(h)
+			r.MaxToolRounds = c.runner
+			tn := turn(testModel(up.srv.URL), "loop")
+			tn.MaxToolRounds = c.tn
+			var ts ToolSet = &tools.Registry{Search: &fakeSearch{}}
+			if c.set > 0 {
+				ts = limitedSet{ts, c.set}
+			}
+			tn.Tools = ts
+			r.Send(tn)
+			r.Wait("s1")
+			// want rounds run, one call answered "not run", then the wrap-up call.
+			if len(up.reqs) != c.want+2 {
+				t.Fatalf("requests %d, want %d", len(up.reqs), c.want+2)
+			}
+			if !strings.Contains(strings.Join(h.types(), ","), "system/mado_tool_limit") {
+				t.Errorf("no limit notice")
+			}
+		})
+	}
+}
+
+// The budget is checked before every call after the first; over it, the turn ends
+// with a notice.
+func TestBudgetBetweenToolRounds(t *testing.T) {
+	up := loopUpstream(t)
+	h := &fakeHost{}
+	r := newRunner(h)
+	r.MaxToolRounds = 8
+	r.Tools = &tools.Registry{Search: &fakeSearch{}}
+	asked := 0
+	r.Budget = func(owner string) error {
+		asked++
+		if owner != "u1" {
+			t.Errorf("budget owner %q", owner)
+		}
+		if asked == 2 {
+			return UserError("the monthly budget is used up")
+		}
+		return nil
+	}
+	r.Send(turn(testModel(up.srv.URL), "loop"))
+	r.Wait("s1")
+	if len(up.reqs) != 2 || asked != 2 {
+		t.Fatalf("requests %d, budget asked %d", len(up.reqs), asked)
+	}
+	if got := strings.Join(h.types(), ","); got != "user,assistant,user,assistant,user,system/mado_budget_stop,result/success" {
+		t.Fatalf("events %s", got)
+	}
+	bs := render.Blocks([]byte(h.raw(5)))
+	if len(bs) != 1 || !bs[0].IsError || !strings.Contains(bs[0].Text, "budget is used up") {
 		t.Errorf("notice %+v", bs)
 	}
 }

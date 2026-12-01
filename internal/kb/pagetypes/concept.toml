@@ -1,0 +1,42 @@
+name = "concept"
+title = "概念"
+description = "One concept: what it is, why it exists, how it works, examples and pitfalls."
+properties = ["章"]
+
+[[skeleton]]
+role = "summary"
+required = true
+lead = true
+
+[[skeleton]]
+role = "checkpoints"
+required = true
+lead = true
+
+[[skeleton]]
+role = "definition"
+required = true
+nest = ["part", "example"]
+
+[[skeleton]]
+role = "why"
+nest = ["part", "example"]
+
+[[skeleton]]
+role = "mechanism"
+repeat = true
+nest = ["part", "example"]
+
+[[skeleton]]
+role = "example"
+repeat = true
+nest = ["part"]
+
+[[skeleton]]
+role = "pitfalls"
+nest = ["part", "example"]
+
+[[skeleton]]
+role = "sources"
+required = true
+cites = true

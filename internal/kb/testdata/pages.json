@@ -1,0 +1,22 @@
+[
+ {
+  "id": "tlb",
+  "path": "講義/CS6290/仮想記憶/TLB",
+  "file": "pages/tlb.html"
+ },
+ {
+  "id": "address-fields",
+  "path": "講義/CS6290/キャッシュ/アドレスの分解",
+  "file": "pages/address-fields.html"
+ },
+ {
+  "id": "tournament-vs-hierarchical",
+  "path": "講義/CS6290/分岐予測/トーナメントと階層型",
+  "file": "pages/tournament-vs-hierarchical.html"
+ },
+ {
+  "id": "tomasulo",
+  "path": "講義/CS6290/命令レベル並列/Tomasulo",
+  "file": "pages/tomasulo.html"
+ }
+]

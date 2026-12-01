@@ -75,11 +75,23 @@ func (s *Store) ChatModels() ([]chat.Model, error) {
 // AppendEvent stores raw as the session's next event and returns its seq. The store
 // has one connection, so the MAX+1 is atomic.
 func (s *Store) AppendEvent(sessionID string, raw []byte) (int64, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	inline, parts := elide(raw) // DESIGN §34.6
 	var seq int64
-	err := s.db.QueryRow(`INSERT INTO events(session_id,seq,ts,raw)
+	err = tx.QueryRow(`INSERT INTO events(session_id,seq,ts,raw)
 		SELECT ?, COALESCE(MAX(seq),0)+1, ?, ? FROM events WHERE session_id=? RETURNING seq`,
-		sessionID, now(), string(raw), sessionID).Scan(&seq)
-	return seq, err
+		sessionID, now(), string(inline), sessionID).Scan(&seq)
+	if err != nil {
+		return 0, err
+	}
+	if err := storeParts(tx, sessionID, len(inline), len(raw), parts); err != nil {
+		return 0, err
+	}
+	return seq, tx.Commit()
 }
 
 // SetSessionTitle renames a session.
@@ -115,8 +127,13 @@ func (s *Store) DeleteSession(id string) ([]string, error) {
 		}
 	}
 	rows.Close()
+	if err := releaseSessionRecord(tx, id); err != nil { // blobs and ingestion keys (DESIGN §34.7)
+		return nil, err
+	}
 	for _, q := range []string{`DELETE FROM events WHERE session_id=?`, `DELETE FROM approvals WHERE session_id=?`,
-		`DELETE FROM session_rules WHERE session_id=?`, `DELETE FROM files WHERE session_id=?`, `DELETE FROM plans WHERE session_id=?`, `DELETE FROM sessions WHERE id=?`} {
+		`DELETE FROM session_rules WHERE session_id=?`, `DELETE FROM files WHERE session_id=?`, `DELETE FROM plans WHERE session_id=?`,
+		`DELETE FROM tool_approvals WHERE session_id=?`, `DELETE FROM tool_grants WHERE session_id=?`, `DELETE FROM demo_lines WHERE session_id=?`,
+		`DELETE FROM sessions WHERE id=?`} {
 		if _, err := tx.Exec(q, id); err != nil {
 			return nil, err
 		}
@@ -163,6 +180,13 @@ func (s *Store) File(id string) (*FileRow, error) {
 // fileReferencedSQL is true for a file row f that a stored event of its session names.
 const fileReferencedSQL = `EXISTS (SELECT 1 FROM events e WHERE e.session_id=f.session_id AND instr(e.raw, '"file_id":"' || f.id || '"') > 0)`
 
+// fileInRecordSQL is true for a file row f whose id a record of its owner names, also a
+// deleted one, which can be restored (meal photos, DESIGN §29.9).
+const fileInRecordSQL = `EXISTS (SELECT 1 FROM records r WHERE r.user_id=f.owner_sub AND instr(r.data, '"' || f.id || '"') > 0)`
+
+// fileInKBSQL is true for a file row f that a page attachment of its owner names (DESIGN §33.16).
+const fileInKBSQL = `EXISTS (SELECT 1 FROM kb_attachments a WHERE a.user_id=f.owner_sub AND a.file_id=f.id)`
+
 // ReferencedSessionFiles are the session's files that a stored message refers to:
 // the attachments the panel lists (an upload that was never sent is not one).
 func (s *Store) ReferencedSessionFiles(sessionID string) ([]FileRow, error) {
@@ -183,9 +207,11 @@ func (s *Store) ReferencedSessionFiles(sessionID string) ([]FileRow, error) {
 }
 
 // UnreferencedFilesBefore lists uploads created before cutoff (RFC 3339) that no
-// stored message refers to: attached in the composer, then never sent.
+// stored message, record or page attachment refers to: attached in the composer, then
+// never sent.
 func (s *Store) UnreferencedFilesBefore(cutoff string) ([]FileRow, error) {
-	rows, err := s.db.Query(`SELECT `+fileCols+` FROM files f WHERE created_at < ? AND NOT `+fileReferencedSQL, cutoff)
+	rows, err := s.db.Query(`SELECT `+fileCols+` FROM files f WHERE created_at < ? AND NOT `+fileReferencedSQL+
+		` AND NOT `+fileInRecordSQL+` AND NOT `+fileInKBSQL, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -206,6 +232,13 @@ func (s *Store) UserFileBytes(sub string) int64 {
 	var n int64
 	_ = s.db.QueryRow(`SELECT COALESCE(SUM(size),0) FROM files WHERE owner_sub=?`, sub).Scan(&n)
 	return n
+}
+
+// FileInKB reports whether a page attachment names the file.
+func (s *Store) FileInKB(f *FileRow) bool {
+	var n int
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM files f WHERE f.id=? AND `+fileInKBSQL, f.ID).Scan(&n)
+	return n > 0
 }
 
 // FileReferenced reports whether a stored event of the file's session mentions it.

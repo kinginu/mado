@@ -1,0 +1,70 @@
+name = "stay"
+title = "Stay"
+icon = "📍"
+description = "Time spent at one place, from the location history. The record time is the arrival; end is the departure."
+summary = '[{place} · ]{duration}'
+
+[[fields]]
+key = "place"
+label = "Place"
+type = "text"
+description = "The place name; empty for an unnamed place."
+
+[[fields]]
+key = "place_id"
+label = "Place id"
+type = "integer"
+min = 1
+
+[[fields]]
+key = "lat"
+label = "Latitude"
+type = "number"
+required = true
+min = -90
+max = 90
+
+[[fields]]
+key = "lon"
+label = "Longitude"
+type = "number"
+required = true
+min = -180
+max = 180
+
+[[fields]]
+key = "end"
+label = "Until"
+type = "text"
+required = true
+description = "Departure time, RFC 3339."
+
+[[fields]]
+key = "duration"
+label = "Duration"
+type = "duration"
+required = true
+min = 0
+
+[[fields]]
+key = "source"
+label = "Source"
+type = "enum"
+values = ["detected", "google", "manual"]
+
+[[fields]]
+key = "google_place_id"
+label = "Google place id"
+type = "text"
+
+[[fields]]
+key = "note"
+label = "Note"
+type = "text"
+
+[views]
+columns = ["place", "end", "duration", "source", "note"]
+
+[views.chart]
+fields = ["duration"]
+agg = "sum"

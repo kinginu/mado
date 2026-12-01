@@ -1,0 +1,15 @@
+# ~/.config/mado/vault.toml on the browser VM (chmod 600; the worker refuses a wider mode).
+# One [[account]] per mado user: a separate Bitwarden agent account that is a member of one
+# organization collection the user shares with it (DESIGN §32.2). Read again for every
+# release, never sent to the hub. Point worker.toml's vault_file here.
+
+[[account]]
+name = "alice"                          # a-z 0-9 _ -: names the data directory
+user = "alice@example.org"              # the mado user: the e-mail the hub knows, or the OIDC sub
+client_id = "user.00000000-0000-0000-0000-000000000000"   # agent account: Settings → Security → Keys
+client_secret = "replace-me"
+master_password = "replace-me"
+collection_id = "00000000-0000-0000-0000-000000000000"     # the collection shared with the agent
+# organization_id = "00000000-0000-0000-0000-000000000000" # optional: also require the organization
+# server = "https://vault.example.org"  # self-hosted Bitwarden or Vaultwarden; default bitwarden.com
+# username = "masked"                   # masked (card shows a•••@•••.org) | card | model (the assistant sees it too)

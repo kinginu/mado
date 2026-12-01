@@ -109,7 +109,7 @@ func TestChatGeneratesImage(t *testing.T) {
 	sid := x.newChat(t, "glm-5.3", "")
 	var detail struct{ Tools []string }
 	x.getJSON(t, "/api/sessions/"+sid, &detail)
-	if strings.Join(detail.Tools, ",") != "generate_image" {
+	if strings.Join(detail.Tools, ",") != "generate_image,kb_guide,kb_item,kb_map,kb_more,kb_outline,kb_page_create,kb_patch,kb_propose,kb_read,kb_search,kb_status,propose_record_type,record_add,record_delete,record_query,record_types,record_update" {
 		t.Fatalf("panel tools %v", detail.Tools)
 	}
 	if st := x.do(t, "POST", "/api/sessions/"+sid+"/send", map[string]any{"text": "draw an otter"}, nil); st != 202 {
@@ -196,7 +196,7 @@ func TestCodeSessionToolCall(t *testing.T) {
 	}
 	x.fw.send(&proto.ToolCall{SessionID: created.ID, CallID: "c3", Name: "generate_image", Args: json.RawMessage(`{"prompt":"x"}`)})
 	r = x.fw.next(proto.TToolResult).(*proto.ToolResult)
-	if !r.IsError || !strings.Contains(r.Content, "not enabled") {
+	if !r.IsError || !strings.Contains(r.Content, "not offered to this session") {
 		t.Fatalf("image from code %+v", r)
 	}
 	// A call for a session of another machine gets no answer.

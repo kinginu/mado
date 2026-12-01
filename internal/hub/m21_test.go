@@ -258,13 +258,14 @@ func TestRemoveMachineAPI(t *testing.T) {
 	}
 }
 
+// waitFor polls until cond holds; the ceiling is generous for -race and a loaded host
+// and only delays a failing test.
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	for i := 0; i < 100; i++ {
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if cond() {
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("condition not met")
 }

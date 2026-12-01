@@ -1,0 +1,46 @@
+name = "comparison"
+title = "比較"
+description = "Two or more subjects compared on shared axes, with a rule for choosing between them."
+properties = ["章"]
+
+[[skeleton]]
+role = "summary"
+required = true
+lead = true
+
+[[skeleton]]
+role = "checkpoints"
+required = true
+lead = true
+
+[[skeleton]]
+role = "subjects"
+required = true
+nest = ["part", "example"]
+min_parts = 2
+hint = "one part section per subject"
+
+[[skeleton]]
+role = "axes"
+required = true
+nest = ["part", "example"]
+hint = "a table on the shared axes"
+
+[[skeleton]]
+role = "example"
+repeat = true
+nest = ["part"]
+
+[[skeleton]]
+role = "choosing"
+required = true
+nest = ["part", "example"]
+
+[[skeleton]]
+role = "pitfalls"
+nest = ["part", "example"]
+
+[[skeleton]]
+role = "sources"
+required = true
+cites = true

@@ -1,0 +1,35 @@
+/* Aggregation view styles (DESIGN §33.15): owned by the map-ui track. */
+.kbl { font-size: 14px; line-height: 1.55; }
+.kbl h2 { font-size: 17px; margin: 28px 0 6px; }
+.kbl h3 { font-size: 14px; margin: 10px 0 4px; }
+.kbl-stats { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; }
+.kbl-stats b { font-size: 18px; }
+.kbl-scroll { overflow-x: auto; }
+.kbl-t { border-collapse: collapse; width: 100%; }
+.kbl-t th, .kbl-t td { text-align: left; padding: 4px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.kbl-t thead th { white-space: nowrap; font-size: 12px; color: var(--muted); border-bottom: 2px solid var(--border-strong); font-weight: 600; }
+.kbl-t .n { text-align: right; font-variant-numeric: tabular-nums; }
+.kbl-t .id { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.kbl-t .lab { font-weight: 550; }
+.kbl-t .hv { white-space: nowrap; }
+.kbl-t a { color: var(--fg); }
+.kbl-pl { display: block; font-size: 12.5px; }
+.kbl-vote { margin-left: 8px; white-space: nowrap; }
+.kbl-sw { display: inline-block; width: 0.85em; height: 0.85em; border-radius: 3px; vertical-align: -0.08em; margin-right: 4px; background: var(--kb-stroke); }
+.kbl-multi { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 8px; margin-left: 4px; box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--muted); font-weight: 400; }
+.kbl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.kbl-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 10px; }
+.kbl-filters button { font-size: 13px; padding: 3px 11px; border-radius: 14px; background: var(--bg-soft); color: var(--fg); }
+.kbl-filters button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+.kbl-filters input { padding: 3px 8px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--bg-elev); }
+.kbl-bar { display: inline-flex; width: 90px; height: 7px; border-radius: 3px; overflow: hidden; background: var(--bg-soft); vertical-align: middle; }
+.kbl-bar span { height: 100%; }
+.kbl-bar .k { background: var(--ok); }
+.kbl-bar .v { background: var(--warn); }
+@media (max-width: 760px) {
+  .kbl-grid { grid-template-columns: 1fr; }
+  .kbl-t th, .kbl-t td { padding: 4px 6px; }
+  .kbl-fwd .id { display: none; }
+}
+/* Bar widths in 5 % steps (data-w), since inline widths are not allowed. */
+.kbl-bar span[data-w="0"]{width:0%} .kbl-bar span[data-w="5"]{width:5%} .kbl-bar span[data-w="10"]{width:10%} .kbl-bar span[data-w="15"]{width:15%} .kbl-bar span[data-w="20"]{width:20%} .kbl-bar span[data-w="25"]{width:25%} .kbl-bar span[data-w="30"]{width:30%} .kbl-bar span[data-w="35"]{width:35%} .kbl-bar span[data-w="40"]{width:40%} .kbl-bar span[data-w="45"]{width:45%} .kbl-bar span[data-w="50"]{width:50%} .kbl-bar span[data-w="55"]{width:55%} .kbl-bar span[data-w="60"]{width:60%} .kbl-bar span[data-w="65"]{width:65%} .kbl-bar span[data-w="70"]{width:70%} .kbl-bar span[data-w="75"]{width:75%} .kbl-bar span[data-w="80"]{width:80%} .kbl-bar span[data-w="85"]{width:85%} .kbl-bar span[data-w="90"]{width:90%} .kbl-bar span[data-w="95"]{width:95%} .kbl-bar span[data-w="100"]{width:100%}

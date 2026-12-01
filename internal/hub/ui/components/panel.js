@@ -5,6 +5,8 @@ import { html, useState, useEffect } from "../lib.js";
 import { get } from "../api.js";
 import { fmtTokens, fmtMoney, fmtBytes, shortModel, baseState, modeOptionLabel, fmtClock } from "../util.js";
 import { ApprovalCard, questionsOf, Markdown } from "./transcript.js";
+import { ExternalPanel, isExternal } from "./sessionrecord.js";
+import { ScopeSection } from "./scope.js";
 
 function Row({ k, children }) {
   return html`<div class="kv"><span class="k">${k}</span><span class="v">${children}</span></div>`;
@@ -122,15 +124,51 @@ function usageIn(u) {
  * @param {{s:any, detail:any, models:any, pending:any[], actions:any, onDecided:(a:any)=>void, onClose:()=>void,
  *   noise:any, currency:string}} p
  */
-export function Panel({ s, detail, models, pending, actions, onDecided, onClose, noise, currency, file, restart }) {
+/** The session's chat digests (DESIGN §29.10): their days, the state and "Summarise now". */
+function DigestPanel({ d, onDigest }) {
+  const st = d.state || {};
+  const days = (d.digests || []).map((/** @type {any} */ v) => v.date);
+  const state = !st.eligible ? st.reason : st.running ? "summarising now" : st.pending ? "new activity not summarised yet" : "up to date";
+  return html`<section>
+    <h3>Chat digest</h3>
+    <${Row} k="days">${days.length === 0 ? html`<span class="muted">none yet</span>`
+      : days.map((x, i) => html`${i > 0 ? ", " : ""}<a key=${x} href=${"/day/" + x}>${x}</a>`)}<//>
+    <${Row} k="state">${state}<//>
+    ${st.last_error && html`<${Row} k="last error"><span class="err-text">${st.last_error}</span><//>`}
+    ${st.eligible && html`<button type="button" class="secondary" disabled=${st.running} onClick=${onDigest}
+      title="Write or update this session's digest records now">Summarise now</button>`}
+  </section>`;
+}
+
+/** Calls that run without a card in this chat (DESIGN §31.10), each revocable. */
+function GrantsPanel({ grants, onRevoke }) {
+  return html`<section class="grants-panel">
+    <h3>Allowed without asking</h3>
+    ${grants.length === 0 ? html`<div class="muted">nothing; every approval asks you</div>`
+      : html`<ul class="grants">${grants.map((g) => html`<li key=${g.id}>
+          <div class="g-title">${g.title}</div>
+          <div class="muted small">${g.tool} · <code>${g.grant_key}</code></div>
+          <div class="muted small">${g.expires_at ? `until ${fmtClock(Math.floor(g.expires_at / 1000), false)}` : "for this chat"}</div>
+          <button type="button" class="secondary small-btn" onClick=${() => onRevoke(g.id)}>Revoke</button>
+        </li>`)}</ul>`}
+  </section>`;
+}
+
+export function Panel({ s, detail, digest, models, pending, actions, onDecided, onClose, noise, currency, file, restart, grants, onRevoke, records, onScope }) {
   if (!s) return html`<aside class="panel"></aside>`;
   if (file && file.path) return html`<${FilePanel} s=${s} file=${file} />`;
+  if (isExternal(s)) { // recorded from a terminal (DESIGN §34.11)
+    return html`<${ExternalPanel} s=${s} detail=${detail} digest=${digest} DigestPanel=${DigestPanel} actions=${actions} onClose=${onClose} noise=${noise} />`;
+  }
   const st = baseState(s.state);
   const u = (detail && detail.usage) || {};
   const mu = (detail && detail.month_usage) || {};
   const files = (detail && detail.files) || [];
   const hubRun = s.kind === "chat" || (s.kind === "digest" && !s.machine_id); // run by the hub's chat runner
   const canDelete = hubRun || st === "exited" || st === "detached";
+  const cc = s.kind === "claude_chat"; // a Claude Code chat (DESIGN §35)
+  const chatLike = (s.kind === "chat" && !s.concierge) || cc;
+  const tools = (detail && detail.tools && detail.tools.length) ? detail.tools.join(", ") : "none";
   return html`<aside class="panel" aria-label="session details">
     <div class="panel-head"><strong>Details</strong>
       <button type="button" class="icon-btn" aria-label="close details" onClick=${onClose}>×</button></div>
@@ -141,6 +179,15 @@ export function Panel({ s, detail, models, pending, actions, onDecided, onClose,
             <${Row} k="executor">claude (job session)<//>
             <${Row} k="main model">${s.main_model}<//>
             <${Row} k="tools">${(detail && detail.tools && detail.tools.length) ? detail.tools.join(", ") : "none"}<//>`
+        : cc
+        ? html`<${Row} k="backend">Claude Code<//>
+            <${Row} k="machine">${s.machine}${s.online ? "" : " (offline)"}<//>
+            <${Row} k="profile">${s.profile}<//>
+            <${Row} k="main model">${s.main_model}<//>
+            <${Row} k="hub tools">${tools}<//>
+            ${s.resumed_from && html`<div class="muted small">Continued from <a href=${"/s/" + s.resumed_from}>an earlier session</a></div>`}
+            ${s.resumable && html`<button type="button" onClick=${actions.resume}
+              title="Continue this chat on its machine">Resume</button>`}`
         : s.kind === "code"
         ? html`<${Row} k="machine">${s.machine}${s.online ? "" : " (offline)"}<//>
             <${Row} k="cwd"><code>${s.cwd}</code><//>
@@ -154,8 +201,9 @@ export function Panel({ s, detail, models, pending, actions, onDecided, onClose,
               title="Start another session (same project preselected)">New session here</a>
             ${s.resumable && html`<button type="button" onClick=${actions.resume}
               title="Continue this conversation in a new session (new shim, current profile settings)">Resume</button>`}`
-        : html`<${Row} k="model">${s.model}<//>
-            <${Row} k="tools">${(detail && detail.tools && detail.tools.length) ? detail.tools.join(", ") : "none"}<//>
+        : html`${s.backend && html`<${Row} k="backend">Light (hub)<//>`}
+            <${Row} k="model">${s.model}<//>
+            <${Row} k="tools">${tools}<//>
             ${s.system && html`<details class="more"><summary>system prompt</summary><pre>${s.system}</pre></details>`}`}
     </section>
     ${s.concierge && html`<section>
@@ -165,7 +213,8 @@ export function Panel({ s, detail, models, pending, actions, onDecided, onClose,
             <a href=${"/s/" + x.id}>${x.title || x.id}</a><span class="muted"> ${x.machine} · ${x.state}</span></li>`)}</ul>`}
     </section>`}
     ${s.kind === "code" && detail && detail.auto && html`<${AutoPanel} auto=${detail.auto} setAuto=${actions.setAuto} madoAuto=${!!s.mado_auto} />`}
-    ${s.kind === "code" && s.profile_kind === "subscription" && s.rate_limit &&
+    ${chatLike && html`<${ScopeSection} s=${s} records=${records} onSaved=${onScope} />`}
+    ${(s.kind === "code" || cc) && s.profile_kind === "subscription" && s.rate_limit &&
       html`<${LimitsPanel} s=${s} setAutoResume=${actions.setAutoResume} />`}
     ${!hubRun && html`<section><${ModelsPanel} stats=${models} /></section>`}
     ${s.kind === "code" && html`<section>
@@ -177,7 +226,7 @@ export function Panel({ s, detail, models, pending, actions, onDecided, onClose,
             : html`<${ApprovalCard} key=${a.request_id} a=${a} sessionID=${s.id} onDecided=${onDecided} />`;
         })}
     </section>`}
-    ${hubRun && html`<section>
+    ${(hubRun || cc) && html`<section>
       <h3>Usage</h3>
       <${Row} k="this session">${fmtTokens(usageIn(u))} in · ${fmtTokens(u.output)} out<//>
       <${Row} k="cost">${fmtMoney(u.cost, currency)}<//>
@@ -190,11 +239,13 @@ export function Panel({ s, detail, models, pending, actions, onDecided, onClose,
             <a href=${f.url} target="_blank" rel="noopener noreferrer">${f.name}</a>
             <span class="muted"> ${fmtBytes(f.size)}</span></li>`)}</ul>`}
     </section>`}
+    ${(s.kind === "chat" || cc) && html`<${GrantsPanel} grants=${grants || []} onRevoke=${onRevoke} />`}
+    ${digest && digest.enabled && html`<${DigestPanel} d=${digest} onDigest=${actions.digest} />`}
     <section class="noise-panel">${noise}</section>
     <section class="actions">
       <button type="button" class="secondary" onClick=${actions.rename}>Rename</button>
       ${s.running && html`<button type="button" class="secondary" onClick=${actions.interrupt} title="End the current turn">Interrupt</button>`}
-      ${s.kind === "code" && st !== "exited" && st !== "detached" &&
+      ${(s.kind === "code" || cc) && st !== "exited" && st !== "detached" &&
         html`<button type="button" class="secondary" onClick=${actions.stop} title="End the turn, then let claude exit">Stop</button>`}
       <button type="button" class="deny" disabled=${!canDelete} onClick=${actions.remove}
         title=${canDelete ? "Delete the session, its events and files" : "Stop the session first"}>Delete</button>
