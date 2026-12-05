@@ -607,3 +607,42 @@ func TestEventBodyPagesAndDownload(t *testing.T) {
 		}
 	}
 }
+
+// LastEvents (the auto-approval classifier's context) must not deadlock the one-connection
+// store when the recent events have elided parts: rehydrating them queries event_blobs.
+func TestLastEventsRehydratesWithoutDeadlock(t *testing.T) {
+	x := newIngestM2(t)
+	st := x.th.store
+	big := strings.Repeat("line of tool output that is long enough\n", 200)
+	now := time.Now().Add(-time.Hour)
+	a := x.ingest(t, extCID, 0, extLine(extCID, 1, now, "user", "first"), bigToolResult(extCID, 2, now.Add(time.Second), big))
+	if !a.OK || a.Stored != 2 {
+		t.Fatalf("ack %+v", a)
+	}
+	type result struct {
+		evs [][]byte
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		evs, err := st.LastEvents(a.SessionID, 10)
+		done <- result{evs, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil || len(r.evs) != 2 {
+			t.Fatalf("LastEvents: %d events, err %v", len(r.evs), r.err)
+		}
+		if strings.Contains(string(r.evs[1]), `"mado_elided"`) || !strings.Contains(string(r.evs[1]), "long enough") {
+			t.Fatalf("event not rehydrated: %.200s", r.evs[1])
+		}
+	case <-time.After(5 * time.Second):
+		// panic, not t.Fatal: the cleanup's store close would wait on the stuck connection.
+		panic("LastEvents deadlocked on the store's single connection")
+	}
+	// The store still answers afterwards.
+	var n int
+	if err := st.db.QueryRow(`SELECT COUNT(*) FROM events`).Scan(&n); err != nil || n == 0 {
+		t.Fatalf("store after LastEvents: n=%d err=%v", n, err)
+	}
+}
