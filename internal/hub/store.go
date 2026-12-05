@@ -1229,16 +1229,26 @@ func (s *Store) LastEvents(sessionID string, n int) ([][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out [][]byte
 	for rows.Next() {
 		var raw string
 		if err := rows.Scan(&raw); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		out = append(out, s.rehydrate([]byte(raw)))
+		out = append(out, []byte(raw))
 	}
-	return out, rows.Err()
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	// rehydrate queries event_blobs; the store has one connection, so it must run after
+	// rows has released it, or it waits on itself and every later query waits behind it.
+	for i := range out {
+		out[i] = s.rehydrate(out[i])
+	}
+	return out, nil
 }
 
 func (s *Store) AddSessionRule(sessionID, rule string) error {
