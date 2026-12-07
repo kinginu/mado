@@ -1,11 +1,11 @@
-// Left sidebar (DESIGN §17.5, §41.5): new chat / new code session, Today, approvals, search,
-// recents grouped by home folder with kind icon and live state dot, Home and Pages, and a
-// user menu with the settings and admin pages. Content lives in the tree, not here.
+// Left sidebar (DESIGN §17.5, §41.1): new chat / new code session, Today, then Home, Pages and
+// Approvals (count badge), search, recents grouped by home folder with kind icon and live state
+// dot, and a user menu with the settings and admin pages. Content lives in the tree, not here.
 // Digest sessions (DESIGN §23.5) are hidden unless the filter is on.
 import { html, useState } from "../lib.js";
 import { getCSRF } from "../api.js";
 import { IconChat, IconCode, IconDigest, IconInbox, IconPlan, IconPlus, IconSearch } from "./icons.js";
-import { IconDay, IconCheck } from "./icons.js";
+import { IconDay } from "./icons.js";
 import { baseState, cx } from "../util.js";
 import { OriginMark } from "./sessionrecord.js";
 import { t } from "../i18n.js";
@@ -85,7 +85,7 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
       ${s.origin === "external" ? html`<${OriginMark} s=${s} /><span class="r-machine muted">${s.machine}</span>` : html`<${StateDot} s=${s} />`}
     </a>`;
   const kbOwn = path === "/kb/reading" || path === "/kb/access"; // not Pages'
-  const link = (href, label, title = "") => html`<a class=${cx("nav", (path === href || (path.startsWith(href + "/") && !(href === "/kb" && kbOwn))) && "active")}
+  const link = (href, label, title = "", extra = "") => html`<a class=${cx("nav", extra, (path === href || (path.startsWith(href + "/") && !(href === "/kb" && kbOwn))) && "active")}
     href=${href} title=${title || undefined}>${label}</a>`;
   return html`<aside class="sidebar" aria-label="sessions">
     <div class="side-head"><a class="brand" href="/">mado</a></div>
@@ -94,9 +94,14 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
       <a class=${cx("new-btn", me.chat_enabled && "secondary")} href="/new?kind=code"><${IconCode} /> ${t("nav.new_code")}</a>
       ${me.inbox && !me.kb && html`<a class=${cx("new-btn", "secondary", path === "/inbox" && "active")} href="/inbox"><${IconInbox} /> ${t("nav.inbox")}</a>`}
       ${me.records && html`<a class=${cx("new-btn", "secondary", path.startsWith("/day") && "active")} href="/day"><${IconDay} /> ${t("nav.today")}</a>`}
-      ${approvals > 0 && html`<a class=${cx("new-btn", "secondary", "approvals-btn", path === "/approvals" && "active")} href="/approvals">
-        <${IconCheck} /> ${t("nav.approvals")} <span class="count-badge" aria-label=${t("nav.approvals_waiting", { n: approvals })}>${approvals}</span></a>`}
     </div>
+    <nav class="side-links" aria-label=${t("nav.main")}>
+      ${link("/", t("nav.home"))}
+      ${me.kb && link("/kb", t("nav.pages"), t("nav.pages_title"))}
+      ${link("/approvals", html`${t("nav.approvals")}${approvals > 0 && html`<span class="count-badge"
+        aria-label=${t("nav.approvals_waiting", { n: approvals })}>${approvals}</span>`}`, "", approvals > 0 && "pending")}
+      ${!me.kb && html`${link("/sessions", t("nav.all_sessions"))}${me.records && link("/records", t("nav.records"))}`}
+    </nav>
     <label class="search"><${IconSearch} />
       <input type="search" placeholder=${t("nav.search")} value=${q} onInput=${(e) => setQ(e.currentTarget.value)} aria-label=${t("nav.search_sessions")} />
     </label>
@@ -128,12 +133,6 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
         });
       })()}
     </nav>
-    <div class="side-links">
-      ${link("/", t("nav.home"))}
-      ${me.kb && link("/kb", t("nav.pages"), t("nav.pages_title"))}
-      ${link("/approvals", t("nav.approvals"))}
-      ${!me.kb && html`${link("/sessions", t("nav.all_sessions"))}${me.records && link("/records", t("nav.records"))}`}
-    </div>
     <div class="user">
       <button type="button" class="user-btn" aria-expanded=${menu} onClick=${() => setMenu(!menu)}>
         <span class="avatar">${(me.name || me.email || "?").slice(0, 1).toUpperCase()}</span>

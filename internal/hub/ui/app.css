@@ -167,7 +167,10 @@ a.r-gtitle:hover { text-decoration: underline; }
 .dot.off { background: transparent; border: 1px solid var(--border-strong); }
 @keyframes pulse { 50% { opacity: .35; } }
 .empty { padding: 8px 10px; font-size: 14px; }
-.side-links { border-top: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; }
+/* Home, Pages, Approvals: compact rows between the action buttons and the search box */
+.side-links { padding: 0 8px 6px; display: flex; flex-direction: column; flex: none; }
+.side-links .nav { display: flex; align-items: center; gap: 8px; }
+.side-links .nav.pending { color: var(--fg); font-weight: 600; }
 .nav { padding: 5px 10px; border-radius: 8px; color: var(--fg-soft); text-decoration: none; font-size: 14px; }
 .nav:hover, .nav.active { background: var(--bg-soft); }
 .user { border-top: 1px solid var(--border); padding: 8px; position: relative; }
@@ -975,7 +978,6 @@ code.wrap { overflow-wrap: anywhere; word-break: break-all; }
 .ta-recent a { overflow-wrap: anywhere; }
 .count-badge { margin-left: auto; min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--accent-fg);
   font-size: 12px; font-weight: 700; text-align: center; line-height: 20px; }
-.approvals-btn { border-color: var(--accent); }
 .grants { list-style: none; padding: 0; margin: 0; }
 .grants li { padding: 8px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .grants .g-title { font-weight: 600; }
