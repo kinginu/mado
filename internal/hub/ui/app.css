@@ -836,6 +836,11 @@ button.link:disabled { color: var(--muted); }
 .state.s-rt-rejected { background: var(--bg-soft); color: var(--muted); }
 .tz-buttons { align-items: center; }
 .tz-form { display: flex; gap: 6px; flex: 1 1 240px; min-width: 0; }
+.folder-order h4 { margin: 14px 0 2px; font-size: 14px; }
+.fo-list { list-style: none; margin: 6px 0; padding: 0; max-width: 360px; }
+.fo-list li { display: flex; align-items: center; gap: 6px; padding: 2px 0; border-bottom: 1px solid var(--border); }
+.fo-list .fo-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fo-list button { min-width: 32px; padding: 2px 8px; }
 .tz-form input { flex: 1; }
 @media (max-width: 640px) {
   table.rec-table, table.rec-table tbody, table.rec-table tr, table.rec-table td { display: block; width: 100%; }

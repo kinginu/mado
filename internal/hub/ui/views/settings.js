@@ -8,6 +8,8 @@ import { Page, Stat } from "./page.js";
 import { PushSettings } from "../components/pushsettings.js";
 import { fmtMoney, fmtTime, themePref, setThemePref } from "../util.js";
 import { t, locale, setLocale, LOCALES } from "../i18n.js";
+import { listFolders } from "../kb/pages_api.js";
+import { orderTop, setFolderOrder } from "../kb/tree_model.js";
 
 /** The UI language: stored with the user, mirrored on this device for an offline start. */
 function Language({ app }) {
@@ -44,6 +46,75 @@ function Theme({ app }) {
         class=${cur === id ? "" : "secondary"} onClick=${() => pick(id)}>${name}</button>`)}
     </div>
   </section>`;
+}
+
+/** Mounts (DESIGN §41.3): where each view shows in the tree; empty hides it. */
+const MOUNTS = ["people", "life", "inbox", "archive", "maps"];
+function Mounts({ app }) {
+  const cur = Object.fromEntries((app.me.mounts || []).map((/** @type {any} */ m) => [m.view, m.path]));
+  const [v, setV] = useState(/** @type {Record<string, string>} */ (Object.fromEntries(MOUNTS.map((k) => [k, cur[k] || ""]))));
+  const save = async (/** @type {Event} */ e) => {
+    e.preventDefault();
+    try { const r = await api("PATCH", "/api/me", { mounts: v }); app.me.mounts = r.mounts; toast(t("settings.saved"), "info"); } catch (err) { toast(/** @type {any} */ (err).message); }
+  };
+  const label = (/** @type {string} */ k) => ({ people: t("settings.mount.people"), life: t("settings.mount.life"), inbox: t("settings.mount.inbox"),
+    archive: t("settings.mount.archive"), maps: t("settings.mount.maps") })[k] || k;
+  return html`<section class="card"><form onSubmit=${save}>
+    <h3 class="section-h first">${t("settings.folders")}</h3>
+    <p class="small muted">${t("settings.folders_help")}</p>
+    ${MOUNTS.map((k) => html`<label class="kv" key=${k}><span class="k">${label(k)}</span>
+      <input value=${v[k]} onInput=${(/** @type {any} */ e) => setV({ ...v, [k]: e.currentTarget.value })} /></label>`)}
+    <div class="buttons"><button type="submit" class="secondary">${t("settings.save")}</button></div></form>
+    <${FolderOrder} app=${app} /></section>`;
+}
+
+/** The order of the top-level folders (DESIGN §41.3): up and down, saved with the user. */
+function FolderOrder({ app }) {
+  const [names, setNames] = useState(/** @type {string[]|null} */ (null));
+  const [focus, setFocus] = useState(/** @type {{i: number, d: number}|null} */ (null));
+  const arrange = (/** @type {string[]} */ order, /** @type {string[]} */ tops) =>
+    orderTop([...new Set(tops)].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), order, (n) => n);
+  useEffect(() => {
+    listFolders().then((r) => {
+      const tops = (r.folders || []).filter((/** @type {any} */ f) => !f.parent).map((/** @type {any} */ f) => f.path);
+      for (const m of app.me.mounts || []) tops.push(m.path.split("/")[0]);
+      setNames(arrange(app.me.folder_order || [], tops));
+    }, () => setNames(null));
+  }, []);
+  // the moved folder's button keeps the focus; at an end, its other button takes it
+  useEffect(() => {
+    if (!focus) return;
+    const b = /** @type {HTMLButtonElement|null} */ (document.getElementById("fo-" + (focus.d < 0 ? "up" : "dn") + "-" + focus.i));
+    const o = /** @type {HTMLButtonElement|null} */ (document.getElementById("fo-" + (focus.d < 0 ? "dn" : "up") + "-" + focus.i));
+    (b && !b.disabled ? b : o)?.focus();
+  }, [names, focus]);
+  if (!names || !names.length) return null;
+  const move = (/** @type {number} */ i, /** @type {number} */ d) => {
+    const n = [...names];
+    [n[i], n[i + d]] = [n[i + d], n[i]];
+    setNames(n);
+    setFocus({ i: i + d, d });
+  };
+  const save = async (/** @type {string[]} */ order) => {
+    try {
+      const r = await api("PATCH", "/api/me", { folder_order: order });
+      app.me.folder_order = r.folder_order;
+      setFolderOrder(r.folder_order);
+      if (!order.length) setNames(arrange(r.folder_order, names));
+      toast(t("settings.saved"), "info");
+    } catch (err) { toast(/** @type {any} */ (err).message); }
+  };
+  return html`<div class="folder-order">
+    <h4>${t("settings.folder_order")}</h4>
+    <p class="small muted">${t("settings.folder_order_help")}</p>
+    <ol class="fo-list" aria-label=${t("settings.folder_order")}>${names.map((n, i) => html`<li key=${n}>
+      <span class="fo-name">${n}</span>
+      <button type="button" class="secondary small" id=${"fo-up-" + i} disabled=${i === 0} aria-label=${t("settings.folder_up", { name: n })}
+        title=${t("settings.folder_up", { name: n })} onClick=${() => move(i, -1)}>↑</button>
+      <button type="button" class="secondary small" id=${"fo-dn-" + i} disabled=${i === names.length - 1} aria-label=${t("settings.folder_down", { name: n })}
+        title=${t("settings.folder_down", { name: n })} onClick=${() => move(i, 1)}>↓</button></li>`)}</ol>
+    <div class="buttons"><button type="button" class="secondary" onClick=${() => save(names)}>${t("settings.save_order")}</button>
+      <button type="button" class="link" onClick=${() => save([])}>${t("settings.folder_order_reset")}</button></div></div>`;
 }
 
 function Row({ k, children }) {
@@ -113,6 +184,7 @@ export function SettingsView({ app }) {
   return html`<${Page} app=${app} title=${t("nav.settings")}>
     <${Language} app=${app} />
     <${Theme} app=${app} />
+    ${me.kb && html`<${Mounts} app=${app} />`}
     <section class="card">
       <h3 class="section-h first">Account</h3>
       <${Row} k="name">${me.name || html`<span class="muted">not set</span>`}<//>

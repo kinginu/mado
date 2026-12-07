@@ -107,6 +107,7 @@ func (IndexOnly) Check(_ context.Context, typ, src string) (*Parsed, error) {
 						p.Title = textOf(h, false)
 					}
 				}
+				collectRefs(c, "", p)
 			case atom.Section:
 				id := attr(c, "id")
 				if !sectionIDRe.MatchString(id) {
@@ -154,7 +155,8 @@ func firstLi(n *html.Node) string {
 	return found
 }
 
-// collectRefs finds cite[data-kind][data-ref] and attachment links in a section's own content.
+// collectRefs finds cite[data-kind][data-ref], attachment and record links in a section's
+// own content (the header's under section "").
 func collectRefs(sec *html.Node, id string, p *Parsed) {
 	var walk func(*html.Node)
 	walk = func(x *html.Node) {
@@ -167,6 +169,9 @@ func collectRefs(sec *html.Node, id string, p *Parsed) {
 			}
 			if c.DataAtom == atom.A && strings.HasPrefix(attr(c, "href"), "attachment:") {
 				p.Refs = append(p.Refs, Ref{SectionID: id, Kind: "attachment", Ref: strings.TrimPrefix(attr(c, "href"), "attachment:"), Title: textOf(c, false)})
+			}
+			if c.DataAtom == atom.A && recordRe.MatchString(attr(c, "href")) {
+				p.Refs = append(p.Refs, Ref{SectionID: id, Kind: "record", Ref: strings.TrimPrefix(attr(c, "href"), "record:"), Title: textOf(c, false)})
 			}
 			walk(c)
 		}

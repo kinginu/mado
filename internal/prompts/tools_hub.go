@@ -59,3 +59,9 @@ definition: {name (a-z0-9_), title, icon?, description?, fields: [{key, label?, 
 const GuideMapChanges = `propose kind=map {map, changes, reason} proposes structure changes to a map; the owner approves them on a card and nothing changes before.
 changes: [{op: insert|move|remove|group|reorder|link|unlink, item, parent?, at?, new?: {id, ja, en}, group?: plain|alternatives|sequence|tradeoff|parts, axis_ja?, trait_ja?, expect?, subtree?, order?, to?, ja?}].
 `
+
+// GuidePeople is guide topic=people: person records and meeting pages.
+const GuidePeople = `People are records of type person (name, reading, organisation, title, contacts, met, tags, notes); find one with record_query type=person q=NAME before adding, so a person is recorded once.
+A meeting is a page of type meeting (概要, 話した内容, 次にやること, 出典) under the People folder. Its header dl names 日付 (YYYY-MM-DD), 場所 and 参加者, each person a link <a href="record:N">name</a>: the person's record then lists the meeting, so link people rather than only naming them.
+Both start with the access label ask: they are about other people.
+`

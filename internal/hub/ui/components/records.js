@@ -4,6 +4,7 @@ import { html, useState, useEffect } from "../lib.js";
 import { api, get } from "../api.js";
 import { toast } from "./toast.js";
 import { RecordForm } from "./recform.js";
+import { LinkedPages } from "../kb/linked_pages.js";
 import { cx, fmtTime } from "../util.js";
 import { editorText, fieldLabel, fmtDay, fmtValue, recClock } from "../recutil.js";
 
@@ -62,6 +63,7 @@ export function RecordEditor({ t, v, tz, onChange, onClose }) {
       <button type="button" class="deny" onClick=${del}>Delete</button>
     <//>
     ${history && html`<${RecordHistory} id=${v.id} t=${t} />`}
+    <${LinkedPages} id=${v.id} />
     <div class="muted small rec-src">${v.source_session_id
       ? html`From <a href=${"/s/" + v.source_session_id}>${v.source_kind === "chat" ? "a chat" : "its session"}</a>` : `From ${v.source_kind || "ui"}`} · last change by ${editorText[v.editor_kind] || v.editor_kind}</div>
   </div>`;

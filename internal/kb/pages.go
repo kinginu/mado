@@ -120,7 +120,7 @@ func (s *Store) CreatePage(ctx context.Context, user string, np NewPage, a Autho
 		}
 		p := &Page{ID: np.ID, Path: np.Path, Title: np.Title, Type: np.Type, HTML: np.HTML, Version: 1, Label: np.Label,
 			Lead: parsed.Lead, Item: parsed.Item, CreatedAt: now, UpdatedAt: now}
-		res, err = s.commit(ctx, tx, user, p, nil, parsed, a, EventCreated, now)
+		res, err = s.commit(ctx, tx, user, p, nil, "", parsed, a, EventCreated, now)
 		return err
 	})
 	return res, err
@@ -129,7 +129,7 @@ func (s *Store) CreatePage(ctx context.Context, user string, np NewPage, a Autho
 // commit writes a page's derived state for version p.Version: the version row, the
 // section index (versions of changed sections set to p.Version), item links, refs and
 // a provenance event. old is the previous section index (nil for a new page).
-func (s *Store) commit(ctx context.Context, tx *sql.Tx, user string, p *Page, old map[string]Section, parsed *Parsed,
+func (s *Store) commit(ctx context.Context, tx *sql.Tx, user string, p *Page, old map[string]Section, prevHTML string, parsed *Parsed,
 	a Author, kind string, now int64) (*SaveResult, error) {
 	res := &SaveResult{Page: p, Sections: map[string]int64{}, Changed: []string{}, Warnings: parsed.Warnings}
 	seen := map[string]bool{}
@@ -163,8 +163,8 @@ func (s *Store) commit(ctx context.Context, tx *sql.Tx, user string, p *Page, ol
 			}
 		}
 	}
-	if old != nil && len(res.Changed) == 0 {
-		return res, errNoChange
+	if old != nil && len(res.Changed) == 0 && headerHTML(prevHTML) == headerHTML(p.HTML) {
+		return res, errNoChange // a header-only change (title, properties) still saves
 	}
 	changed, _ := json.Marshal(res.Changed)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO kb_page_versions(user_id, page_id, version, html, author_kind, model, session_id,
@@ -181,6 +181,16 @@ func (s *Store) commit(ctx context.Context, tx *sql.Tx, user string, p *Page, ol
 }
 
 var errNoChange = errors.New("no change")
+
+// headerHTML is the page's header as written, "" when there is none.
+func headerHTML(src string) string {
+	i := strings.Index(src, "<header")
+	j := strings.Index(src, "</header>")
+	if i < 0 || j < i {
+		return ""
+	}
+	return src[i:j]
+}
 
 // replaceDerived replaces the item links and refs derived from a page.
 func replaceDerived(ctx context.Context, tx *sql.Tx, user, pageID string, parsed *Parsed) error {
@@ -338,7 +348,7 @@ func (s *Store) saveHTML(ctx context.Context, tx *sql.Tx, user string, p *Page, 
 	if np.Title == "" {
 		np.Title = p.Title
 	}
-	res, err := s.commit(ctx, tx, user, &np, old, parsed, a, EventEdited, now)
+	res, err := s.commit(ctx, tx, user, &np, old, p.HTML, parsed, a, EventEdited, now)
 	if err != nil {
 		return nil, err
 	}

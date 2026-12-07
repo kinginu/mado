@@ -18,6 +18,9 @@ export const getMap = off.getMap;
 /** @param {string} id @param {{title_ja?: string, title_en?: string, kind?: string}} patch */
 export const patchMap = (id, patch) => api("PATCH", M(id), patch);
 /** @param {string} id answers the MapView */
+/** The folder a map belongs to (DESIGN §41.3); "" returns to the folder of its pages. */
+export const setMapFolder = (/** @type {string} */ id, /** @type {string} */ folder) => api("PUT", M(id) + "/folder", { folder });
+
 export const freezeMap = (id) => api("POST", M(id) + "/freeze", {});
 /** @param {string} id the person confirmed: every change lays the draft out afresh */
 export const unfreezeMap = (id) => api("POST", M(id) + "/unfreeze", { confirm: true });

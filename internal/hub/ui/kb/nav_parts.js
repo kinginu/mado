@@ -17,6 +17,7 @@ export function glyphOf(/** @type {string} */ type) {
     case "procedure": return t("glyph.procedure");
     case "project": return t("glyph.project");
     case "note": return t("glyph.note");
+    case "meeting": return t("glyph.meeting");
   }
   return "·";
 }

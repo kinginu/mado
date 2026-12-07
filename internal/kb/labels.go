@@ -11,7 +11,7 @@ import (
 // DefaultTypeLabels are the labels of record types without a stored one: location and
 // health-like types start as ask (DESIGN §33.9); every other type is normal.
 var DefaultTypeLabels = map[string]string{
-	"stay": LabelAsk, "trip": LabelAsk, "weight": LabelAsk, "meal": LabelAsk, "workout": LabelAsk,
+	"stay": LabelAsk, "trip": LabelAsk, "weight": LabelAsk, "meal": LabelAsk, "workout": LabelAsk, "person": LabelAsk,
 }
 
 // Stricter returns the more closed of two labels (never > ask > normal).

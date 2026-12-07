@@ -9,6 +9,7 @@ export const listProjects = () => get("/api/kb/projects");
 export const getProject = (/** @type {string} */ id) => get(P(id));
 export const putSettings = (/** @type {string} */ id, /** @type {any} */ s) => api("PUT", P(id) + "/settings", s);
 export const setSessionProject = (/** @type {string} */ sid, /** @type {string} */ project) => api("PATCH", "/api/sessions/" + sid, { project });
+export const setSessionHome = (/** @type {string} */ sid, /** @type {string} */ home) => api("PATCH", "/api/sessions/" + sid, { home });
 export const setSessionContext = (/** @type {string} */ sid, /** @type {any[]} */ context) => api("PATCH", "/api/sessions/" + sid, { context });
 
 /** The SPA path of a project page with a session open in its panel. */
@@ -20,7 +21,7 @@ export function projectHref(/** @type {string} */ id, sid = "") {
  * Starts a chat in a project with its defaults (else the hub's: Claude Code when a chat
  * worker is up, else the default light model) and returns the session id.
  */
-export async function startProjectChat(/** @type {any} */ me, /** @type {string} */ project, /** @type {any} */ settings = {}, /** @type {any[]|null} */ context = null) {
+export async function startProjectChat(/** @type {any} */ me, /** @type {string} */ project, /** @type {any} */ settings = {}, /** @type {any[]|null} */ context = null, home = "") {
   const cc = (me && me.claude_chat) || {};
   const backend = settings.chat_backend || (cc.available ? cc.default_backend || "claude" : "light");
   let body;
@@ -35,7 +36,8 @@ export async function startProjectChat(/** @type {any} */ me, /** @type {string}
     }
     body = { kind: "chat", backend: "light", model };
   }
-  const r = await api("POST", "/api/sessions", context ? { ...body, project, context } : { ...body, project });
+  const where = home ? { home } : { project }; // a folder home (DESIGN §41.2) or a project
+  const r = await api("POST", "/api/sessions", context ? { ...body, ...where, context } : { ...body, ...where });
   return /** @type {string} */ (r.id);
 }
 

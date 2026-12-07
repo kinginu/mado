@@ -385,6 +385,9 @@ func (h *Hub) startProject(ctx context.Context, user, sessionID, project string,
 	if err := h.store.SetSessionProject(sessionID, p.ID); err != nil {
 		return err
 	}
+	if err := h.store.setSessionHome(sessionID, h.projectHome(ctx, user, p.ID)); err != nil {
+		return err
+	}
 	return h.store.SetSessionContext(sessionID, list)
 }
 
@@ -604,24 +607,39 @@ func (h *Hub) setSessionProject(ctx context.Context, ws *WebSession, s *Session,
 	if err := h.store.SetSessionProject(s.ID, project); err != nil {
 		return err
 	}
+	if err := h.store.setSessionHome(s.ID, h.projectHome(ctx, ws.User.Sub, project)); err != nil {
+		return err
+	}
 	h.store.Audit(ws.User.Sub, "session_project", s.ID+" "+project)
 	return nil
 }
 
-// withProject adds a session's project and context to its view; titles maps page ids
-// to titles (nil: looked up).
-func (h *Hub) withProject(ctx context.Context, v *apiSessionView, s *Session, project string, titles map[string]string) {
-	if project == "" || s.Origin == OriginExternal {
+// withProject adds a session's project and home to its view; titles maps page ids to
+// titles and folders project pages to their folders (nil: looked up).
+func (h *Hub) withProject(ctx context.Context, v *apiSessionView, s *Session, p sessionPlace, titles, folders map[string]string) {
+	if s.Origin == OriginExternal {
 		return
 	}
-	v.Project = project
+	if folders == nil && p.project != "" {
+		folders = h.sessionFolders(ctx, s.OwnerSub)
+	}
+	v.Home = homeOf(p, folders)
+	if p.project == "" {
+		return
+	}
+	v.Project = p.project
 	if titles != nil {
-		v.ProjectTitle = titles[project]
+		v.ProjectTitle = titles[p.project]
 	} else if h.kb != nil {
-		if p, err := h.kb.store.Page(ctx, s.OwnerSub, project); err == nil {
-			v.ProjectTitle = p.Title
+		if pg, err := h.kb.store.Page(ctx, s.OwnerSub, p.project); err == nil {
+			v.ProjectTitle = pg.Title
 		}
 	}
+}
+
+// placeOf is a session's project and stored home.
+func (s *Store) placeOf(id string) sessionPlace {
+	return sessionPlace{project: s.SessionProject(id), home: s.SessionHome(id)}
 }
 
 // withContext adds the chips a session shows before its first message.
@@ -630,6 +648,14 @@ func (h *Hub) withContext(v *apiSessionView, s *Session) {
 	if len(refs) > 0 && !sent && s.State != proto.StateExited {
 		v.Context = refs
 	}
+}
+
+// projectHome is a project's folder, "" for no project.
+func (h *Hub) projectHome(ctx context.Context, user, project string) string {
+	if project == "" {
+		return ""
+	}
+	return h.sessionFolders(ctx, user)[project]
 }
 
 // projectTitles maps the owner's project pages to their titles, for the session list.

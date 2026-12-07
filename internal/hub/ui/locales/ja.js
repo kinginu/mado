@@ -4,12 +4,14 @@ import kb from "./ja_kb.js";
 import map from "./ja_map.js";
 import work from "./ja_work.js";
 import files from "./ja_files.js";
+import nav from "./ja_nav.js";
 
 export default {
   ...kb,
   ...map,
   ...work,
   ...files,
+  ...nav,
   "app.offline_boot": "ハブに接続できない（オフラインか，VPN が切れている）",
   "app.retry": "もう一度",
   "nav.home": "ホーム",
@@ -119,6 +121,7 @@ export default {
   "glyph.procedure": "手",
   "glyph.project": "計",
   "glyph.note": "メ",
+  "glyph.meeting": "会",
   "home.search": "ページ・フォルダ・プロジェクトを探す",
   "home.kind_project": "プロジェクト",
   "home.kind_folder": "フォルダ",

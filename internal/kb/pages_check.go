@@ -192,6 +192,7 @@ var (
 	itemLinkRe = regexp.MustCompile(`^item:([a-z0-9][a-z0-9-]{0,63})$`)
 	pageLinkRe = regexp.MustCompile(`^page:([a-z0-9][a-z0-9-]{0,63})(#([a-z][a-z0-9-]*))?$`)
 	anchorRe   = regexp.MustCompile(`^#([a-z][a-z0-9-]*)$`)
+	recordRe   = regexp.MustCompile(`^record:([1-9][0-9]{0,17})$`)
 	attachRe   = regexp.MustCompile(`^attachment:([^/\\:#?\x00-\x1f]{1,200})(#page=([1-9]\d{0,5}))?$`)
 	schemeRe   = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*):`)
 )

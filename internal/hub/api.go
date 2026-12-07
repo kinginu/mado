@@ -84,6 +84,7 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	// The knowledge base (DESIGN §33.11).
 	h.kbRoutes(mux)
 	h.projectRoutes(mux) // projects (DESIGN §37.3)
+	h.navRoutes(mux)     // mounts, map folders, people (DESIGN §41)
 	h.archiveRoutes(mux) // project archives (DESIGN §38)
 	h.workRoutes(mux)    // work items and attempts (DESIGN §39)
 	h.basisRoutes(mux)   // the basis of statements (DESIGN §39.7)
@@ -184,7 +185,8 @@ func (h *Hub) apiMe(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 		"records":   h.records != nil, "timezone": h.userTZ(ws.User.Sub), "timezone_default": h.cfg.Records.Timezone,
 		"budget": h.userBudgetState(ws.User.Sub), "push": h.push != nil, "kb": h.kb != nil,
 		"claude_chat": h.claudeChatInfo(), // DESIGN §35
-		"locale":      h.store.UserLocale(ws.User.Sub), "theme": h.store.UserTheme(ws.User.Sub)})
+		"locale":      h.store.UserLocale(ws.User.Sub), "theme": h.store.UserTheme(ws.User.Sub),
+		"mounts": h.mounts(ws.User.Sub), "folder_order": h.folderOrder(ws.User.Sub)}) // DESIGN §41.3
 }
 
 // uiLocales are the languages the SPA has tables for (ui/locales).
@@ -244,6 +246,8 @@ type apiSessionView struct {
 	Project      string       `json:"project,omitempty"`
 	ProjectTitle string       `json:"project_title,omitempty"`
 	Context      []ContextRef `json:"context,omitempty"`
+	// Home is the folder the session belongs to (DESIGN §41.2), "" when unfiled.
+	Home string `json:"home,omitempty"`
 }
 
 func (h *Hub) sessionView(s *Session) apiSessionView {
@@ -287,13 +291,14 @@ func (h *Hub) apiSessions(w http.ResponseWriter, r *http.Request, ws *WebSession
 	}
 	all := r.URL.Query().Get("all") == "1"
 	out := make([]apiSessionView, 0, len(ss))
-	projects, titles := h.store.ownerProjects(ws.User.Sub), h.projectTitles(r.Context(), ws.User.Sub)
+	places, titles := h.store.ownerPlaces(ws.User.Sub), h.projectTitles(r.Context(), ws.User.Sub)
+	folders := h.sessionFolders(r.Context(), ws.User.Sub)
 	for _, s := range ss {
 		if s.ResumedBy != "" && !all {
 			continue // continued by a newer session in the chain (§21.6)
 		}
 		v := h.sessionView(s)
-		h.withProject(r.Context(), &v, s, projects[s.ID], titles)
+		h.withProject(r.Context(), &v, s, places[s.ID], titles, folders)
 		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
@@ -318,8 +323,14 @@ func (h *Hub) apiCreateSession(w http.ResponseWriter, r *http.Request, ws *WebSe
 		// Project (DESIGN §37.3): a project page id; Context replaces its default chips.
 		Project string        `json:"project"`
 		Context *[]ContextRef `json:"context"`
+		// Home (DESIGN §41.2): a folder path; ignored when Project is given.
+		Home string `json:"home"`
 	}
 	if !decodeBody(w, r, &q) {
+		return
+	}
+	if err := checkHome(strings.Trim(strings.TrimSpace(q.Home), "/")); err != nil {
+		apiError(w, http.StatusBadRequest, userMessage(err, "bad home"))
 		return
 	}
 	if q.Project != "" {
@@ -365,7 +376,12 @@ func (h *Hub) apiCreateSession(w http.ResponseWriter, r *http.Request, ws *WebSe
 		apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "could not create session"))
 		return
 	}
-	if err := h.startProject(r.Context(), ws.User.Sub, id, q.Project, q.Context); err != nil {
+	if q.Project == "" && q.Home != "" {
+		err = h.startHome(r.Context(), ws.User.Sub, id, q.Home, q.Context)
+	} else {
+		err = h.startProject(r.Context(), ws.User.Sub, id, q.Project, q.Context)
+	}
+	if err != nil {
 		h.log.Warn("session project", "session", id, "err", err)
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"id": id})
@@ -377,7 +393,7 @@ func (h *Hub) apiSession(w http.ResponseWriter, r *http.Request, ws *WebSession)
 		return
 	}
 	v := h.sessionView(s)
-	h.withProject(r.Context(), &v, s, h.store.SessionProject(s.ID), nil)
+	h.withProject(r.Context(), &v, s, h.store.placeOf(s.ID), nil, nil)
 	h.withContext(&v, s)
 	out := map[string]any{"session": v, "usage": h.store.SessionUsage(s.ID)}
 	if s.Kind == KindClaudeChat {
@@ -428,6 +444,7 @@ func (h *Hub) apiPatchSession(w http.ResponseWriter, r *http.Request, ws *WebSes
 		// The primary project ("" clears) and the context chips (DESIGN §37.3).
 		Project *string       `json:"project"`
 		Context *[]ContextRef `json:"context"`
+		Home    *string       `json:"home"` // a folder ("" unfiles; DESIGN §41.2)
 	}
 	if !decodeBody(w, r, &q) {
 		return
@@ -461,6 +478,12 @@ func (h *Hub) apiPatchSession(w http.ResponseWriter, r *http.Request, ws *WebSes
 	}
 	if q.Project != nil {
 		if err := h.setSessionProject(r.Context(), ws, s, *q.Project); err != nil {
+			apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "internal error"))
+			return
+		}
+	}
+	if q.Home != nil && q.Project == nil {
+		if err := h.patchHome(r.Context(), ws, s, *q.Home); err != nil {
 			apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "internal error"))
 			return
 		}
@@ -504,7 +527,7 @@ func (h *Hub) apiPatchSession(w http.ResponseWriter, r *http.Request, ws *WebSes
 		s.Title = t
 	}
 	v := h.sessionView(s)
-	h.withProject(r.Context(), &v, s, h.store.SessionProject(s.ID), nil)
+	h.withProject(r.Context(), &v, s, h.store.placeOf(s.ID), nil, nil)
 	h.withContext(&v, s)
 	out := map[string]any{"session": v}
 	if h.autoSwitchable(s) {
@@ -941,8 +964,11 @@ func (h *Hub) resumeSession(ctx context.Context, ws *WebSession, s *Session) (id
 	if err := h.store.SetResumedBy(s.ID, id); err != nil {
 		h.log.Warn("set resumed_by", "err", err)
 	}
-	if p := h.store.SessionProject(s.ID); p != "" { // the continuation stays in its project
+	if p := h.store.SessionProject(s.ID); p != "" { // the continuation stays in its project and folder
 		_ = h.store.SetSessionProject(id, p)
+	}
+	if home := h.store.SessionHome(s.ID); home != "" {
+		_ = h.store.setSessionHome(id, home)
 	}
 	h.store.Audit(ws.User.Sub, "session_resume", s.ID+" -> "+id)
 	return id, "", nil

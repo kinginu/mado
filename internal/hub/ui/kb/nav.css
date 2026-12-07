@@ -198,3 +198,30 @@ mark { background: color-mix(in srgb, #f2d24b 70%, transparent); color: inherit;
 .pg-archived { padding: 16px; border: 1px solid var(--line); border-radius: 8px; margin: 16px 0; }
 .project-pick { display: flex; flex-direction: column; gap: 4px; }
 .hm-arow.sel { outline: 2px solid var(--accent); }
+
+/* View nodes in the tree and their centre views (DESIGN §41.3) */
+.nv-g[data-t="meeting"] { background: #efe3f3; color: #6a3a7a; }
+.nv-g.nv-v { background: transparent; color: var(--accent); font-size: 13px; }
+.tr.tv { color: var(--muted); }
+.tr.tv .tt { font-style: normal; }
+.tr.tv.cur, .tr.tv:hover { color: var(--fg); }
+.tr.off { opacity: .45; cursor: default; }
+.tr[data-mount] .tt::after { content: " ◆"; font-size: 9px; color: var(--accent); vertical-align: middle; }
+.tn-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 14px; }
+.tn-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px 3px 6px; border: 1px solid var(--border); border-radius: 999px; text-decoration: none; color: var(--fg); font-size: 13px; }
+.tn-chip:hover { background: var(--nv-hover); }
+.tn-chip.off { opacity: .45; pointer-events: none; }
+.tn-new { display: flex; gap: 8px; margin-bottom: 14px; }
+.tn-list { list-style: none; padding: 0; margin: 0; }
+.tn-list li a { display: flex; align-items: center; gap: 8px; padding: 8px 6px; border-bottom: 1px solid var(--border); text-decoration: none; color: var(--fg); }
+.tn-list li a:hover { background: var(--nv-hover); }
+.tn-list .st { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tn-ptable td { vertical-align: top; }
+.tn-ptable button.link { font-weight: 600; padding: 0; }
+.tn-linked ul { margin: 4px 0 0; padding-left: 0; list-style: none; }
+.tn-linked li { padding: 2px 0; }
+.tn-linked a { display: inline-flex; gap: 5px; align-items: center; }
+.tn-maps ul { list-style: none; padding: 0; }
+.tn-maps li { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.u-sub { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin: 8px 0 2px; }
+.kbm-folder { width: 12em; }

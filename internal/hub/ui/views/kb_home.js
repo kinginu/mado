@@ -4,6 +4,7 @@
 import { html, useState, useEffect, useRef } from "../lib.js";
 import { Page } from "./page.js";
 import * as marks from "../kb/marks.js";
+import { orderTop, folderOrder } from "../kb/tree_model.js";
 import { listPages, listFolders, listMaps, mapCounts, search, listSessions, getSession, unreadCounts, pageHref } from "../kb/pages_api.js";
 import { NewPageDialog } from "../kb/page_manage.js";
 import { onFresh } from "../kb/offline.js";
@@ -24,7 +25,7 @@ export async function pool(/** @type {any[]} */ xs, /** @type {number} */ n, /**
 
 
 
-function Tally({ t: c }) {
+export function Tally({ t: c }) {
   if (!c || !c.total) return null;
   const pct = (/** @type {number} */ v) => Math.round((100 * v) / c.total);
   return html`<div class="kbh-tally" title=${t("kb.home.tally_title", { known: c.known, vague: c.vague, other: c.other })}>
@@ -83,7 +84,7 @@ export function KBHomeView({ app }) {
     marks.sync().then(loadUnread);
     Promise.all([listPages(), listFolders()]).then(([r, f]) => {
       const ps = r.pages || [], fs = f.folders || [];
-      setPages(ps); setFolders(fs);
+      setPages(ps); setFolders(orderTop(fs, folderOrder()));
     }, (e) => setErr((x) => ({ ...x, pages: e.message })));
     listMaps().then(async (r) => {
       const ms = r.maps || [];

@@ -206,7 +206,7 @@ view tags each section:
 | `strong` | | `**text**` |
 | `em` | | `*text*` |
 | `code` | | `` `text` `` |
-| `a` | `href` = `item:ID` \| `page:ID` \| `page:ID#section` \| `#section` \| `attachment:NAME` \| `attachment:NAME#page=N` | `[text](item:ID)` (the reference as written) |
+| `a` | `href` = `item:ID` \| `page:ID` \| `page:ID#section` \| `#section` \| `attachment:NAME` \| `attachment:NAME#page=N` \| `record:N` (a record of the user's, such as a person in a meeting's header) | `[text](item:ID)` (the reference as written) |
 | `span class="math"` | | `$TeX$` |
 | `cite` | `data-kind`, `data-ref` (see "References"); only inside a `li` of the `sources` section | `[kind: ref] text` |
 

@@ -926,6 +926,7 @@ var hubGuideTopics = [][2]string{
 	{"record-types", "the user's record types with their fields, and the time now (record-type:NAME for one)"},
 	{"define-record-type", "the definition propose kind=record_type takes"},
 	{"map-changes", "the changes propose kind=map takes"},
+	{"people", "person records and meeting pages"},
 }
 
 func (t *hubTools) guide(ctx context.Context, input json.RawMessage) (tools.Result, error) {
@@ -943,6 +944,8 @@ func (t *hubTools) guide(ctx context.Context, input json.RawMessage) (tools.Resu
 		return tools.Result{Text: prompts.GuideDefineRecordType}, nil
 	case topic == "map-changes":
 		return tools.Result{Text: prompts.GuideMapChanges}, nil
+	case topic == "people":
+		return tools.Result{Text: prompts.GuidePeople}, nil
 	case topic == "record-types" || strings.HasPrefix(topic, "record-type:"):
 		rs, err := t.recSet()
 		if err != nil {

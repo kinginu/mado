@@ -38,7 +38,7 @@ const (
 	ContextLead    = "This conversation was started from the user's knowledge base."
 	ContextPage    = "Page: %q (read page:%s before you rely on what it says)."
 	ContextSection = "The user asks about the section %q of page %s (read page:%s#%s)."
-	ContextFolder  = "Its folder: %s (use it as the prefix for search)."
+	ContextFolder  = "Folder: %s (use it as the prefix for search)."
 	ContextMap     = "Its map: %q (read map:%s shows it)."
 )
 

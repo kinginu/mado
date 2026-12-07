@@ -1,0 +1,27 @@
+name = "meeting"
+title = "会議"
+description = "Notes of a meeting: what it was about, what was said, what comes next. The header names the date, the place and the people, each a link to their person record (record:N)."
+properties = ["日付", "場所", "参加者"]
+
+[roles]
+discussion = "話した内容"
+next = "次にやること"
+
+[[skeleton]]
+role = "summary"
+required = true
+lead = true
+
+[[skeleton]]
+role = "discussion"
+required = true
+nest = ["part"]
+hint = "one part section per topic when there were several"
+
+[[skeleton]]
+role = "next"
+hint = "who does what by when, one list item each"
+
+[[skeleton]]
+role = "sources"
+cites = true
