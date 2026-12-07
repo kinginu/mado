@@ -10,6 +10,8 @@ import { toast } from "./toast.js";
 import { RecordTypeCard } from "./rectype.js";
 import { ToolApprovalCard } from "./toolapproval.js";
 import { CutDetails, FullBody } from "./sessionrecord.js";
+import { WebSearch, MCPPrefix, toolLabel } from "../toolnames.js";
+import { t } from "../i18n.js";
 
 /** Copies text; the Clipboard API needs a secure context, so fall back to a selection. */
 async function copyText(/** @type {string} */ text) {
@@ -89,7 +91,7 @@ export function parseSearchResults(/** @type {string} */ text) {
 }
 
 function isSearch(/** @type {string|undefined} */ tool) {
-  return tool === "web_search" || tool === "mcp__mado__web_search";
+  return tool === WebSearch || tool === MCPPrefix + WebSearch;
 }
 
 function SearchResults({ items }) {
@@ -110,7 +112,7 @@ function BlockView({ node }) {
       return html`<div class=${cls}><${Markdown} html=${b.html} /></div>`;
     case "tool_use":
       return html`<div class=${cls}>
-        <div class="tool"><span class="name">${b.label}</span> <code>${b.text}</code></div>
+        <div class="tool"><span class="name">${toolLabel(b, t)}</span>${b.text && html` <code>${b.text}</code>`}</div>
         <${Details} summary="input" text=${b.detail} b=${b} />
       </div>`;
     case "tool_result": {

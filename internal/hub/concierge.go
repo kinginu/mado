@@ -16,24 +16,16 @@ import (
 
 	"github.com/kinginu/mado/internal/chat"
 	"github.com/kinginu/mado/internal/messages"
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/render"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
 // The concierge (DESIGN §20): a chat session whose tools are mado's own API. It looks
 // at machines and directories freely; every write (mkdir, git init, clone, worktree,
 // new sessions) runs only from a plan the user approved on its card.
-
-// Concierge tool names (DESIGN §20.2).
-const (
-	toolListMachines  = "list_machines"
-	toolListProjects  = "list_projects"
-	toolInspectDir    = "inspect_dir"
-	toolListProfiles  = "list_profiles"
-	toolPropose       = "propose"
-	toolSessionStatus = "session_status"
-)
 
 // Plan states.
 const (
@@ -494,18 +486,11 @@ func (c conciergeTools) Defs() []messages.Tool {
 		"sessions": map[string]any{"type": "array", "items": sess},
 	}, "required": []string{"summary", "prepare", "sessions"}}
 	return []messages.Tool{
-		{Name: toolListMachines, Description: "List the online machines: name, project roots, Claude Code version, number of live sessions.",
-			InputSchema: obj(map[string]any{})},
-		{Name: toolListProjects, Description: "List the top-level directories of each project root of a machine (name, is_git, mtime), newest first, at most 200 per root.",
-			InputSchema: obj(map[string]any{"machine": str("Machine name.")}, "machine")},
-		{Name: toolInspectDir, Description: "Look at one directory inside a root: entries (dirs first, at most 200), the start of its README, the git state (branch, upstream, dirty files, worktrees) and the languages guessed from file names.",
-			InputSchema: obj(map[string]any{"machine": str("Machine name."), "path": str("Absolute path inside a root.")}, "machine", "path")},
-		{Name: toolListProfiles, Description: "List the profiles a session can use (kind, main model, the models behind its aliases) and which one the user used last.",
-			InputSchema: obj(map[string]any{})},
-		{Name: toolPropose, Description: "Propose a plan: prepare steps (mkdir, git_init, clone, worktree) and the sessions to start. The user sees it as a card and approves or rejects it; nothing runs before that. Returns the plan id.",
+		{Name: toolname.Inspect, Description: prompts.Inspect,
+			InputSchema: obj(map[string]any{"what": map[string]any{"type": "string", "enum": []string{"machines", "projects", "dir", "profiles"}},
+				"machine": str("projects, dir: the machine name."), "path": str("dir: an absolute path inside a root.")}, "what")},
+		{Name: toolname.Propose, Description: prompts.ConciergePropose,
 			InputSchema: obj(map[string]any{"plan": plan}, "plan")},
-		{Name: toolSessionStatus, Description: "The state of a session this concierge started (or of all of them when session_id is empty): state, title, machine, cwd, the last messages abbreviated, pending approvals, cost.",
-			InputSchema: obj(map[string]any{"session_id": str("Session id; empty = every session this concierge started.")})},
 	}
 }
 
@@ -520,6 +505,7 @@ func textResult(v any) tools.Result {
 func (c conciergeTools) Run(ctx context.Context, name string, input json.RawMessage) (tools.Result, error) {
 	h := c.h
 	var in struct {
+		What      string          `json:"what"`
 		Machine   string          `json:"machine"`
 		Path      string          `json:"path"`
 		SessionID string          `json:"session_id"`
@@ -528,10 +514,17 @@ func (c conciergeTools) Run(ctx context.Context, name string, input json.RawMess
 	if len(input) > 0 && json.Unmarshal(input, &in) != nil {
 		return tools.Result{}, tools.Error("the tool input is not a JSON object")
 	}
+	if name == toolname.Inspect { // one tool for the four looks; the old names stay the operations
+		name = map[string]string{"machines": toolname.ListMachines, "projects": toolname.ListProjects, "dir": toolname.InspectDir,
+			"profiles": toolname.ListProfiles}[in.What]
+		if name == "" {
+			return tools.Result{}, tools.Error("what: machines, projects, dir or profiles")
+		}
+	}
 	switch name {
-	case toolListMachines:
+	case toolname.ListMachines:
 		return textResult(h.listMachines()), nil
-	case toolListProjects:
+	case toolname.ListProjects:
 		wi, err := h.workerInfoByName(in.Machine)
 		if err != nil {
 			return tools.Result{}, err
@@ -545,7 +538,7 @@ func (c conciergeTools) Run(ctx context.Context, name string, input json.RawMess
 			return tools.Result{}, err
 		}
 		return tools.Result{Text: string(data)}, nil
-	case toolInspectDir:
+	case toolname.InspectDir:
 		wi, err := h.workerInfoByName(in.Machine)
 		if err != nil {
 			return tools.Result{}, err
@@ -562,11 +555,11 @@ func (c conciergeTools) Run(ctx context.Context, name string, input json.RawMess
 			return tools.Result{}, err
 		}
 		return tools.Result{Text: string(data)}, nil
-	case toolListProfiles:
+	case toolname.ListProfiles:
 		return textResult(h.listProfiles(c.owner)), nil
-	case toolPropose:
+	case toolname.Propose:
 		return h.propose(c.sessionID, c.owner, in.Plan)
-	case toolSessionStatus:
+	case toolname.SessionStatus:
 		return h.sessionStatus(c.sessionID, c.owner, in.SessionID)
 	}
 	return tools.Result{}, tools.Error("unknown tool " + name)
@@ -830,8 +823,7 @@ func (h *Hub) propose(sessionID, owner string, raw json.RawMessage) (tools.Resul
 	ev, _ := json.Marshal(map[string]any{"type": "system", "subtype": "mado_plan", "plan_id": rec.ID, "plan": rec.Plan,
 		"state": PlanProposed, "session_id": sessionID})
 	h.notifyWaiting(owner, sessionID, "/s/"+sessionID+"?plan="+rec.ID, "plan-"+rec.ID) // DESIGN §31.9
-	return tools.Result{Text: "plan_id: " + rec.ID + "\nThe plan is shown to the user as a card with Approve and Reject. Nothing has run yet. " +
-		"End your turn now with one short sentence; mado sends you the outcome when the user decides.", Event: ev}, nil
+	return tools.Result{Text: fmt.Sprintf(prompts.PlanProposed, rec.ID), Event: ev}, nil
 }
 
 // sessionStatus answers for one or all of the sessions this concierge started; only
@@ -959,7 +951,7 @@ func (h *Hub) apiPlanDecision(w http.ResponseWriter, r *http.Request, ws *WebSes
 			p.Steps[i].State = stepSkipped
 		}
 		_ = h.store.SavePlan(p)
-		h.appendNote(s.ID, "The user rejected plan "+p.ID+". Nothing was run.")
+		h.appendNote(s.ID, fmt.Sprintf(prompts.PlanRejected, p.ID))
 	}
 	h.publishPlan(p)
 	view, _ := json.Marshal(planJSON(p)) // before runPlan starts changing p

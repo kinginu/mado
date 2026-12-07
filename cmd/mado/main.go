@@ -26,6 +26,7 @@ import (
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/roles"
 	"github.com/kinginu/mado/internal/shim"
+	"github.com/kinginu/mado/internal/toolname"
 	modelusage "github.com/kinginu/mado/internal/usage"
 	"github.com/kinginu/mado/internal/vault"
 	"github.com/kinginu/mado/internal/worker"
@@ -44,6 +45,11 @@ const usage = `usage:
                                                  load the knowledge-base sample content for a user (scratch hubs)
   mado hub kb-import vault|latex <dir> --user <sub> [--config hub.toml] [--dry-run] [--report r.json] …
                                                  import an Obsidian vault or a LaTeX lecture-notes book
+  mado hub project list|plan|archive|restore|delete … --user <sub> [--config hub.toml]
+                                                 archive, restore or delete a project (DESIGN §38)
+  mado hub compact [--config hub.toml]           VACUUM the database once (hub stopped)
+  mado hub tooleval --profile <p> | --chat-model <m> [--tasks a,b] [--repeat N] [--json] [--config hub.toml]
+                                                 score a model on the hub tools (throwaway hub; calls the model)
   mado enroll --hub <url> --name <name> --code <code> [--token-file path]
   mado worker [--config ~/.config/mado/worker.toml]
   mado vault check [--config ~/.config/mado/worker.toml] [--account name]
@@ -121,6 +127,15 @@ func runHub(ctx context.Context, args []string) error {
 	}
 	if len(args) > 0 && args[0] == "kb-import" {
 		return runHubKBImport(ctx, args[1:], os.Stdout)
+	}
+	if len(args) > 0 && args[0] == "project" {
+		return runHubProject(ctx, args[1:], os.Stdout)
+	}
+	if len(args) > 0 && args[0] == "compact" {
+		return runHubCompact(ctx, args[1:], os.Stdout)
+	}
+	if len(args) > 0 && args[0] == "tooleval" {
+		return runHubToolEval(ctx, args[1:], os.Stdout)
 	}
 	fs := flag.NewFlagSet("hub", flag.ExitOnError)
 	cfgPath := fs.String("config", "hub.toml", "hub config")
@@ -468,7 +483,7 @@ func printArgv(args []string, exe string, out io.Writer) error {
 		}
 		f.Job = &proto.Job{Kind: *job, MainModel: *main, System: sys}
 		if *toolList == "" {
-			f.Tools = []string{"propose_task"}
+			f.Tools = []string{toolname.ProposeTask}
 		}
 		params.JobDir = abs
 	}

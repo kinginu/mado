@@ -26,24 +26,22 @@
   --kb-refuted: oklch(0.55 0.10 25);
   --kb-side-w: clamp(380px, 38vw, 620px);
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --kb-neutral: oklch(0.64 0.01 260);
-    --kb-neutral-hi: oklch(0.86 0.02 260);
-    --kb-stroke-L0: 0.76;
-    --kb-stroke-step: -0.045;
-    --kb-text-L0: 0.91;
-    --kb-text-step: -0.025;
-    --kb-tint-L: 0.315;
-    --kb-tint-C: 0.035;
-    --kb-chip-L: 0.37;
-    --kb-chip-C: 0.055;
-    --kb-fade-L: -0.28;
-    --kb-warn: oklch(0.68 0.20 32);
-    --kb-warn-tint: oklch(0.36 0.08 32);
-    --kb-warn-ink: oklch(0.85 0.12 32);
-    --kb-refuted: oklch(0.70 0.10 25);
-  }
+:root[data-theme="dark"] {
+  --kb-neutral: oklch(0.64 0.01 260);
+  --kb-neutral-hi: oklch(0.86 0.02 260);
+  --kb-stroke-L0: 0.76;
+  --kb-stroke-step: -0.045;
+  --kb-text-L0: 0.91;
+  --kb-text-step: -0.025;
+  --kb-tint-L: 0.315;
+  --kb-tint-C: 0.035;
+  --kb-chip-L: 0.37;
+  --kb-chip-C: 0.055;
+  --kb-fade-L: -0.28;
+  --kb-warn: oklch(0.68 0.20 32);
+  --kb-warn-tint: oklch(0.36 0.08 32);
+  --kb-warn-ink: oklch(0.85 0.12 32);
+  --kb-refuted: oklch(0.70 0.10 25);
 }
 
 /* Per-element colours: --kb-hue from a kbh-N class, depth and strength from attributes. */
@@ -173,7 +171,7 @@
 .kbm-tbar rect { fill: var(--kb-stroke); }
 .kbm-tbar rect.bg { fill: color-mix(in oklch, var(--kb-ink) 12%, transparent); }
 .kbm-badge rect { fill: var(--kb-warn); }
-.kbm-badge text { fill: #fff; font-size: 10px; font-weight: 700; font-family: var(--font); }
+.kbm-badge text { fill: var(--kb-bg); font-size: 10px; font-weight: 700; font-family: var(--font); }
 .kbm-ghost circle { fill: none; stroke: var(--kb-neutral); stroke-width: 1; stroke-dasharray: 2 2; opacity: 0.85; }
 .kbm-ghost line { stroke: var(--kb-warn); stroke-width: 1; opacity: 0.7; }
 .kbm-new .dot { fill: var(--kb-warn); }
@@ -213,7 +211,7 @@
 .kbm-cost .kbm-metrics { margin-left: 8px; color: var(--muted); font-size: 12px; }
 .kbm-cost.heavy .kbm-metrics { color: inherit; }
 .kbm-warnbox { padding: 8px 12px; border-radius: 8px; background: var(--kb-warn-tint); color: var(--kb-warn-ink); font-size: 13px; }
-.kbm-status button.st-refuted[aria-pressed="true"] { background: var(--kb-refuted); color: #fff; }
+.kbm-status button.st-refuted[aria-pressed="true"] { background: var(--kb-refuted); color: var(--kb-bg); }
 
 /* ------------------------------------------------------------ legend */
 .kbm-legend { position: absolute; left: 10px; top: 10px; z-index: 5; max-width: 250px; border-radius: 12px; background: var(--kb-panel);

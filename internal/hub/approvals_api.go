@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"sort"
@@ -76,11 +77,13 @@ func (h *Hub) apiDecideApproval(w http.ResponseWriter, r *http.Request, ws *WebS
 		Decision string `json:"decision"`
 		Scope    string `json:"scope"`
 		Reason   string `json:"reason"`
+		// Edit (session_start, DESIGN §39.4) changes the request before it is approved.
+		Edit json.RawMessage `json:"edit"`
 	}
 	if !decodeBody(w, r, &q) {
 		return
 	}
-	a, err := h.decideToolApproval(ws.User.Sub, r.PathValue("id"), q.Decision, approval.Scope(q.Scope), q.Reason)
+	a, err := h.decideToolApproval(ws.User.Sub, r.PathValue("id"), q.Decision, approval.Scope(q.Scope), q.Reason, q.Edit)
 	switch {
 	case errors.Is(err, errApprovalNotFound):
 		apiError(w, http.StatusNotFound, "no such approval request")

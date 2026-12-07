@@ -2,6 +2,7 @@ package render
 
 import (
 	"bufio"
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -201,5 +202,27 @@ func TestDetailCapAndUncut(t *testing.T) {
 	}
 	if whole[1].Detail != long || whole[1].DetailChars != 0 || whole[2].Detail != cut[2].Detail {
 		t.Fatal("uncut blocks differ")
+	}
+}
+
+// A hub tool call reads as what it did, under its new name and its earlier one.
+func TestHubToolOp(t *testing.T) {
+	for _, c := range []struct{ name, in, op, target string }{
+		{"mcp__mado__read", `{"handle":"page:tlb#pitfalls"}`, "read_section", "tlb#pitfalls"},
+		{"read", `{"handle":"outline"}`, "read_outline", ""},
+		{"page_write", `{"op":"correct","page":"fpu","section":"rounding"}`, "page_correct", "fpu#rounding"},
+		{"propose", `{"kind":"session","item":3,"approach":"trace"}`, "propose_session", "trace · #3"},
+		{"record_write", `{"op":"add","type":"attempt"}`, "write_attempt", ""},
+		{"kb_read", `{"page":"tlb"}`, "read_page", "tlb"},
+		{"kb_correct", `{"page":"fpu","section":"rounding"}`, "page_correct", "fpu#rounding"},
+		{"session_start", `{"approach":"trace","item":3}`, "propose_session", "trace · #3"},
+	} {
+		op, target, ok := hubToolOp(c.name, json.RawMessage(c.in))
+		if !ok || op != c.op || target != c.target {
+			t.Errorf("%s %s: %q %q %v", c.name, c.in, op, target, ok)
+		}
+	}
+	if _, _, ok := hubToolOp("Bash", json.RawMessage(`{}`)); ok {
+		t.Error("Bash is not a hub tool")
 	}
 }

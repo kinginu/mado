@@ -17,12 +17,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/router"
 	"github.com/kinginu/mado/internal/shim"
@@ -40,10 +43,19 @@ type Daemon struct {
 	router *router.Server
 
 	claudeVersion string
+	uploads       Uploads // the Files tab's open uploads (DESIGN §40.2)
 
 	hubMu  sync.Mutex
 	hub    *websocket.Conn
 	hubGen uint64 // counts hub connections; a forwarded call remembers its own
+	// The writer's priority (writeLive, sendBulk): live writers waiting for hubMu, the
+	// condition bulk writers wait on, and the time of the last live write.
+	liveWaiting atomic.Int32
+	condOnce    sync.Once
+	hubWake     *sync.Cond
+	lastLive    atomic.Int64
+	// dialClient, when set, dials the hub (tests use it to throttle the connection).
+	dialClient *http.Client
 
 	// calls are the hub tool calls forwarded and not yet answered (DESIGN §35).
 	callsMu sync.Mutex
@@ -67,7 +79,7 @@ type fwdCall struct {
 }
 
 // ErrHubLost answers a hub tool call whose hub connection ended before its result.
-const ErrHubLost = "mado: the connection to the hub was lost during this call, so its outcome is unknown (the tool may or may not have run); check before trying again"
+const ErrHubLost = prompts.HubLost
 
 type session struct {
 	id          string
@@ -224,7 +236,7 @@ func (d *Daemon) connectOnce(ctx context.Context) (up time.Duration, err error) 
 	hdr := http.Header{}
 	hdr.Set("Authorization", "Bearer "+d.token)
 	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	c, _, err := websocket.Dial(dctx, d.cfg.HubURL, &websocket.DialOptions{HTTPHeader: hdr})
+	c, _, err := websocket.Dial(dctx, d.cfg.HubURL, &websocket.DialOptions{HTTPHeader: hdr, HTTPClient: d.dialClient})
 	cancel()
 	if err != nil {
 		return 0, err
@@ -242,12 +254,14 @@ func (d *Daemon) connectOnce(ctx context.Context) (up time.Duration, err error) 
 		d.hubMu.Lock()
 		d.hub = nil
 		d.hubMu.Unlock()
+		d.hubCond().Broadcast() // bulk writers waiting on this connection give up
 		d.failCalls(func(f fwdCall) bool { return f.gen == gen }, ErrHubLost)
 	}()
 	d.log.Info("connected to hub", "url", d.cfg.HubURL)
 
 	caps := []string{"router", "subscription", "approve", "spool", "gc", proto.CapFS}
-	caps = append(caps, proto.CapFSRead) // the file viewer (DESIGN §27)
+	caps = append(caps, proto.CapFSRead)                                     // the file viewer (DESIGN §27)
+	caps = append(caps, proto.CapFSList, proto.CapFSWrite, proto.CapFSRange) // the Files tab (DESIGN §40.2)
 	if d.history != nil {
 		caps = append(caps, "history")
 	}
@@ -326,19 +340,74 @@ func (d *Daemon) connectOnce(ctx context.Context) (up time.Duration, err error) 
 	}
 }
 
+// Frames to the hub share one connection. Live frames (session events, states, tool
+// calls, acks) have strict priority over ingestion (DESIGN §34.3): a bulk writer waits
+// while any live writer is waiting, so a live frame waits at most for the one bulk
+// frame being written, and the ingestion keeps a single batch in flight.
+
+const hubWriteTimeout = 30 * time.Second
+
+// liveRecentFor: live traffic this recent makes the ingestion use smaller batches.
+const liveRecentFor = 5 * time.Second
+
 func (d *Daemon) send(f proto.Frame) error {
+	b, err := proto.Encode(f)
+	if err != nil {
+		return err
+	}
+	return d.writeLive(b, nil)
+}
+
+// writeLive writes a frame ahead of any waiting bulk frame; before runs under the
+// writer lock with the connection's generation, just before the write.
+func (d *Daemon) writeLive(b []byte, before func(gen uint64)) error {
+	d.liveWaiting.Add(1)
+	d.hubMu.Lock()
+	d.liveWaiting.Add(-1)
+	defer func() {
+		d.hubMu.Unlock()
+		d.hubCond().Broadcast()
+	}()
+	d.lastLive.Store(time.Now().UnixNano())
+	if d.hub == nil {
+		return errors.New("hub not connected")
+	}
+	if before != nil {
+		before(d.hubGen)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), hubWriteTimeout)
+	defer cancel()
+	return d.hub.Write(ctx, websocket.MessageText, b)
+}
+
+// sendBulk writes an ingestion frame when no live frame is waiting.
+func (d *Daemon) sendBulk(f proto.Frame) error {
 	b, err := proto.Encode(f)
 	if err != nil {
 		return err
 	}
 	d.hubMu.Lock()
 	defer d.hubMu.Unlock()
+	for d.liveWaiting.Load() > 0 && d.hub != nil {
+		d.hubCond().Wait()
+	}
 	if d.hub == nil {
 		return errors.New("hub not connected")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hubWriteTimeout)
 	defer cancel()
 	return d.hub.Write(ctx, websocket.MessageText, b)
+}
+
+// hubCond is the condition bulk writers wait on (created on first use).
+func (d *Daemon) hubCond() *sync.Cond {
+	d.condOnce.Do(func() { d.hubWake = sync.NewCond(&d.hubMu) })
+	return d.hubWake
+}
+
+// liveRecent reports live frames written in the last liveRecentFor.
+func (d *Daemon) liveRecent() bool {
+	return time.Since(time.Unix(0, d.lastLive.Load())) < liveRecentFor
 }
 
 // forwardCall sends a shim's tool call to the hub and remembers it under the current
@@ -348,27 +417,21 @@ func (d *Daemon) forwardCall(s *session, f *proto.ToolCall) error {
 	if err != nil {
 		return err
 	}
-	d.hubMu.Lock()
-	defer d.hubMu.Unlock()
-	if d.hub == nil {
-		return errors.New("hub not connected")
-	}
 	key := callKey{s.id, f.CallID}
-	d.callsMu.Lock()
-	if d.calls == nil {
-		d.calls = map[callKey]fwdCall{}
-	}
-	d.calls[key] = fwdCall{s: s, gen: d.hubGen}
-	d.callsMu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := d.hub.Write(ctx, websocket.MessageText, b); err != nil {
+	err = d.writeLive(b, func(gen uint64) {
+		d.callsMu.Lock()
+		if d.calls == nil {
+			d.calls = map[callKey]fwdCall{}
+		}
+		d.calls[key] = fwdCall{s: s, gen: gen}
+		d.callsMu.Unlock()
+	})
+	if err != nil {
 		d.callsMu.Lock()
 		delete(d.calls, key)
 		d.callsMu.Unlock()
-		return err
 	}
-	return nil
+	return err
 }
 
 // failCalls answers the forwarded calls that match with an error; text empty only
@@ -499,6 +562,7 @@ func (d *Daemon) handleHub(ctx context.Context, f proto.Frame) {
 		}
 	case *proto.IngestRescan:
 		if d.ingest != nil {
+			d.ingest.parts.Store(slices.Contains(m.Features, proto.IngestFeatureParts))
 			d.ingest.hubReady.Store(true)
 			d.ingest.poke()
 		}
@@ -507,7 +571,15 @@ func (d *Daemon) handleHub(ctx context.Context, f proto.Frame) {
 	case *proto.FSPrepare:
 		_ = d.send(d.fsPrepare(ctx, m))
 	case *proto.FSRead:
-		_ = d.send(d.fsRead(m))
+		if m.Download { // file bytes wait for live frames (DESIGN §34.3)
+			_ = d.sendBulk(d.fsRead(m))
+		} else {
+			_ = d.send(d.fsRead(m))
+		}
+	case *proto.FSList:
+		_ = d.send(d.fsList(m))
+	case *proto.FSWrite:
+		_ = d.send(d.fsWrite(m))
 	case *proto.VaultList, *proto.VaultPrepare, *proto.VaultFill:
 		_ = d.send(d.vaultFrame(ctx, f))
 	case *proto.GC:

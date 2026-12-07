@@ -27,6 +27,9 @@ type ReaderOptions struct {
 	Versions map[string]int64
 	// Append adds text after the page (the generated 関連 block); Page only.
 	Append func(ctx context.Context, p *Page) (string, error)
+	// Tags adds a basis tag after a section's marker (DESIGN §39.7); the key "" is the
+	// page's, after its title.
+	Tags map[string]string
 }
 
 // ReaderView turns page HTML into the reader view: sections as "## heading {#id}",
@@ -69,7 +72,11 @@ func (readerView) Page(ctx context.Context, p *Page, opt ReaderOptions) (string,
 	if title == "" {
 		title = p.Title
 	}
-	r.line(fmt.Sprintf("# %s {#%s}", title, p.ID))
+	head := fmt.Sprintf("# %s {#%s}", title, p.ID)
+	if tag := opt.Tags[""]; tag != "" {
+		head += " " + tag
+	}
+	r.line(head)
 	typ := attr(art, "data-type")
 	if t, ok := LookupPageType(typ); ok {
 		typ = t.Title
@@ -185,7 +192,11 @@ func (r *reader) section(s *html.Node, level int) {
 		heading = strings.TrimSpace(r.inline(e[0]))
 		body = e[1:]
 	}
-	r.line(fmt.Sprintf("%s %s {%s}", strings.Repeat("#", level), heading, strings.Join(marks, " ")))
+	line := fmt.Sprintf("%s %s {%s}", strings.Repeat("#", level), heading, strings.Join(marks, " "))
+	if tag := r.opt.Tags[id]; tag != "" {
+		line += " " + tag
+	}
+	r.line(line)
 	for _, c := range body {
 		if isEl(c, "section") {
 			r.line("")

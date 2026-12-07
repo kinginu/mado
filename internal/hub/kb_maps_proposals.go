@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/kinginu/mado/internal/kb"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // GET /api/kb/maps/{id}/proposals: the owner's pending kb_propose requests for a map
@@ -30,15 +31,24 @@ func (h *Hub) apiKBProposals(w http.ResponseWriter, r *http.Request, ws *WebSess
 		kbError(w, err)
 		return
 	}
-	as, err := h.store.toolApprovals(`owner_sub=? AND tool=? AND state=? ORDER BY created_at DESC LIMIT 100`, sub, kbProposeTool, apPending)
+	as, err := h.store.toolApprovals(`owner_sub=? AND tool IN (?,?) AND state=? ORDER BY created_at DESC LIMIT 100`, sub,
+		toolname.KBPropose, toolname.Propose, apPending)
 	if err != nil {
 		apiError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	out := []kbMapProposal{}
 	for _, a := range as {
+		cont := a.Doc.Continuation
+		if a.Tool == toolname.Propose {
+			var pc proposeCont
+			if json.Unmarshal(cont, &pc) != nil || pc.Kind != proposeMap {
+				continue
+			}
+			cont = pc.Cont
+		}
 		var c kbProposalCont
-		if json.Unmarshal(a.Doc.Continuation, &c) != nil || c.User != sub || c.Map != id {
+		if json.Unmarshal(cont, &c) != nil || c.User != sub || c.Map != id {
 			continue
 		}
 		out = append(out, kbMapProposal{ApprovalID: a.ID, Title: a.Doc.Title, SessionID: a.SessionID, SessionTitle: h.sessionTitle(a.SessionID),

@@ -18,7 +18,7 @@ func TestIngestConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.Ingest.On() || c.Ingest.PollEvery().String() != "10s" || c.Ingest.BatchKB != 1024 || c.Ingest.MaxKBPerSec != 4096 ||
+	if !c.Ingest.On() || c.Ingest.PollEvery().String() != "10s" || c.Ingest.BatchKB != 1024 || c.Ingest.MaxKBPerSec != 0 || c.Ingest.Pace != "auto" ||
 		c.Ingest.StateFile != filepath.Join(home, ".local/state/mado/ingest.json") || c.Ingest.BackfillDays != 0 {
 		t.Fatalf("defaults %+v", c.Ingest)
 	}
@@ -44,7 +44,7 @@ func TestIngestConfigDefaults(t *testing.T) {
 	if c.Ingest.Exclude[0] != filepath.Join(home, "secret") {
 		t.Fatalf("exclude %v", c.Ingest.Exclude)
 	}
-	for _, bad := range []string{"poll = \"10ms\"", "batch_kb = 1", "backfill_days = -1", "exclude = [\"rel/dir\"]", "config_dirs = [\"x\"]"} {
+	for _, bad := range []string{"poll = \"10ms\"", "batch_kb = 1", "pace = \"fast\"", "backfill_days = -1", "exclude = [\"rel/dir\"]", "config_dirs = [\"x\"]"} {
 		os.WriteFile(p, []byte(base+"[ingest]\n"+bad+"\n"), 0o600)
 		if _, err := LoadConfig(p); err == nil || !strings.Contains(err.Error(), "[ingest]") {
 			t.Errorf("%s: %v", bad, err)

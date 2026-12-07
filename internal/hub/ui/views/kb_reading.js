@@ -8,6 +8,7 @@ import { listMaps, getMap, unreadCounts, itemIndex, pageHref } from "../kb/pages
 import { treeIndex, hueClass, itemLabel, fmtMin, goTo } from "../kb/page_util.js";
 import { pool } from "./kb_home.js";
 import { onFresh } from "../kb/offline.js";
+import { t } from "../i18n.js";
 
 export function KBReadingView({ app }) {
   const [data, setData] = useState(/** @type {any} */ (null));
@@ -38,8 +39,8 @@ export function KBReadingView({ app }) {
     e.preventDefault();
     goTo(app, href);
   };
-  if (err) return html`<${Page} app=${app} title="読む順"><div class="kb-error">${err}</div></${Page}>`;
-  if (!data) return html`<${Page} app=${app} title="読む順"><div class="muted kb-loading">読み込み中…</div></${Page}>`;
+  if (err) return html`<${Page} app=${app} title=${t("kb.reading.title")}><div class="kb-error">${err}</div></${Page}>`;
+  if (!data) return html`<${Page} app=${app} title=${t("kb.reading.title")}><div class="muted kb-loading">${t("kb.loading")}</div></${Page}>`;
 
   const { items, per, pages } = data;
   /** The section and its nested ones, or every section of the page. */
@@ -84,24 +85,24 @@ export function KBReadingView({ app }) {
   const bms = marks.bookmarks().filter((x) => pages.has(x.page_id));
   const unreadOf = (/** @type {string} */ pid) => (pages.get(pid).sections || []).filter((/** @type {any} */ s) => isUnread(pid, s)).length;
 
-  return html`<${Page} app=${app} title="読む順">
+  return html`<${Page} app=${app} title=${t("kb.reading.title")}>
     <div class="kbr" onClick=${onClick}>
-      <p class="muted kbr-intro">地図の順に読み通すための一覧．未読は節ごと・版ごと（読んだ後に変わった節も未読に戻る）．</p>
+      <p class="muted kbr-intro">${t("kb.reading.intro")}</p>
       ${maps.map((/** @type {any} */ m) => html`<section class="kbr-map">
-        <h2><a href=${"/kb/maps/" + encodeURIComponent(m.m.id)}>${m.m.title_ja || m.m.id}</a> <small class="muted">${m.total} 節中 ${m.left} 節が未読</small></h2>
+        <h2><a href=${"/kb/maps/" + encodeURIComponent(m.m.id)}>${m.m.title_ja || m.m.id}</a> <small class="muted">${t("kb.reading.left", { n: m.left, total: m.total })}</small></h2>
         <svg class="kbr-progress" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="kbr-bg" width="100" height="4" />
           <rect class="kbr-done" width=${m.total ? Math.round((100 * (m.total - m.left)) / m.total) : 0} height="4" /></svg>
-        ${!m.left && html`<p class="muted">この地図の節はすべて既読</p>`}
+        ${!m.left && html`<p class="muted">${t("kb.reading.all_read")}</p>`}
         ${m.groups.map((g) => html`<div class=${"kbr-region " + hueClass(m.ix.hues[g.region])}><h3>${itemLabel(items, g.region)}</h3>
           <ul>${g.rows.map((r) => html`<li><a href=${pageHref(r.page, r.sid)}>${head(r.page, r.sid)}</a>
-            ${r.state === "changed" && html`<span class="kbr-chg">更新あり</span>`} <small class="muted">（${itemLabel(items, r.item)}）</small></li>`)}</ul></div>`)}
+            ${r.state === "changed" && html`<span class="kbr-chg">${t("kb.changed")}</span>`} <small class="muted">${t("kb.paren", { x: itemLabel(items, r.item) })}</small></li>`)}</ul></div>`)}
       </section>`)}
-      <section class="kbr-list"><h2>続きから読む <small class="muted">最近読んだ順</small></h2>
-        ${!resume.length ? html`<p class="muted">まだない</p>` : html`<ul>${resume.map((p) => html`<li>
+      <section class="kbr-list"><h2>${t("kb.continue")} <small class="muted">${t("kb.reading.recent")}</small></h2>
+        ${!resume.length ? html`<p class="muted">${t("kb.reading.none_yet")}</p>` : html`<ul>${resume.map((p) => html`<li>
           <a href=${"/kb/pages/" + encodeURIComponent(p.page_id) + "?resume=1"}>${head(p.page_id, p.section_id)}</a>
-          <small class="muted"> ${fmtMin(p.at)} 未読 ${unreadOf(p.page_id)} 節</small></li>`)}</ul>`}</section>
-      <section class="kbr-list"><h2>しおり</h2>
-        ${!bms.length ? html`<p class="muted">まだない</p>` : html`<ul>${bms.map((b) => html`<li>
+          <small class="muted"> ${fmtMin(p.at)} ${t("kb.home.unread_n", { n: unreadOf(p.page_id) })}</small></li>`)}</ul>`}</section>
+      <section class="kbr-list"><h2>${t("kb.page.bookmark")}</h2>
+        ${!bms.length ? html`<p class="muted">${t("kb.reading.none_yet")}</p>` : html`<ul>${bms.map((b) => html`<li>
           <a href=${pageHref(b.page_id, b.section_id)}>${head(b.page_id, b.section_id)}</a> <small class="muted">${fmtMin(b.at)}</small></li>`)}</ul>`}</section>
     </div>
   </${Page}>`;

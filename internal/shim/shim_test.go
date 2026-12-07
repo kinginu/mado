@@ -15,6 +15,7 @@ import (
 
 	"github.com/kinginu/mado/internal/approve"
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // The test binary doubles as a fake `claude` and as the approve-tool MCP server.
@@ -580,12 +581,12 @@ func TestToolCallRelay(t *testing.T) {
 	}
 	got := make(chan answer, 1)
 	go func() {
-		text, isErr := approve.SocketToolCaller(sock, 5*time.Second)(context.Background(), "web_search", json.RawMessage(`{"query":"otters"}`))
+		text, isErr := approve.SocketToolCaller(sock, 5*time.Second)(context.Background(), toolname.WebSearch, json.RawMessage(`{"query":"otters"}`))
 		got <- answer{text, isErr}
 	}()
 	frames := d.until("tool_call", func(m proto.Local) bool { return m.T == proto.LToolCall })
 	call := frames[len(frames)-1]
-	if call.ToolName != "web_search" || string(call.Input) != `{"query":"otters"}` || call.CallID == "" {
+	if call.ToolName != toolname.WebSearch || string(call.Input) != `{"query":"otters"}` || call.CallID == "" {
 		t.Fatalf("call %+v", call)
 	}
 	d.lc.Write(proto.Local{T: proto.LToolResult, CallID: "someone-else", Text: "wrong"})
@@ -594,7 +595,7 @@ func TestToolCallRelay(t *testing.T) {
 		t.Fatalf("answer %+v", a)
 	}
 	// No answer: the caller gives claude an error result after its timeout.
-	text, isErr := approve.SocketToolCaller(sock, 200*time.Millisecond)(context.Background(), "fetch_url", nil)
+	text, isErr := approve.SocketToolCaller(sock, 200*time.Millisecond)(context.Background(), toolname.FetchURL, nil)
 	if !isErr || !strings.Contains(text, "did not answer within 200ms") {
 		t.Fatalf("timeout answer %q %v", text, isErr)
 	}
@@ -633,7 +634,7 @@ func TestToolCallFailsWhenDaemonLeaves(t *testing.T) {
 	got := make(chan answer, 1)
 	go func() {
 		start := time.Now()
-		text, isErr := approve.SocketToolCaller(sock, time.Minute)(context.Background(), "record_add", json.RawMessage(`{}`))
+		text, isErr := approve.SocketToolCaller(sock, time.Minute)(context.Background(), toolname.RecordAdd, json.RawMessage(`{}`))
 		got <- answer{text, isErr, time.Since(start)}
 	}()
 	frames := d.until("tool_call", func(m proto.Local) bool { return m.T == proto.LToolCall })
@@ -667,7 +668,7 @@ func TestToolCallFailsWhenDaemonLeaves(t *testing.T) {
 	}
 	// The session still relays new calls.
 	go func() {
-		text, isErr := approve.SocketToolCaller(sock, 5*time.Second)(context.Background(), "web_search", nil)
+		text, isErr := approve.SocketToolCaller(sock, 5*time.Second)(context.Background(), toolname.WebSearch, nil)
 		got <- answer{text: text, isErr: isErr}
 	}()
 	frames = d3.until("tool_call", func(m proto.Local) bool { return m.T == proto.LToolCall })

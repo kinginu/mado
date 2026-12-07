@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
@@ -58,7 +59,8 @@ size = "1536x1024"
 		t.Fatal(err)
 	}
 	defer h.Close()
-	if got := strings.Join(h.tools.Names(), ","); got != "web_search,fetch_url,generate_image" || strings.Join(h.tools.CodeNames(), ",") != "web_search,fetch_url" {
+	if got := strings.Join(h.tools.Names(), ","); got != toolname.WebSearch+","+toolname.FetchURL+","+toolname.GenerateImage ||
+		strings.Join(h.tools.CodeNames(), ",") != toolname.WebSearch+","+toolname.FetchURL {
 		t.Fatalf("names %s", got)
 	}
 	for _, bad := range []string{"[chat.tools.search]\nkind = \"bing\"\n", "[chat.tools]\nfetch_max_chars = 1\n", "[chat.tools]\nsearch_kind = \"x\"\n"} {
@@ -101,7 +103,7 @@ func TestChatGeneratesImage(t *testing.T) {
 		n++
 		w.Header().Set("Content-Type", "text/event-stream")
 		if n == 1 {
-			io.WriteString(w, toolUseStream("msg_1", "generate_image", `{"prompt":"a red otter"}`))
+			io.WriteString(w, toolUseStream("msg_1", toolname.GenerateImage, `{"prompt":"a red otter"}`))
 			return
 		}
 		io.WriteString(w, chatStream("msg_2", "Here it is."))
@@ -109,7 +111,7 @@ func TestChatGeneratesImage(t *testing.T) {
 	sid := x.newChat(t, "glm-5.3", "")
 	var detail struct{ Tools []string }
 	x.getJSON(t, "/api/sessions/"+sid, &detail)
-	if strings.Join(detail.Tools, ",") != "generate_image,kb_guide,kb_item,kb_map,kb_more,kb_outline,kb_page_create,kb_patch,kb_propose,kb_read,kb_search,kb_status,propose_record_type,record_add,record_delete,record_query,record_types,record_update" {
+	if strings.Join(detail.Tools, ",") != sortedTools([]string{toolname.GenerateImage}, hubToolNames) {
 		t.Fatalf("panel tools %v", detail.Tools)
 	}
 	if st := x.do(t, "POST", "/api/sessions/"+sid+"/send", map[string]any{"text": "draw an otter"}, nil); st != 202 {
@@ -179,27 +181,27 @@ func TestCodeSessionToolCall(t *testing.T) {
 	apiDo(t, x.c, x.th.srv.URL, csrf, "POST", "/api/sessions", map[string]any{"kind": "code", "machine": x.mID, "cwd": "/proj/a",
 		"profile": "subscription", "main_model": "opus"}, &created)
 	st := x.fw.next(proto.TStartSession).(*proto.StartSession)
-	if strings.Join(st.Tools, ",") != "web_search,fetch_url" {
+	if strings.Join(st.Tools, ",") != toolname.WebSearch+","+toolname.FetchURL {
 		t.Fatalf("start_session tools %v", st.Tools)
 	}
 	x.fw.send(&proto.Ack{Ref: st.ID, OK: true})
-	x.fw.send(&proto.ToolCall{SessionID: created.ID, CallID: "c1", Name: "web_search", Args: json.RawMessage(`{"query":"otters"}`)})
+	x.fw.send(&proto.ToolCall{SessionID: created.ID, CallID: "c1", Name: toolname.WebSearch, Args: json.RawMessage(`{"query":"otters"}`)})
 	r := x.fw.next(proto.TToolResult).(*proto.ToolResult)
 	if r.CallID != "c1" || r.IsError || !strings.Contains(r.Content, "1. Sea otter\n   https://en.wikipedia.org/wiki/Sea_otter") {
 		t.Fatalf("result %+v", r)
 	}
 	// The SSRF guard holds for code sessions too; generate_image is chat only.
-	x.fw.send(&proto.ToolCall{SessionID: created.ID, CallID: "c2", Name: "fetch_url", Args: json.RawMessage(`{"url":"http://169.254.169.254/latest/meta-data/"}`)})
+	x.fw.send(&proto.ToolCall{SessionID: created.ID, CallID: "c2", Name: toolname.FetchURL, Args: json.RawMessage(`{"url":"http://169.254.169.254/latest/meta-data/"}`)})
 	r = x.fw.next(proto.TToolResult).(*proto.ToolResult)
 	if !r.IsError || !strings.Contains(r.Content, "private") {
 		t.Fatalf("metadata fetch %+v", r)
 	}
-	x.fw.send(&proto.ToolCall{SessionID: created.ID, CallID: "c3", Name: "generate_image", Args: json.RawMessage(`{"prompt":"x"}`)})
+	x.fw.send(&proto.ToolCall{SessionID: created.ID, CallID: "c3", Name: toolname.GenerateImage, Args: json.RawMessage(`{"prompt":"x"}`)})
 	r = x.fw.next(proto.TToolResult).(*proto.ToolResult)
 	if !r.IsError || !strings.Contains(r.Content, "not offered to this session") {
 		t.Fatalf("image from code %+v", r)
 	}
 	// A call for a session of another machine gets no answer.
-	x.fw.send(&proto.ToolCall{SessionID: proto.NewID(), CallID: "c4", Name: "web_search", Args: json.RawMessage(`{"query":"x"}`)})
+	x.fw.send(&proto.ToolCall{SessionID: proto.NewID(), CallID: "c4", Name: toolname.WebSearch, Args: json.RawMessage(`{"query":"x"}`)})
 	x.fw.quiet(300 * time.Millisecond)
 }

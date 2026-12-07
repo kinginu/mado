@@ -612,11 +612,3 @@ func (a *assembler) dispatch(evType string, data []byte, send func(Event) bool, 
 	}
 	return false, nil
 }
-
-// DefaultClient is used by the package-level Stream.
-var DefaultClient = NewClient()
-
-// Stream calls DefaultClient.Stream.
-func Stream(ctx context.Context, up Upstream, req Request) (<-chan Event, error) {
-	return DefaultClient.Stream(ctx, up, req)
-}

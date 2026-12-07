@@ -4,6 +4,7 @@
 // new editions are compared before adoption. Project maps colour nodes by their status.
 import { html, useCallback, useEffect, useMemo, useRef, useState } from "../lib.js";
 import { TopBar } from "./session.js";
+import { t, fmtList } from "../i18n.js";
 import { toast } from "../components/toast.js";
 import { getItem, getMarks, listItems, mapCounts, sharedItems } from "../kb/api.js";
 import { pending as pendingMarks, setUnderstanding, subscribe as onMarks } from "../kb/marks.js";
@@ -77,7 +78,7 @@ export function KBMapView({ app, id }) {
   const [chips, setChips] = useState(false);
   const [moves, setMoves] = useState(false);
   const [sel, setSel] = useState("");
-  const [last, setLast] = useState(() => urlFocus()); // the last selected node, for 現在地
+  const [last, setLast] = useState(() => urlFocus()); // the last selected node, for the "here" button
   const [open, setOpen] = useState(false);
   const [linkOn, setLinkOn] = useState("");
   const [q, setQ] = useState("");
@@ -412,16 +413,16 @@ export function KBMapView({ app, id }) {
     } catch (e) { toast(/** @type {any} */ (e).message); }
   };
 
-  // 「この領域を別の地図にする」: a new draft map with the selected region's subtree; this map stays as it is
+  // Split a region off: a new draft map with the selected region's subtree; this map stays as it is
   const [splitting, setSplitting] = useState(false);
   const splitP = tree && sel ? tree.placements.find((/** @type {any} */ p) => p.item_id === sel) : null;
   const splitFrom = splitP && tree && splitP.item_id !== tree.map.root_item ? (splitP.region || splitP.item_id) : "";
   const split = async () => {
-    if (!splitFrom || !confirm("「" + labelOf(splitFrom) + "」とその下を，同じ項目で新しい下書きの地図にします．この地図は変わりません．")) return;
+    if (!splitFrom || !confirm(t("map.view.split_confirm", { label: labelOf(splitFrom) }))) return;
     setSplitting(true);
     try {
       const nid = await splitRegion(tree, splitFrom, labelOf(splitFrom));
-      toast("新しい地図「" + labelOf(splitFrom) + "」を作りました", "info");
+      toast(t("map.view.split_done", { label: labelOf(splitFrom) }), "info");
       app.navigate("/kb/maps/" + encodeURIComponent(nid));
     } catch (e) { toast(/** @type {any} */ (e).message); } finally { setSplitting(false); }
   };
@@ -466,9 +467,9 @@ export function KBMapView({ app, id }) {
     return { g: pg, added, moved, count: added.size };
   }, [preview, g, lang]);
 
-  if (err) return html`<div class="main"><${TopBar} app=${app} title="地図" /><div class="kbm-error">${err}</div></div>`;
+  if (err) return html`<div class="main"><${TopBar} app=${app} title=${t("map.view.title")} /><div class="kbm-error">${err}</div></div>`;
   const map = tree && tree.map;
-  const title = map ? (lang === "en" ? map.title_en || map.title_ja : map.title_ja) : "地図";
+  const title = map ? (lang === "en" ? map.title_en || map.title_ja : map.title_ja) : t("map.view.title");
   const selP = sel && tree ? tree.placements.find((/** @type {any} */ p) => p.item_id === sel) : null;
   const selParent = selP && tree.placements.find((/** @type {any} */ p) => p.item_id === selP.parent);
   const otherLines = selP ? (shared.get(sel) || { maps: [] }).maps.map((/** @type {string} */ m) => {
@@ -484,39 +485,39 @@ export function KBMapView({ app, id }) {
     }
     return { map: m, title: mm.title_ja, path, hue: ot ? hueOf(ot, treeHues(ot), sel) : null };
   }) : [];
-  const warnings = [...((tree && tree.warnings) || [])].filter((w) => /more than about 150/.test(w)).map(() => (tree.placements.length + " 項目：1 枚の目安 100〜150 を超えています"));
+  const warnings = [...((tree && tree.warnings) || [])].filter((w) => /more than about 150/.test(w)).map(() => t("map.view.too_many", { n: tree.placements.length }));
   const regionsList = g ? g.regions.slice().sort((a, b) => (a.r.side === b.r.side ? a.r.ord - b.r.ord : sideRank(a.r.side) - sideRank(b.r.side))) : [];
   const labelOf = (/** @type {string} */ x) => (items[x] || {}).ja || x;
 
-  const langSeg = html`<span class="kbm-seg" role="group" aria-label="表示言語">
-    ${[["ja", "JA"], ["en", "EN"], ["both", "両方"]].map(([v, t]) => html`<button type="button" key=${v} aria-pressed=${lang === v ? "true" : "false"} onClick=${() => setLang(v)}>${t}</button>`)}
+  const langSeg = html`<span class="kbm-seg" role="group" aria-label=${t("map.view.lang")}>
+    ${[["ja", "JA"], ["en", "EN"], ["both", t("map.view.lang_both")]].map(([v, name]) => html`<button type="button" key=${v} aria-pressed=${lang === v ? "true" : "false"} onClick=${() => setLang(v)}>${name}</button>`)}
   </span>`;
   const toolbar = html`<div class="kbm-tools">
-    <select class="kbm-switch" aria-label="地図" value=${id} onChange=${(e) => {
+    <select class="kbm-switch" aria-label=${t("map.view.title")} value=${id} onChange=${(e) => {
       const v = e.currentTarget.value;
       if (v === "+") setDialog("create"); else app.navigate("/kb/maps/" + encodeURIComponent(v));
     }}>
-      ${maps.map((m) => html`<option key=${m.id} value=${m.id}>${(lang === "en" ? m.title_en || m.title_ja : m.title_ja) + (m.kind === "project" ? "（プロジェクト）" : "")}</option>`)}
+      ${maps.map((m) => html`<option key=${m.id} value=${m.id}>${(lang === "en" ? m.title_en || m.title_ja : m.title_ja) + (m.kind === "project" ? t("map.paren", { x: t("map.create.project") }) : "")}</option>`)}
       ${!maps.some((m) => m.id === id) && html`<option value=${id}>${title}</option>`}
-      ${!phone && !off && html`<option value="+">＋ 新しい地図…</option>`}
+      ${!phone && !off && html`<option value="+">${t("map.view.new_map_option")}</option>`}
     </select>
-    <span class="kbm-search"><input type="search" placeholder="地図内を検索" value=${q} aria-label="地図内を検索"
+    <span class="kbm-search"><input type="search" placeholder=${t("map.view.search")} value=${q} aria-label=${t("map.view.search")}
       onInput=${(e) => { setQ(e.currentTarget.value); setHitIdx(0); }} onKeyDown=${onSearchKey} />
       ${q && html`<span class="kbm-hits">${hits.list.length}</span>`}</span>
     ${!phone && langSeg}
-    <button type="button" class="kbm-btn" onClick=${fit} title="全体を表示（0）">全体</button>
+    <button type="button" class="kbm-btn" onClick=${fit} title=${t("map.view.fit_title")}>${t("map.view.fit")}</button>
     <${PinButton} kind="map" id=${id} compact=${phone} />
-    <button type="button" class="kbm-btn" disabled=${!last} onClick=${() => { if (last) { select(last, false); requestAnimationFrame(() => reveal(last, true)); } }} title="最後に選んだ項目へ">現在地</button>
+    <button type="button" class="kbm-btn" disabled=${!last} onClick=${() => { if (last) { select(last, false); requestAnimationFrame(() => reveal(last, true)); } }} title=${t("map.view.here_title")}>${t("map.view.here")}</button>
     ${!phone && map && html`<button type="button" class="kbm-btn" aria-pressed=${editing ? "true" : "false"} disabled=${off}
-      title=${off ? "オフライン：地図の変更にはハブが要る" : ""} onClick=${() => { setEditing(!editing); setLinking(null); }}>編集</button>`}
-    <span class="kbm-menu-wrap"><button type="button" class="kbm-btn" aria-expanded=${menu ? "true" : "false"} aria-label="その他" onClick=${() => setMenu(!menu)}>⋯</button>
+      title=${off ? t("map.view.edit_offline") : ""} onClick=${() => { setEditing(!editing); setLinking(null); }}>${t("map.view.edit")}</button>`}
+    <span class="kbm-menu-wrap"><button type="button" class="kbm-btn" aria-expanded=${menu ? "true" : "false"} aria-label=${t("map.view.more")} onClick=${() => setMenu(!menu)}>⋯</button>
       ${menu && html`<div class="kbm-menu" role="menu">
-        ${phone && html`<div class="kbm-menu-row">表示 ${langSeg}</div>`}
-        <button type="button" role="menuitemcheckbox" aria-checked=${moves ? "true" : "false"} onClick=${() => { setMoves(!moves); setMenu(false); }}>${moves ? "✓ " : ""}前に確認した配置からの動き</button>
-        <button type="button" role="menuitemcheckbox" aria-checked=${legend ? "true" : "false"} onClick=${() => { setLegend(!legend); setMenu(false); }}>${legend ? "✓ " : ""}凡例</button>
-        ${phone && html`<button type="button" role="menuitemcheckbox" aria-checked=${chips ? "true" : "false"} onClick=${() => { setChips(!chips); setMenu(false); }}>${chips ? "✓ " : ""}領域の一覧</button>`}
-        ${!phone && !off && html`<button type="button" role="menuitem" onClick=${() => { setDialog("create"); setMenu(false); }}>新しい地図…</button>`}
-        <a role="menuitem" href="/kb/links">項目・地図・ページの対応</a>
+        ${phone && html`<div class="kbm-menu-row">${t("map.view.show")} ${langSeg}</div>`}
+        <button type="button" role="menuitemcheckbox" aria-checked=${moves ? "true" : "false"} onClick=${() => { setMoves(!moves); setMenu(false); }}>${moves ? "✓ " : ""}${t("map.view.moves")}</button>
+        <button type="button" role="menuitemcheckbox" aria-checked=${legend ? "true" : "false"} onClick=${() => { setLegend(!legend); setMenu(false); }}>${legend ? "✓ " : ""}${t("map.legend.title")}</button>
+        ${phone && html`<button type="button" role="menuitemcheckbox" aria-checked=${chips ? "true" : "false"} onClick=${() => { setChips(!chips); setMenu(false); }}>${chips ? "✓ " : ""}${t("map.view.regions_list")}</button>`}
+        ${!phone && !off && html`<button type="button" role="menuitem" onClick=${() => { setDialog("create"); setMenu(false); }}>${t("map.view.new_map")}</button>`}
+        <a role="menuitem" href="/kb/links">${t("map.links.title")}</a>
       </div>`}</span>
   </div>`;
 
@@ -524,16 +525,16 @@ export function KBMapView({ app, id }) {
   return html`<div class=${"main kbm-main" + (open && sel ? " side-open" : "") + (phone ? " phone" : "")}>
     <${TopBar} app=${app} title=${title} />
     ${toolbar}
-    ${off && html`<div class="kbm-banner status kbm-offline" role="status">オフライン：地図は読むだけ．変更，提案の判断，版の比較，状態の設定はハブにつながってから（理解の印は送信待ちに入る）</div>`}
+    ${off && html`<div class="kbm-banner status kbm-offline" role="status">${t("map.view.offline_banner")}</div>`}
     ${(pending || warnings.length > 0 || growth.newIds.size > 0 || growth.moved.size > 0 || feedback) && html`<div class="kbm-banner status">
       ${warnings.map((w) => html`<span class="kbm-pill warn" key=${w}>${w}</span>`)}
-      ${warnings.length > 0 && html`<span class="kbm-advice">大きな領域を別の地図に分けると読みやすい${!off && !phone ? (splitFrom ? "：" : "（項目を選ぶと，その領域を別の地図にできる）") : ""}
-        ${!off && !phone && splitFrom && html`<button type="button" class="kbm-btn small" disabled=${splitting} onClick=${split}>「${labelOf(splitFrom)}」の領域を別の地図にする</button>`}</span>`}
-      ${growth.newIds.size > 0 && html`<span><span class="kbm-newdot"></span>新しい項目 ${growth.newIds.size}</span>`}
-      ${growth.moved.size > 0 && !feedback && html`<span>動いた項目 ${growth.moved.size}</span>`}
-      ${fb && html`<span class="kbm-metrics">この変更で動いた項目 <b>${fb.moved}</b> / ${fb.common}（最大 ${fb.max_rows} 行${fb.max_lanes ? "・" + fb.max_lanes + " 列" : ""}）・順序の逆転 <b class=${fb.order_violations ? "bad" : ""}>${fb.order_violations}</b>${feedback.over.length ? html`・<b class="bad">あふれた領域 ${feedback.over.map(labelOf).join("，")}</b>` : ""}</span>`}
-      ${pending > 0 && !edition && !off && html`<span class="kbm-pill">提案中の版 ${pending} <button type="button" class="kbm-btn small" onClick=${async () => { try { setEdition(await getEdition(id, pending)); } catch (e) { toast(/** @type {any} */ (e).message); } }}>比べる</button></span>`}
-      ${(growth.newIds.size > 0 || growth.moved.size > 0 || feedback) && html`<button type="button" class="kbm-btn small" onClick=${ack}>確認済みにする</button>`}
+      ${warnings.length > 0 && html`<span class="kbm-advice">${t("map.view.split_advice")}${!off && !phone ? (splitFrom ? t("map.sep") : t("map.view.split_hint")) : ""}
+        ${!off && !phone && splitFrom && html`<button type="button" class="kbm-btn small" disabled=${splitting} title=${t("map.view.split_title")} onClick=${split}>${t("map.view.split", { label: labelOf(splitFrom) })}</button>`}</span>`}
+      ${growth.newIds.size > 0 && html`<span><span class="kbm-newdot"></span>${t("map.view.new_items", { n: growth.newIds.size })}</span>`}
+      ${growth.moved.size > 0 && !feedback && html`<span>${t("map.view.moved_items", { n: growth.moved.size })}</span>`}
+      ${fb && html`<span class="kbm-metrics">${t("map.view.moved_by_change")} <b>${fb.moved}</b> / ${fb.common}${t("map.metrics.max", { rows: fb.max_rows, lanes: fb.max_lanes ? t("map.dot") + t("map.metrics.lanes", { n: fb.max_lanes }) : "" })}${t("map.dot")}${t("map.metrics.order")} <b class=${fb.order_violations ? "bad" : ""}>${fb.order_violations}</b>${feedback.over.length ? html`${t("map.dot")}<b class="bad">${t("map.view.overflowed", { list: fmtList(feedback.over.map(labelOf)) })}</b>` : ""}</span>`}
+      ${pending > 0 && !edition && !off && html`<span class="kbm-pill">${t("map.view.pending_edition", { n: pending })} <button type="button" class="kbm-btn small" onClick=${async () => { try { setEdition(await getEdition(id, pending)); } catch (e) { toast(/** @type {any} */ (e).message); } }}>${t("map.edition.compare")}</button></span>`}
+      ${(growth.newIds.size > 0 || growth.moved.size > 0 || feedback) && html`<button type="button" class="kbm-btn small" title=${t("map.view.ack_title")} onClick=${ack}>${t("map.view.ack")}</button>`}
     </div>`}
     ${proposals.length > 0 && !off && html`<${ProposalBanner} proposals=${proposals} preview=${preview && { ...preview, added: proposal ? proposal.count : 0 }} onPreview=${showPreview}
       draft=${map && map.state !== "frozen"} label=${labelOf}
@@ -542,7 +543,7 @@ export function KBMapView({ app, id }) {
     <div class="kbm-body">
       ${tree && !tree.placements.length && !off && html`<${EmptyMap} mapID=${id} title=${title} known=${known} onChanged=${afterEdit} />`}
       <div class="kbm-stage">
-        <svg ref=${svgRef} class="kbm-svg" tabindex="0" role="application" aria-label=${title + "の地図"} onClick=${onClick} onKeyDown=${onKey}
+        <svg ref=${svgRef} class="kbm-svg" tabindex="0" role="application" aria-label=${t("map.view.svg_label", { title })} onClick=${onClick} onKeyDown=${onKey}
           onPointerDown=${drag.down} onPointerMove=${drag.move} onPointerUp=${drag.up}>
           <g ref=${gRef}>
             ${g && html`<${Sheet} g=${g} hues=${hues} states=${states} tallies=${(counts && counts.counts && counts.counts.regions) || {}} project=${project}
@@ -551,15 +552,15 @@ export function KBMapView({ app, id }) {
             ${drag.preview}
           </g>
         </svg>
-        ${!g && html`<div class="kbm-loading">読み込み中…</div>`}
-        ${linking && html`<div class="kbm-banner pick">リンク先の項目をクリックしてください（Esc で中止）</div>`}
+        ${!g && html`<div class="kbm-loading">${t("map.loading")}</div>`}
+        ${linking && html`<div class="kbm-banner pick">${t("map.view.link_pick")}</div>`}
         <${Legend} open=${legend} setOpen=${setLegend} alt=${alt} setAlt=${setAlt} project=${project} />
-        <div class="kbm-zoom"><button type="button" aria-label="拡大" onClick=${() => pz.current && pz.current.zoomBy(1.3)}>＋</button>
-          <button type="button" aria-label="縮小" onClick=${() => pz.current && pz.current.zoomBy(1 / 1.3)}>−</button></div>
-        ${chips && phone && !open && html`<div class="kbm-chips" role="toolbar" aria-label="領域">
+        <div class="kbm-zoom"><button type="button" aria-label=${t("map.view.zoom_in")} onClick=${() => pz.current && pz.current.zoomBy(1.3)}>＋</button>
+          <button type="button" aria-label=${t("map.view.zoom_out")} onClick=${() => pz.current && pz.current.zoomBy(1 / 1.3)}>−</button></div>
+        ${chips && phone && !open && html`<div class="kbm-chips" role="toolbar" aria-label=${t("map.view.regions")}>
           ${regionsList.map((r) => html`<button type="button" key=${r.id} class=${"kbm-rchip kb-c " + hueClass(hues[r.id])} data-d="1" data-u="known"
             onClick=${() => zoomTo(regionBox(g, r.id))}>${labelOf(r.id)}</button>`)}
-          <button type="button" class="kbm-rchip all" onClick=${fit}>全体</button></div>`}
+          <button type="button" class="kbm-rchip all" onClick=${fit}>${t("map.view.fit")}</button></div>`}
       </div>
       ${open && selP && html`<${SideView} item=${{ id: sel, ...(items[sel] || {}) }} state=${states.get(sel)} hue=${hueOf(tree, hues, sel)} lang=${lang} phone=${phone}
         others=${otherLines} understanding=${{ level: (states.get(sel) || {}).level || "unrated", at: uAt && uAt.level === (states.get(sel) || {}).level ? uAt.at : 0 }} onLevel=${setLevel} onClose=${() => setOpen(false)}
@@ -574,7 +575,7 @@ export function KBMapView({ app, id }) {
       onProposed=${(/** @type {any} */ e) => { setDialog(""); setEdition(e); setPending(e.edition); }} />`}
     ${edition && tree && html`<${EditionCompare} tree=${tree} items=${items} states=${states} edition=${edition} lang=${lang} alt=${alt} hues=${hues}
       phone=${phone} project=${project} onClose=${() => setEdition(null)}
-      onDecided=${async (/** @type {string} */ d) => { setEdition(null); setPending(0); const t = await reload(); if (d === "adopt") { const s = { edition: t.map.edition, positions: posList(t) }; writeSeen(id, s); setSeen(s); setFeedback(null); fitted.current = false; } toast(d === "adopt" ? "新しい版を採用しました" : "新しい版を破棄しました", "info"); }} />`}
+      onDecided=${async (/** @type {string} */ d) => { setEdition(null); setPending(0); const nt = await reload(); if (d === "adopt") { const s = { edition: nt.map.edition, positions: posList(nt) }; writeSeen(id, s); setSeen(s); setFeedback(null); fitted.current = false; } toast(d === "adopt" ? t("map.edition.adopted") : t("map.edition.discarded"), "info"); }} />`}
   </div>`;
 }
 

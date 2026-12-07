@@ -1,5 +1,5 @@
-// Local search over the pages kept on this device (DESIGN §33.22): titles, headings, leads
-// and section text, extracted when a page is stored; an in-memory list rebuilt when the
+// Local search over the pages kept on this device (DESIGN §33.22): ids, titles, paths,
+// headings, leads and section text, extracted when a page is stored; an in-memory list rebuilt when the
 // store changes; substring matching after NFKC and lower case (works for Japanese).
 import { entriesOf, generation } from "./offline.js";
 
@@ -40,7 +40,7 @@ async function rows() {
     const s = e.search;
     if (!s) continue;
     const pid = e.key;
-    out.push({ page_id: pid, path: s.path, title: s.title, lead: s.lead, label: s.label, section_id: "", heading: "", hay: norm(s.title + " " + s.lead), text: s.lead });
+    out.push({ page_id: pid, path: s.path, title: s.title, lead: s.lead, label: s.label, section_id: "", heading: "", hay: norm(s.title + " " + s.lead + " " + s.path + " " + pid), text: s.lead });
     for (const x of s.sections) out.push({ page_id: pid, path: s.path, title: s.title, lead: s.lead, label: s.label, section_id: x.id, heading: x.heading,
       hay: norm(x.heading + " " + x.text), text: x.text });
   }

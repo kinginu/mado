@@ -9,6 +9,7 @@ import (
 
 	"github.com/kinginu/mado/internal/kb"
 	"github.com/kinginu/mado/internal/records"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // A record embed whose ref parses differently in the access check and the renderer
@@ -39,10 +40,10 @@ func TestKBReadRecordEmbedRefIsParsedOnce(t *testing.T) {
 		t.Skipf("record id %d has no octal twin", hidden)
 	}
 	sid, _ := x.createChat(t, map[string]any{"kind": "chat", "backend": "claude", "profile": "subscription"})
-	x.ok(t, sid, "kb_page_create", `{"type":"concept","id":"probe","path":"講義/CS6290/キャッシュ/probe","title":"probe"}`, "created page probe")
+	x.ok(t, sid, toolname.KBPageCreate, `{"type":"concept","id":"probe","path":"講義/CS6290/キャッシュ/probe","title":"probe"}`, "created page probe")
 	html := `<section id="why" data-role="why"><h2>背景</h2><p>本文．</p><figure id="w"><div data-record="` + ref + `"></div><figcaption>x</figcaption></figure></section>`
-	x.ok(t, sid, "kb_patch", jsonArgs(map[string]any{"page": "probe", "summary": "s", "patches": []map[string]any{{"op": "insert", "after": "definition", "html": html}}}))
-	if out := x.ok(t, sid, "kb_read", `{"page":"probe"}`); strings.Contains(out, "secret-run") {
+	x.ok(t, sid, toolname.KBPatch, jsonArgs(map[string]any{"page": "probe", "summary": "s", "patches": []map[string]any{{"op": "insert", "after": "definition", "html": html}}}))
+	if out := x.ok(t, sid, toolname.KBRead, `{"page":"probe"}`); strings.Contains(out, "secret-run") {
 		t.Errorf("a never record leaked through %q:\n%s", ref, out)
 	}
 }
@@ -55,18 +56,18 @@ func TestKBPageGrantDoesNotOpenRecordType(t *testing.T) {
 		t.Fatal(err)
 	}
 	sid, _ := x.createChat(t, map[string]any{"kind": "chat", "backend": "claude", "profile": "subscription"})
-	x.ok(t, sid, "kb_page_create", `{"type":"concept","id":"weight","path":"講義/CS6290/キャッシュ/weight","title":"weight"}`, "created page weight")
+	x.ok(t, sid, toolname.KBPageCreate, `{"type":"concept","id":"weight","path":"講義/CS6290/キャッシュ/weight","title":"weight"}`, "created page weight")
 	html := `<section id="why" data-role="why"><h2>背景</h2><p>本文．</p><figure id="w"><div data-record="type:weight"></div><figcaption>x</figcaption></figure></section>`
-	x.ok(t, sid, "kb_patch", jsonArgs(map[string]any{"page": "weight", "summary": "s", "patches": []map[string]any{{"op": "insert", "after": "definition", "html": html}}}))
+	x.ok(t, sid, toolname.KBPatch, jsonArgs(map[string]any{"page": "weight", "summary": "s", "patches": []map[string]any{{"op": "insert", "after": "definition", "html": html}}}))
 	if err := x.h.kb.store.SetPageLabel(context.Background(), "local", "weight", kb.LabelAsk); err != nil {
 		t.Fatal(err)
 	}
-	r := x.call(t, sid, "kb_read", `{"page":"weight"}`)
+	r := x.call(t, sid, toolname.KBRead, `{"page":"weight"}`)
 	if !strings.Contains(r.Content, "has NOT run") {
 		t.Fatalf("no card: %s", r.Content)
 	}
 	x.approve(t, r.Event, "session")
-	if out := x.ok(t, sid, "kb_read", `{"page":"weight"}`); strings.Contains(out, "77.7") {
+	if out := x.ok(t, sid, toolname.KBRead, `{"page":"weight"}`); strings.Contains(out, "77.7") {
 		t.Errorf("the page grant opened the ask type:\n%s", out)
 	}
 }
@@ -78,10 +79,10 @@ func TestKBItemFindStopsAtAskBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	sid, _ := x.createChat(t, map[string]any{"kind": "chat", "backend": "claude", "profile": "subscription"})
-	if out := x.call(t, sid, "kb_item", `{"op":"find","q":"RAID"}`).Content; strings.Contains(out, "ms-raid") {
+	if out := x.call(t, sid, toolname.KBItem, `{"op":"find","q":"RAID"}`).Content; strings.Contains(out, "ms-raid") {
 		t.Errorf("an item under an ask branch was listed:\n%s", out)
 	}
-	x.ok(t, sid, "kb_item", `{"op":"find","q":"ms"}`, "ms ")
+	x.ok(t, sid, toolname.KBItem, `{"op":"find","q":"ms"}`, "ms ")
 }
 
 // A one-word fix on a fixture page changes that section only (the fixtures are stored

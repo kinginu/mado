@@ -42,7 +42,21 @@ type IngestBatch struct {
 	From  int64      `json:"from"`
 	End   int64      `json:"end"`
 	Lines []string   `json:"lines"`
+	// Part: Lines holds one piece of a single long line (only to a hub that offered
+	// IngestFeatureParts). Pieces are acknowledged with Partial until the last one,
+	// whose ack is the line's.
+	Part *IngestPart `json:"part,omitempty"`
 }
+
+// IngestPart places a piece of a line: Off is the number of bytes of the line before
+// it, Total the line's length; pieces are cut on UTF-8 boundaries.
+type IngestPart struct {
+	Off   int64 `json:"off"`
+	Total int64 `json:"total"`
+}
+
+// IngestFeatureParts: the hub reassembles a long line sent in pieces (IngestBatch.Part).
+const IngestFeatureParts = "parts"
 
 // IngestAck answers one batch (Ref = the batch's frame id). OK means every line is
 // stored, a duplicate or deliberately skipped; the worker then advances to End.
@@ -58,6 +72,7 @@ type IngestAck struct {
 	Duplicate    int    `json:"duplicate"`
 	Covered      int    `json:"covered"` // lines a mado-started session already has
 	Dropped      int    `json:"dropped"`
+	Partial      bool   `json:"partial,omitempty"` // a piece of a line was taken; nothing stored yet
 }
 
 // IngestError is one file's latest failure.
@@ -85,10 +100,25 @@ type IngestStatus struct {
 	Shipped  int64         `json:"shipped"` // bytes acknowledged since the worker started
 	Errors   []IngestError `json:"errors,omitempty"`
 	Backoff  string        `json:"backoff,omitempty"` // the wait after a failed send, while it lasts
+
+	// Progress, sent during a scan too (absent from workers before it).
+	Scanning   bool           `json:"scanning,omitempty"`
+	FilesDone  int            `json:"files_done,omitempty"`  // files shipped to their end, skipped or excluded
+	BytesTotal int64          `json:"bytes_total,omitempty"` // size of the readable files to ship
+	BytesAcked int64          `json:"bytes_acked,omitempty"` // of which acknowledged
+	Rate       int64          `json:"rate,omitempty"`        // acknowledged bytes per second, last minute
+	ETASec     int64          `json:"eta_sec,omitempty"`     // backlog / rate, 0 when unknown
+	ChunkKB    int            `json:"chunk_kb,omitempty"`    // the current batch size of the automatic pacing
+	Unreadable int            `json:"unreadable,omitempty"`  // files the worker may not read (permissions), checked hourly
+	ErrorKinds map[string]int `json:"error_kinds,omitempty"` // files per kind of error
 }
 
-// IngestRescan asks the worker to scan now.
-type IngestRescan struct{ Header }
+// IngestRescan asks the worker to scan now. Features lists what the hub accepts
+// beyond the first release (IngestFeatureParts); old workers ignore it.
+type IngestRescan struct {
+	Header
+	Features []string `json:"features,omitempty"`
+}
 
 func init() {
 	typeOf[TIngestBatch] = func() Frame { return &IngestBatch{} }

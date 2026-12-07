@@ -14,12 +14,39 @@ function ago(/** @type {string} */ iso) {
   return fmtTime(iso);
 }
 
+// eta is a rough duration: "about 3 h 20 min".
+function eta(/** @type {number} */ sec) {
+  if (!sec || sec <= 0) return "";
+  if (sec < 90) return "under 2 min";
+  const m = Math.round(sec / 60);
+  return m < 60 ? `about ${m} min` : `about ${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+// Progress of the worker's current or last scan (workers before it send none).
+function Progress({ st }) {
+  if (!st.bytes_total) return null;
+  const pct = Math.min(100, Math.floor((100 * (st.bytes_acked || 0)) / st.bytes_total));
+  const left = st.backlog > 0 ? [fmtBytes(st.backlog) + " left", st.rate ? fmtBytes(st.rate) + "/s" : "", eta(st.eta_sec)].filter(Boolean).join(" · ") : "done";
+  return html`<div class="ingest-progress">
+    <progress class="imp-bar" max="100" value=${pct} aria-label="ingestion progress"></progress>
+    <div class="muted small">${pct}% of ${fmtBytes(st.bytes_total)} · ${st.files_done || 0} of ${st.files} files · ${left}
+      ${st.chunk_kb ? html` · batches of ${st.chunk_kb} KB` : ""}${st.scanning ? " · scanning" : ""}</div>
+  </div>`;
+}
+
 export function MachineView({ app, name }) {
   const [d, setD] = useState(/** @type {any} */ (null));
   const [owner, setOwner] = useState("");
   const load = () => get(`/api/machines/${encodeURIComponent(name)}/ingest`).then((r) => { setD(r); setOwner(r.owner_set ? r.owner : ""); },
     (e) => { toast(e.message); if (e.status === 404) setD({ missing: true }); });
   useEffect(() => { setD(null); load(); }, [name]);
+  // While the worker catches up, the page follows its progress.
+  const busy = d && d.status && (d.status.scanning || d.status.backlog > 0);
+  useEffect(() => {
+    if (!busy) return;
+    const t = setInterval(load, 10000);
+    return () => clearInterval(t);
+  }, [name, busy]);
   if (!d) return html`<${Page} app=${app} title=${name}><div class="muted">Loading…</div><//>`;
   if (d.missing) return html`<${Page} app=${app} title=${name}><p class="muted">No such machine.</p><//>`;
   const st = d.status;
@@ -38,7 +65,7 @@ export function MachineView({ app, name }) {
   const state = !d.enabled ? html`<span class="pill">off on this hub</span>`
     : !st ? html`<span class="pill">no status yet</span>`
     : st.backoff ? html`<span class="pill warn">waiting ${st.backoff}</span>`
-    : st.pending > 0 ? html`<span class="pill accent">catching up</span>` : html`<span class="pill ok">up to date</span>`;
+    : st.pending > 0 || st.scanning || st.backlog > 0 ? html`<span class="pill accent">catching up</span>` : html`<span class="pill ok">up to date</span>`;
   return html`<${Page} app=${app} title=${"Machine " + d.machine} wide>
     <p>${d.online ? html`<span class="pill ok">online</span>` : html`<span class="pill">offline</span>`}
       ${" "}Transcript ingestion ${state}
@@ -55,8 +82,10 @@ export function MachineView({ app, name }) {
         ${d.online && html`<button type="button" class="secondary" onClick=${rescan}>Scan now</button>`}</div>
       ${!st ? html`<p class="muted">${d.capable === false ? "This worker does not ingest transcripts ([ingest] enabled = false, or an older version)."
         : "The worker has not reported yet."}</p>`
-        : html`<div class="stats">
-          <${Stat} label="Files tracked" value=${st.tracked + st.pending} note=${`${st.files} found · ${st.pending} pending`} />
+        : html`<${Progress} st=${st} />
+        <div class="stats">
+          ${st.scanning ? html`<${Stat} label="Files done" value=${st.files_done || 0} note=${`of ${st.files} found · scanning`} />`
+            : html`<${Stat} label="Files tracked" value=${st.tracked + st.pending} note=${`${st.files} found · ${st.pending} pending`} />`}
           <${Stat} label="Backlog" value=${fmtBytes(st.backlog || 0)} note=${st.deferred ? st.deferred + " live mado sessions held back" : "not yet acknowledged"} />
           <${Stat} label="Last sync" value=${ago(st.last_ack)} note=${"scanned " + ago(st.last_scan)} />
           <${Stat} label="Skipped" value=${(st.skipped || 0) + (st.excluded || 0)} note=${`${st.excluded || 0} excluded · ${st.skipped || 0} before the backfill horizon`} />
@@ -65,6 +94,10 @@ export function MachineView({ app, name }) {
           ${d.status_at && html` · reported ${fmtTime(d.status_at)}`}</p>
         <p class="muted small">On the hub: ${files.files || 0} files, ${files.sessions || 0} sessions, ${files.stored || 0} lines stored,${" "}
           ${files.duplicate || 0} duplicates, ${files.covered || 0} already in mado sessions, ${fmtBytes(files.bytes || 0)} received.</p>
+        ${st.unreadable > 0 && html`<p class="muted small">${st.unreadable} file${st.unreadable > 1 ? "s" : ""} unreadable (permissions): not counted
+          in the backlog, tried again hourly.</p>`}
+        ${st.error_kinds && Object.keys(st.error_kinds).some((k) => !k.startsWith("unreadable")) && html`<p class="muted small">Errors by kind:
+          ${Object.entries(st.error_kinds).filter(([k]) => !k.startsWith("unreadable")).map(([k, n]) => `${k} ${n}`).join(" · ")}</p>`}
         ${st.errors && st.errors.length > 0 && html`<h4>Errors</h4><ul class="list">${st.errors.map((x) => html`<li key=${x.path}>
           <code class="small">${x.path}</code><div class="muted small">${x.error} · ${fmtTime(x.at)}</div></li>`)}</ul>`}`}
     </section>`}
@@ -95,6 +128,7 @@ export function StorageSummary() {
       <${Stat} label="Bodies" value=${fmtBytes(d.blobs.stored)} note=${`${d.blobs.count} shared blobs, ${fmtBytes(d.blobs.size)} uncompressed`} />
     </div>
     ${d.storage_pass_pending > 0 && html`<p class="muted small">${d.storage_pass_pending} older sessions still wait for the storage pass.</p>`}
+    ${d.storage_pass_skipped > 0 && html`<p class="muted small">The storage pass left ${d.storage_pass_skipped} rows it could not convert as they were (see the hub log).</p>`}
     ${d.legacy_history.files > 0 && html`<p class="muted small">The old history import holds ${d.legacy_history.files} files (${fmtBytes(d.legacy_history.bytes)}).</p>`}
     <div class="table-wrap"><table class="data">
       <thead><tr><th>user</th><th>sessions</th><th>terminal</th><th>stored</th></tr></thead>

@@ -6,24 +6,20 @@ import (
 	"strings"
 
 	"github.com/kinginu/mado/internal/messages"
+	"github.com/kinginu/mado/internal/prompts"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // ClaudeSystem is appended to Claude Code's own system prompt in a Claude Code chat
-// (DESIGN §35). It is byte-stable: no date, no user, no session value, so the prompt
-// cache holds across sessions and days; the date reaches the model in a <context>
-// block of the user's message instead (ContextBlock).
-const ClaudeSystem = `You are mado, a helpful assistant in a private, self-hosted chat. This is a conversation, not a coding task.
-Answer in the language the user writes in. You may use Markdown: headings, lists, tables and fenced code blocks with a language tag.
-You have no local tools: no files, no shell, no code execution on this machine. Your tools are mado's (named mcp__mado__…): they reach the user's own data kept by mado (such as records of their life log) and the web. Use a tool when it helps; do not guess what the user's data says.
-A user message may begin with a <context> block written by mado (such as today's date) and <document name="…"> blocks for attached files. Use them; do not quote the context back.
-When a tool answers that an action waits for the owner's decision, end your turn with one short sentence; mado sends you the outcome as a message later.`
+// (DESIGN §35); the date reaches the model in a <context> block (ContextBlock).
+const ClaudeSystem = prompts.ClaudeChat
 
 // KBLine is the system prompt line for sessions offered the knowledge tools.
-const KBLine = "For the user's knowledge base, start with kb_outline, and read kb_guide before writing a page."
+const KBLine = prompts.KBLine
 
 // ClaudeSystemFor is ClaudeSystem with KBLine when the tools include kb_outline.
 func ClaudeSystemFor(tools []string) string {
-	if slices.Contains(tools, "kb_outline") {
+	if slices.Contains(tools, toolname.Read) {
 		return ClaudeSystem + "\n" + KBLine
 	}
 	return ClaudeSystem

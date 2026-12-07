@@ -53,11 +53,13 @@ type chatDigester struct {
 	mu      sync.Mutex
 	running map[string]string // session id -> owner, while it runs
 	queued  map[string]bool   // manual requests not yet taken
-	manual  chan string
-	ctx     context.Context
-	cancel  context.CancelFunc
-	stop    chan struct{}
-	done    chan struct{}
+	// draftWait holds back an attempt whose draft failed (DESIGN §39.5).
+	draftWait map[int64]time.Time
+	manual    chan string
+	ctx       context.Context
+	cancel    context.CancelFunc
+	stop      chan struct{}
+	done      chan struct{}
 }
 
 // setupChatDigest starts the digester when [records] is on and [records.digest]
@@ -113,6 +115,7 @@ func (d *chatDigester) loop() {
 			return
 		case <-t.C:
 			d.runDue(d.now())
+			d.draftAttempts(d.now())
 		case sid := <-d.manual:
 			d.mu.Lock()
 			delete(d.queued, sid)
@@ -169,7 +172,7 @@ func (d *chatDigester) baseline(now time.Time) error {
 		args = append(args, k)
 	}
 	_, err := d.db.Exec(`INSERT OR IGNORE INTO chat_digest_state(session_id, owner_sub, digested_seq)
-		SELECT s.id, s.owner_sub, COALESCE((SELECT MAX(seq) FROM events e WHERE e.session_id=s.id AND e.ts<?), 0)
+		SELECT s.id, s.owner_sub, `+digestedBefore("s.id")+`
 		FROM sessions s WHERE COALESCE(s.kind,'code') IN (`+placeholders(len(kinds))+`) AND COALESCE(s.concierge,0)=0`+notUnrecorded+`
 		AND `+d.originFilter()+` AND NOT EXISTS (SELECT 1 FROM chat_digest_state d WHERE d.session_id=s.id)`, args...)
 	return err
@@ -439,6 +442,10 @@ func (d *chatDigester) digestSession(ctx context.Context, s *Session, st *digest
 	if err != nil {
 		return err
 	}
+	// An event's day is that of the newest time up to it in seq order: transcript times
+	// jump back, and days must not go backwards along the seqs (DESIGN §34.8).
+	dayOf := map[int64]string{}
+	var hw time.Time
 	for rows.Next() {
 		var m meta
 		var ts string
@@ -446,8 +453,11 @@ func (d *chatDigester) digestSession(ctx context.Context, s *Session, st *digest
 			rows.Close()
 			return err
 		}
-		t, _ := time.Parse(time.RFC3339Nano, ts)
-		m.date = t.In(loc).Format("2006-01-02")
+		if t, _ := time.Parse(time.RFC3339Nano, ts); t.After(hw) {
+			hw = t
+		}
+		m.date = hw.In(loc).Format("2006-01-02")
+		dayOf[m.seq] = m.date
 		metas = append(metas, m)
 	}
 	rows.Close()
@@ -483,7 +493,10 @@ func (d *chatDigester) digestSession(ctx context.Context, s *Session, st *digest
 		}
 		for _, e := range evs {
 			after = e.Seq
-			date := e.TS.In(loc).Format("2006-01-02")
+			date, ok := dayOf[e.Seq]
+			if !ok {
+				date = e.TS.In(loc).Format("2006-01-02")
+			}
 			if !affected[date] {
 				continue
 			}

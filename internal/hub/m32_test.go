@@ -200,10 +200,10 @@ func TestBlobsLazyLoadDedupAndDeletion(t *testing.T) {
 	if !strings.Contains(raw, `"mado_elided"`) || len(raw) > 2500 {
 		t.Fatalf("stored inline %d bytes: %.200s", len(raw), raw)
 	}
-	// One blob, referenced by both copies in both sessions (tool_result and toolUseResult).
+	// One blob, referenced once per session: the toolUseResult copy refers to the tool_result.
 	var n, refs int
 	st.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(refs),0) FROM event_blobs`).Scan(&n, &refs)
-	if n != 1 || refs != 4 {
+	if n != 1 || refs != 2 {
 		t.Fatalf("blobs %d refs %d", n, refs)
 	}
 	csrf := apiCSRF(t, x.c, x.th.srv.URL)
@@ -236,7 +236,7 @@ func TestBlobsLazyLoadDedupAndDeletion(t *testing.T) {
 		t.Fatalf("delete %d", st)
 	}
 	st.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(refs),0) FROM event_blobs`).Scan(&n, &refs)
-	if n != 1 || refs != 2 {
+	if n != 1 || refs != 1 {
 		t.Fatalf("after first delete: blobs %d refs %d", n, refs)
 	}
 	// A worker that re-sends the deleted file's old lines does not bring it back.
@@ -361,7 +361,7 @@ func TestStoragePassMigratesOldEvents(t *testing.T) {
 	}
 	var v, inline, blob, rawBytes int64
 	st.db.QueryRow(`SELECT storage_v, bytes_inline, bytes_blob, bytes_raw FROM sessions WHERE id=?`, sid).Scan(&v, &inline, &blob, &rawBytes)
-	if v != 1 || inline == 0 || inline > 5*1000 || blob == 0 || rawBytes < int64(5*len(big)) {
+	if v != storageCurrent || inline == 0 || inline > 5*1000 || blob == 0 || rawBytes < int64(5*len(big)) {
 		t.Fatalf("after the pass: v=%d inline=%d blob=%d raw=%d", v, inline, blob, rawBytes)
 	}
 	evs, _ := st.Events(sid, 0, 10)
@@ -604,6 +604,29 @@ func TestEventBodyPagesAndDownload(t *testing.T) {
 	for _, path := range []string{"2/body?part=0", "2/body?part=0&download=1", "3/body?part=1"} {
 		if code, p := get(oc, ocsrf, base+path); code != 404 || p.Text != "" {
 			t.Errorf("other user %s: %d", path, code)
+		}
+	}
+}
+
+// Retention deletes the external sessions whose last line is older than the limit and
+// leaves newer ones and the hub's own sessions alone.
+func TestIngestRetentionDeletesOnlyOldExternal(t *testing.T) {
+	x := newIngestM2(t)
+	now := time.Now().Truncate(time.Second)
+	old := x.ingest(t, extCID, 0, extLine(extCID, 1, now.Add(-2*time.Hour), "user", "old work"))
+	fresh := x.ingest(t, extCID2, 0, extLine(extCID2, 1, now, "user", "new work"))
+	own := x.session(t, "r", proto.StateIdle, "")
+	if !old.OK || old.SessionID == "" || !fresh.OK || fresh.SessionID == "" {
+		t.Fatalf("ingest %+v %+v", old, fresh)
+	}
+	x.th.h.cfg.Ingest.RetentionDays = 1
+	x.th.h.retainExternal(now.Add(23 * time.Hour)) // the limit falls between the two
+	if _, err := x.th.store.Session(old.SessionID); err == nil {
+		t.Error("old external session kept")
+	}
+	for _, id := range []string{fresh.SessionID, own} {
+		if _, err := x.th.store.Session(id); err != nil {
+			t.Errorf("session %s deleted: %v", id, err)
 		}
 	}
 }

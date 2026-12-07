@@ -437,9 +437,9 @@ func TestRecovery(t *testing.T) {
 
 	// A: daemon restart mid-turn.
 	r.say(sid, "slow two")
-	time.Sleep(200 * time.Millisecond)
+	// The second turn's init is stored: claude is in its 1.5 s wait, so the stop is mid-turn.
+	r.waitFor("turn two started", func() bool { return strings.Count(r.events(sid), `"subtype":"init"`) >= 2 })
 	r.stopDaemon()
-	time.Sleep(300 * time.Millisecond)
 	r.startDaemon()
 	r.waitFor("turn two after daemon restart", func() bool {
 		return strings.Contains(r.events(sid), "reply to slow two: upstream org/A says hi")

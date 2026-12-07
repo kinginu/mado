@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/kinginu/mado/internal/messages"
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/render"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
@@ -105,11 +107,11 @@ func TestToolLoop(t *testing.T) {
 	up := newUpstream(t, func(w http.ResponseWriter, r *http.Request, n int) {
 		switch n {
 		case 1: // two calls in one message
-			sseWrite(w, toolStream("m1", "Let me look.", [2]string{"web_search", `{"query":"sea otters"}`},
-				[2]string{"fetch_url", `{"url":"` + page.URL + `/otters"}`}))
+			sseWrite(w, toolStream("m1", "Let me look.", [2]string{toolname.WebSearch, `{"query":"sea otters"}`},
+				[2]string{toolname.FetchURL, `{"url":"` + page.URL + `/otters"}`}))
 		case 2:
-			sseWrite(w, toolStream("m2", "", [2]string{"generate_image", `{"prompt":"an otter","size":"1024x1024"}`},
-				[2]string{"fetch_url", `{"url":"http://127.0.0.1:1/"}`}))
+			sseWrite(w, toolStream("m2", "", [2]string{toolname.GenerateImage, `{"prompt":"an otter","size":"1024x1024"}`},
+				[2]string{toolname.FetchURL, `{"url":"http://127.0.0.1:1/"}`}))
 		default:
 			sseWrite(w, toolStream("m3", "Here you are."))
 		}
@@ -127,7 +129,7 @@ func TestToolLoop(t *testing.T) {
 	}
 	// Request: custom tools without a type, the guidance sentence.
 	req := up.req(0)
-	if len(req.Tools) != 3 || req.Tools[0].Name != "web_search" || !strings.Contains(req.System, "You have these tools: web_search, fetch_url, generate_image.") {
+	if len(req.Tools) != 3 || req.Tools[0].Name != toolname.WebSearch || !strings.Contains(req.System, strings.Join([]string{toolname.WebSearch, toolname.FetchURL, toolname.GenerateImage}, ", ")) {
 		t.Fatalf("request tools %+v system %q", req.Tools, req.System)
 	}
 	// The results of both calls went back in one user message, in call order.
@@ -192,7 +194,7 @@ func loopUpstream(t *testing.T) *upstream {
 			sseWrite(w, toolStream(fmt.Sprint("m", n), "I searched twice; the third search is left."))
 			return
 		}
-		sseWrite(w, toolStream(fmt.Sprint("m", n), "", [2]string{"web_search", `{"query":"again"}`}))
+		sseWrite(w, toolStream(fmt.Sprint("m", n), "", [2]string{toolname.WebSearch, `{"query":"again"}`}))
 	})
 	return up
 }
@@ -210,7 +212,7 @@ func TestToolRoundLimit(t *testing.T) {
 	if got := strings.Join(h.types(), ","); got != "user,assistant,user,assistant,user,assistant,user,system/mado_tool_limit,assistant,result/success" {
 		t.Fatalf("events %s", got)
 	}
-	if len(up.reqs) != 4 || !strings.Contains(h.raw(6), "Not run: this message reached its limit of 2 tool rounds") {
+	if len(up.reqs) != 4 || !strings.Contains(h.raw(6), fmt.Sprintf(prompts.ToolRoundLimit, 2)) {
 		t.Fatalf("requests %d, last results %s", len(up.reqs), h.raw(6))
 	}
 	if tc := up.req(3).ToolChoice; tc == nil || tc.Type != "none" || len(up.req(3).Tools) == 0 {
@@ -228,7 +230,7 @@ func TestToolRoundLimit(t *testing.T) {
 // A model that ignores tool_choice none still ends the turn, with its calls answered.
 func TestToolRoundLimitIgnoredToolChoice(t *testing.T) {
 	up := newUpstream(t, func(w http.ResponseWriter, r *http.Request, n int) {
-		sseWrite(w, toolStream(fmt.Sprint("m", n), "", [2]string{"web_search", `{"query":"again"}`}))
+		sseWrite(w, toolStream(fmt.Sprint("m", n), "", [2]string{toolname.WebSearch, `{"query":"again"}`}))
 	})
 	h := &fakeHost{}
 	r := newRunner(h)
@@ -319,7 +321,7 @@ func TestBudgetBetweenToolRounds(t *testing.T) {
 func TestInterruptDuringTool(t *testing.T) {
 	up := newUpstream(t, func(w http.ResponseWriter, r *http.Request, n int) {
 		if n == 1 {
-			sseWrite(w, toolStream("m1", "", [2]string{"web_search", `{"query":"slow"}`}, [2]string{"web_search", `{"query":"never"}`}))
+			sseWrite(w, toolStream("m1", "", [2]string{toolname.WebSearch, `{"query":"slow"}`}, [2]string{toolname.WebSearch, `{"query":"never"}`}))
 			return
 		}
 		sseWrite(w, toolStream("m2", "ok"))

@@ -22,7 +22,7 @@ import (
 // OriginExternal marks a session ingested from a transcript; "" is a mado session.
 const OriginExternal = "external"
 
-const sessionRecordSchema = eventBlobSchema + `
+const sessionRecordSchema = eventBlobSchema + coldSchema + `
 CREATE TABLE IF NOT EXISTS ingest_files(id INTEGER PRIMARY KEY, machine_id TEXT NOT NULL, path TEXT NOT NULL,
   claude_session_id TEXT NOT NULL DEFAULT '', config_dir TEXT NOT NULL DEFAULT '', default_config INTEGER NOT NULL DEFAULT 0,
   session_id TEXT NOT NULL DEFAULT '', gen INTEGER NOT NULL DEFAULT 0, end_off INTEGER NOT NULL DEFAULT 0,
@@ -34,19 +34,35 @@ CREATE INDEX IF NOT EXISTS ingest_files_session ON ingest_files(session_id);
 CREATE TABLE IF NOT EXISTS ingest_keys(k BLOB PRIMARY KEY, file_id INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ingest_keys_file ON ingest_keys(file_id);
 CREATE TABLE IF NOT EXISTS ingest_status(machine_id TEXT PRIMARY KEY, json TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS session_cwds(session_id TEXT NOT NULL, cwd TEXT NOT NULL, PRIMARY KEY(session_id, cwd)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS session_cwds_cwd ON session_cwds(cwd);
 `
 
 var sessionRecordMigrations = []string{
 	`ALTER TABLE sessions ADD COLUMN origin TEXT DEFAULT ''`,
 	`ALTER TABLE sessions ADD COLUMN last_ts TEXT DEFAULT ''`, // the newest event's time (external sessions)
 	`ALTER TABLE machines ADD COLUMN owner_sub TEXT DEFAULT ''`,
+	// Where the title came from (titleRank*), so an AI title replaces a prompt but not a /rename.
+	`ALTER TABLE sessions ADD COLUMN title_rank INTEGER DEFAULT 0`,
+	// The newest line time seen in the file in file order (the span rule's clock).
+	`ALTER TABLE ingest_files ADD COLUMN hw_ts TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE ingest_files ADD COLUMN unparsable INTEGER NOT NULL DEFAULT 0`,
+	`ALTER TABLE ingest_files ADD COLUMN nul INTEGER NOT NULL DEFAULT 0`,
 }
+
+// Title sources, lowest first; a rename in mado is titleRankUser.
+const (
+	titleRankPrompt = 1
+	titleRankAI     = 2
+	titleRankCustom = 3
+	titleRankUser   = 4
+)
 
 func migrateSessionRecord(db *sql.DB) error {
 	if _, err := db.Exec(sessionRecordSchema); err != nil {
 		return err
 	}
-	for _, m := range append(append([]string{}, storageMigrations...), sessionRecordMigrations...) {
+	for _, m := range append(append(append([]string{}, storageMigrations...), sessionRecordMigrations...), coldMigrations...) {
 		if _, err := db.Exec(m); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return err
 		}
@@ -65,10 +81,16 @@ func migrateSessionRecord(db *sql.DB) error {
 // releaseSessionRecord runs inside DeleteSession: blob references go, the session's
 // line keys go, and its files become tombstones so a re-sent old line is not stored again.
 func releaseSessionRecord(tx *sql.Tx, id string) error {
+	if err := releaseCold(tx, id); err != nil {
+		return err
+	}
 	if err := releaseBlobs(tx, id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM ingest_keys WHERE file_id IN (SELECT id FROM ingest_files WHERE session_id=?)`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM session_cwds WHERE session_id=?`, id); err != nil {
 		return err
 	}
 	_, err := tx.Exec(`UPDATE ingest_files SET session_id='', deleted_at=? WHERE session_id=?`, now(), id)
@@ -148,6 +170,10 @@ func unparsable(line []byte) []byte {
 
 // StoreIngest stores one batch in one transaction (DESIGN §34.4). spans are the mado
 // sessions of the same conversation; lines inside them are not stored again.
+//
+// File order is the truth for sequence: a line's own timestamp is stored as its time,
+// but the span rule reads the newest time seen so far in the file (hw), so a stale
+// line an hour back is judged where it stands, not where its clock says.
 func (s *Store) StoreIngest(machineID, owner string, b *proto.IngestBatch, spans []madoSpan, nowT time.Time) (*ingestResult, error) {
 	f := b.File
 	tx, err := s.db.Begin()
@@ -156,9 +182,9 @@ func (s *Store) StoreIngest(machineID, owner string, b *proto.IngestBatch, spans
 	}
 	defer tx.Rollback()
 	var fileID int64
-	var sid, deletedAt, lastTS string
-	err = tx.QueryRow(`SELECT id, session_id, deleted_at, last_ts FROM ingest_files WHERE machine_id=? AND path=?`, machineID, f.Path).
-		Scan(&fileID, &sid, &deletedAt, &lastTS)
+	var sid, deletedAt, lastTS, hwTS string
+	err = tx.QueryRow(`SELECT id, session_id, deleted_at, last_ts, hw_ts FROM ingest_files WHERE machine_id=? AND path=?`, machineID, f.Path).
+		Scan(&fileID, &sid, &deletedAt, &lastTS, &hwTS)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = tx.QueryRow(`INSERT INTO ingest_files(machine_id, path, claude_session_id, config_dir, default_config, updated_at)
 			VALUES(?,?,?,?,?,?) RETURNING id`, machineID, f.Path, f.ClaudeSessionID, f.ConfigDir, f.DefaultConfig, now()).Scan(&fileID)
@@ -169,17 +195,28 @@ func (s *Store) StoreIngest(machineID, owner string, b *proto.IngestBatch, spans
 	res := &ingestResult{SessionID: sid, Owner: owner}
 	var seq int64
 	var title, model, cwd string
-	titleCustom := false
+	rank, titleRank := 0, 0 // the stored title's source, and the best one in this batch
 	if sid != "" {
 		if err := tx.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM events WHERE session_id=?`, sid).Scan(&seq); err != nil {
 			return nil, err
 		}
-		_ = tx.QueryRow(`SELECT title, cwd, owner_sub FROM sessions WHERE id=?`, sid).Scan(&title, &cwd, &res.Owner)
+		var t string
+		_ = tx.QueryRow(`SELECT title, cwd, owner_sub, COALESCE(title_rank,0) FROM sessions WHERE id=?`, sid).Scan(&t, &cwd, &res.Owner, &rank)
+		if t != "" && rank == 0 {
+			rank = titleRankPrompt // titled by the first release: only a custom title replaces it
+		}
 	}
-	prev, _ := time.Parse(time.RFC3339Nano, lastTS)
+	if b.From == 0 {
+		hwTS = "" // the file is read from its start again
+	}
+	hw, _ := time.Parse(time.RFC3339Nano, hwTS)
 	deleted, _ := time.Parse(time.RFC3339Nano, deletedAt)
+	var prev time.Time
 	var fromFile int64
 	var nbytes int64
+	var unparsableN, nulN int
+	cwds := map[string]bool{}
+	var cb *coldBatch
 	// A line without a timestamp takes the previous line's, else the next one's.
 	entries := make([]history.Entry, len(b.Lines))
 	for i, line := range b.Lines {
@@ -200,6 +237,12 @@ func (s *Store) StoreIngest(machineID, owner string, b *proto.IngestBatch, spans
 			continue
 		}
 		e := entries[i]
+		if e.NUL {
+			nulN++
+		}
+		if !e.Valid {
+			unparsableN++
+		}
 		ts := e.TS
 		if ts.IsZero() {
 			ts = prev
@@ -208,28 +251,39 @@ func (s *Store) StoreIngest(machineID, owner string, b *proto.IngestBatch, spans
 			ts = nextTS[i]
 		}
 		if ts.IsZero() {
+			ts = hw
+		}
+		if ts.IsZero() {
 			ts = nowT.UTC()
 		}
 		prev = ts
-		if !deleted.IsZero() && !ts.After(deleted) {
+		if ts.After(hw) {
+			hw = ts
+		}
+		if !deleted.IsZero() && !hw.After(deleted) {
 			res.Dropped++ // older than the deletion of the session it belonged to
 			continue
 		}
-		if covered(ts, spans) {
+		if covered(hw, spans) {
 			res.Covered++
 			continue
 		}
 		k := ingestKey(machineID, history.Key(f.ClaudeSessionID, raw, e))
-		var other int64
-		switch err := tx.QueryRow(`SELECT file_id FROM ingest_keys WHERE k=?`, k).Scan(&other); {
-		case err == nil:
+		other, err := lookupKey(tx, k)
+		if err == nil && other == 0 {
+			if lk := history.LegacyKey(e); lk != nil {
+				other, err = lookupKey(tx, ingestKey(machineID, lk)) // stored by the first release
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		if other != 0 {
 			res.Dup++
 			if sid == "" && fromFile == 0 && other != fileID {
 				fromFile = other
 			}
 			continue
-		case !errors.Is(err, sql.ErrNoRows):
-			return nil, err
 		}
 		if sid == "" && len(spans) > 0 && !e.Human {
 			res.Dropped++ // the tail of a mado run; a terminal continuation starts with a prompt
@@ -243,8 +297,9 @@ func (s *Store) StoreIngest(machineID, owner string, b *proto.IngestBatch, spans
 			}
 			if _, err := tx.Exec(`INSERT INTO sessions(id, machine_id, owner_sub, cwd, profile_name, main_model, state, title, created_at,
 				permission_mode, claude_session_id, kind, model, system, auto_policy, concierge, auto_resume, origin, last_ts, storage_v)
-				VALUES(?,?,?,?,'','',?,'',?,'default',?,?,'','',0,0,0,?,?,1)`,
-				sid, machineID, owner, cwd, proto.StateExited, tsString(ts), f.ClaudeSessionID, KindCode, OriginExternal, tsString(ts)); err != nil {
+				VALUES(?,?,?,?,'','',?,'',?,'default',?,?,'','',0,0,0,?,?,?)`,
+				sid, machineID, owner, cwd, proto.StateExited, tsString(ts), f.ClaudeSessionID, KindCode, OriginExternal, tsString(ts),
+				storageCurrent); err != nil {
 				return nil, err
 			}
 			res.SessionID, res.Created = sid, true
@@ -254,7 +309,10 @@ func (s *Store) StoreIngest(machineID, owner string, b *proto.IngestBatch, spans
 			stored = unparsable(raw)
 		}
 		seq++
-		inline, err := insertEventTx(tx, sid, seq, tsString(ts), stored)
+		if cb == nil {
+			cb = &coldBatch{sid: sid} // the batch's originals compress together
+		}
+		inline, err := storeEventTx(tx, sid, seq, tsString(ts), stored, cb)
 		if err != nil {
 			return nil, err
 		}
@@ -263,31 +321,54 @@ func (s *Store) StoreIngest(machineID, owner string, b *proto.IngestBatch, spans
 			return nil, err
 		}
 		res.Stored++
-		if res.FirstTS.IsZero() {
+		if res.FirstTS.IsZero() || ts.Before(res.FirstTS) {
 			res.FirstTS = ts
 		}
 		if ts.After(res.LastTS) {
 			res.LastTS = ts
 		}
+		r, t := 0, ""
 		switch {
 		case e.CustomTitle != "":
-			title, titleCustom = e.CustomTitle, true
-		case title == "" && e.Human:
-			title = history.CleanTitle(e.Prompt)
+			r, t = titleRankCustom, e.CustomTitle
+		case e.AITitle != "":
+			r, t = titleRankAI, e.AITitle
+		case e.Human:
+			r, t = titleRankPrompt, history.CleanTitle(e.Prompt)
+		}
+		// A higher source wins; the first prompt and the newest AI or custom title count.
+		if t != "" && (r > titleRank || (r == titleRank && r > titleRankPrompt)) {
+			title, titleRank = t, r
 		}
 		if e.Model != "" {
 			model = e.Model
+		}
+		if e.CWD != "" {
+			cwds[e.CWD] = true
 		}
 		if cwd == "" && e.CWD != "" {
 			cwd = e.CWD
 		}
 	}
-	if sid != "" && res.Stored > 0 {
-		if _, err := tx.Exec(`UPDATE sessions SET title=CASE WHEN ? OR title='' THEN ? ELSE title END,
-			main_model=CASE WHEN ?<>'' THEN ? ELSE main_model END, cwd=CASE WHEN cwd='' THEN ? ELSE cwd END,
-			last_ts=CASE WHEN COALESCE(last_ts,'')<? THEN ? ELSE last_ts END WHERE id=?`,
-			titleCustom, title, model, model, cwd, tsString(res.LastTS), tsString(res.LastTS), sid); err != nil {
+	if cb != nil {
+		if err := cb.flush(tx); err != nil {
 			return nil, err
+		}
+	}
+	if sid != "" && res.Stored > 0 {
+		setTitle := titleRank > rank || (titleRank == rank && titleRank > titleRankPrompt && titleRank < titleRankUser)
+		if _, err := tx.Exec(`UPDATE sessions SET title=CASE WHEN ? THEN ? ELSE title END, title_rank=CASE WHEN ? THEN ? ELSE title_rank END,
+			main_model=CASE WHEN ?<>'' THEN ? ELSE main_model END, cwd=CASE WHEN cwd='' THEN ? ELSE cwd END,
+			created_at=CASE WHEN ?<created_at THEN ? ELSE created_at END,
+			last_ts=CASE WHEN COALESCE(last_ts,'')<? THEN ? ELSE last_ts END WHERE id=?`,
+			setTitle, title, setTitle, titleRank, model, model, cwd, tsString(res.FirstTS), tsString(res.FirstTS),
+			tsString(res.LastTS), tsString(res.LastTS), sid); err != nil {
+			return nil, err
+		}
+		for c := range cwds {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO session_cwds(session_id, cwd) VALUES(?,?)`, sid, c); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if res.Created && fromFile != 0 {
@@ -304,16 +385,30 @@ func (s *Store) StoreIngest(machineID, owner string, b *proto.IngestBatch, spans
 		}
 	}
 	lt := lastTS
-	if !prev.IsZero() && tsString(prev) > lt {
-		lt = tsString(prev)
+	if !hw.IsZero() && tsString(hw) > lt {
+		lt = tsString(hw)
+	}
+	hwOut := ""
+	if !hw.IsZero() {
+		hwOut = tsString(hw)
 	}
 	if _, err := tx.Exec(`UPDATE ingest_files SET session_id=?, claude_session_id=?, config_dir=?, default_config=?, gen=?, end_off=?,
-		lines=lines+?, stored=stored+?, duplicate=duplicate+?, covered=covered+?, dropped=dropped+?, bytes=bytes+?, last_ts=?, updated_at=?
-		WHERE id=?`, sid, f.ClaudeSessionID, f.ConfigDir, f.DefaultConfig, b.Gen, b.End, len(b.Lines), res.Stored, res.Dup, res.Covered,
-		res.Dropped, nbytes, lt, now(), fileID); err != nil {
+		lines=lines+?, stored=stored+?, duplicate=duplicate+?, covered=covered+?, dropped=dropped+?, bytes=bytes+?, last_ts=?, hw_ts=?,
+		unparsable=unparsable+?, nul=nul+?, updated_at=? WHERE id=?`, sid, f.ClaudeSessionID, f.ConfigDir, f.DefaultConfig, b.Gen, b.End,
+		len(b.Lines), res.Stored, res.Dup, res.Covered, res.Dropped, nbytes, lt, hwOut, unparsableN, nulN, now(), fileID); err != nil {
 		return nil, err
 	}
 	return res, tx.Commit()
+}
+
+// lookupKey is the file a line key belongs to, 0 when the key is new.
+func lookupKey(tx *sql.Tx, k []byte) (int64, error) {
+	var id int64
+	err := tx.QueryRow(`SELECT file_id FROM ingest_keys WHERE k=?`, k).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
 }
 
 // PutIngestStatus keeps a worker's latest ingest_status.

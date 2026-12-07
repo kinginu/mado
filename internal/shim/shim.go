@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/render"
 )
@@ -164,7 +165,7 @@ type toolCall struct {
 }
 
 // ErrDaemonLost answers a tool call whose daemon connection closed before its result.
-const ErrDaemonLost = "mado: the connection to the worker daemon was lost during this call, so its outcome is unknown (the tool may or may not have run); check before trying again"
+const ErrDaemonLost = prompts.DaemonLost
 
 type pendingApproval struct {
 	req proto.Local
@@ -837,8 +838,6 @@ func childEnv(base []string, add map[string]string) []string {
 	}
 	return out
 }
-
-func (s *shim) sendUser(text string) { s.sendUserMessage(proto.Local{Text: text}) }
 
 // sendUserMessage writes one user message to claude and stores its echo. Content
 // (M31) replaces the text block for claude, Echo the stored content, and EchoNote

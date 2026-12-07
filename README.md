@@ -391,9 +391,10 @@ account has it. Each object becomes an item: `text` from `text`/`body`/`message`
 seconds), `url` from `url`/`link`; the object is kept verbatim and a repeat is ignored.
 
 Digests run at the scheduled times for every owner with new items, or on Digest now; the
-consumed items become read, task proposals land under Tasks for you to accept. Chat and
-concierge sessions get `search_inbox`, `get_item`, `list_tasks`, `create_task` and
-`update_task` over your own inbox.
+consumed items become read, and task proposals become work items without a project, under
+Tasks for you to accept (status Proposed). Chat, code and concierge sessions search and
+read your own inbox with `search` and `read`; tasks are work items (`record_write`,
+`record_query type=work`).
 
 **Where a digest runs.** With `executor = "claude"` (the default) the hub starts a *job
 session* on a worker that offers jobs (see [Worker](#worker)): one `claude -p` turn on that
@@ -534,8 +535,8 @@ rate limit runs out the account backs off and the error names the reset time.
 ## Records
 
 Records are a life log in the hub database (DESIGN §29): weights, meals, workouts, chat
-digests and any type you add. Chat sessions get `record_types`, `record_add`,
-`record_query`, `record_update`, `record_delete` and `propose_record_type`, so the model
+digests and any type you add. Chat and code sessions get `record_write`, `record_query`,
+`guide topic=record-types` and `propose kind=record_type`, so the model
 writes what you tell it ("72.4 kg this morning") and answers from the log instead of
 guessing; you correct values in the UI and every change is kept as a revision. A new type
 the model proposes is shown as a card and becomes usable when you approve it. On by
@@ -599,13 +600,15 @@ Models read pages as light text (`GET /api/kb/pages/{id}/reader`).
 
 ## Knowledge tools for models
 
-Chats (Claude Code and Light) and coding sessions get the knowledge tools (DESIGN §33.19):
-`kb_outline` (the compact outline of your maps, the cheap entry point), `kb_map`, `kb_read`,
-`kb_search`, `kb_page_create`, `kb_patch` (section edits guarded by versions), `kb_item`,
-`kb_propose` (map structure changes, which wait for your approval), `kb_status` (a node's
-status on a project map, after a result it was told about), `kb_more` and
-`kb_guide` (the page vocabulary for writers), plus the record tools. Every result is at
-most 16 KB; longer ones continue with `kb_more`. What a model may read is decided by the
+Chats (Claude Code and Light) and coding sessions get a few general tools (DESIGN §35.1):
+`search` (words across pages, records, work items, the inbox and map items), `read` (the
+outline of your maps, a map, a page or section, a record, a work item with its attempts,
+an inbox item, a session's state, the rest of a long result), `record_write`,
+`record_query`, `page_write` (create, section patches guarded by versions, verify and
+correct), `map_write` (items and a project node's status), `propose` (a record type, a map
+structure change or a session start, which always wait for your approval) and `guide`
+(how to write pages and records, and your record types). Every result is at most 16 KB;
+longer ones continue with `read more:…`. What a model may read is decided by the
 hub, never by the prompt, in this order: the session's scope, the label (**通常** normal,
 **要承認** ask: the read becomes an approval card, once or for the session; **AI 不可**
 never: absent for every model), then the rules per model provider (`anthropic`,
@@ -933,8 +936,11 @@ composer); Stop ends the turn and lets claude exit.
 The hub keeps the record of every AI session, also Claude Code sessions started in a terminal
 on any machine that runs a worker (DESIGN §34). The worker tails the JSONL transcripts under
 `claude_home` (default `~/.claude`), mado's per-profile dirs and any `[ingest] config_dirs`,
-every `poll` (10 s), and ships new complete lines in batches of at most `batch_kb`; each batch
-waits for the hub's acknowledgement, so a slow or absent hub only makes the worker wait. The
+every `poll` (10 s), and ships new complete lines in batches; each batch waits for the hub's
+acknowledgement, so a slow or absent hub only makes the worker wait. Live session frames always
+go first on the worker's connection, and the batch size follows the link (`pace = "auto"`, the
+default; `batch_kb` and `max_kb_per_sec` are optional caps), so a backfill over a slow link does
+not hold up running sessions and needs no manual throttling. The
 worker remembers per file its offset, inode and hashes of the first and last bytes in
 `[ingest] state_file`: an appended line is sent once, a truncated, rotated or rewritten file is
 read again from the start (the hub stores only the lines it does not have yet). Conversations
@@ -948,8 +954,9 @@ machine's page (`/machines/<name>`, admins), else in `[ingest] owners` in `hub.t
 the hub's only user; a machine without one keeps its transcripts until an owner is set. Large
 tool results and other long bodies are stored compressed and shared by content; the transcript
 shows a preview with "Show full". `/sessions` filters every session by origin, machine,
-project directory, time and text; the machine's page shows the ingestion status (files, backlog,
-last sync, errors) and the storage its sessions use; `/admin/machines` has the hub-wide storage
+project directory, time and text; the machine's page shows the ingestion status (a progress bar
+with the rate and an estimate of the time left while the worker catches up, files, backlog, last
+sync, unreadable files, errors) and the storage its sessions use; `/admin/machines` has the hub-wide storage
 summary. Recorded sessions get chat digests like other sessions (`[records.digest]
 include_external_sessions`); lines older than `backfill_days` there count as digested, so the
 first run does not send years of transcripts to the model. Nothing expires unless `[ingest]

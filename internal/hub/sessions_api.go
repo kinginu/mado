@@ -303,12 +303,15 @@ func (s *Store) FindSessions(owner string, f sessionFilter) ([]*Session, error) 
 		args = append(args, f.MachineID)
 	}
 	if f.CWD != "" {
+		// Any directory the session's lines name counts, not only the first (DESIGN §34.2).
 		if f.Under {
-			q += ` AND (s.cwd=? OR s.cwd LIKE ? ESCAPE '\')`
-			args = append(args, f.CWD, likeEscape(strings.TrimSuffix(f.CWD, "/"))+"/%")
+			like := likeEscape(strings.TrimSuffix(f.CWD, "/")) + "/%"
+			q += ` AND (s.cwd=? OR s.cwd LIKE ? ESCAPE '\' OR EXISTS (SELECT 1 FROM session_cwds c WHERE c.session_id=s.id
+				AND (c.cwd=? OR c.cwd LIKE ? ESCAPE '\')))`
+			args = append(args, f.CWD, like, f.CWD, like)
 		} else {
-			q += ` AND s.cwd=?`
-			args = append(args, f.CWD)
+			q += ` AND (s.cwd=? OR EXISTS (SELECT 1 FROM session_cwds c WHERE c.session_id=s.id AND c.cwd=?))`
+			args = append(args, f.CWD, f.CWD)
 		}
 	}
 	if f.ClaudeSessionID != "" {
@@ -525,7 +528,7 @@ func (h *Hub) apiMachineRescan(w http.ResponseWriter, r *http.Request, ws *WebSe
 		apiError(w, http.StatusServiceUnavailable, "machine is offline")
 		return
 	}
-	if err := wc.send(r.Context(), &proto.IngestRescan{}); err != nil {
+	if err := wc.send(r.Context(), ingestRescan()); err != nil {
 		apiError(w, http.StatusServiceUnavailable, "could not reach the machine")
 		return
 	}
@@ -560,7 +563,7 @@ func (h *Hub) apiSetMachineOwner(w http.ResponseWriter, r *http.Request, ws *Web
 	}
 	h.store.Audit(ws.User.Sub, "machine_owner", id+" "+sub)
 	if wc := h.worker(id); wc != nil && sub != "" {
-		_ = wc.send(r.Context(), &proto.IngestRescan{}) // refused batches can go now
+		_ = wc.send(r.Context(), ingestRescan()) // refused batches can go now
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"owner": q.User})
 }
@@ -575,8 +578,9 @@ func (h *Hub) apiAdminStorage(w http.ResponseWriter, r *http.Request, ws *WebSes
 	_ = db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(size),0), COALESCE(SUM(zsize),0) FROM event_blobs`).Scan(&blobs, &blobSize, &blobZ)
 	out["blobs"] = map[string]int64{"count": blobs, "size": blobSize, "stored": blobZ}
 	var pending int64
-	_ = db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE COALESCE(storage_v,0)=0`).Scan(&pending)
+	_ = db.QueryRow(`SELECT COUNT(*) FROM sessions WHERE COALESCE(storage_v,0)<?`, storageCurrent).Scan(&pending)
 	out["storage_pass_pending"] = pending
+	out["storage_pass_skipped"], _ = h.store.StoragePassSkipped()
 	var hf, hb int64
 	_ = db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(offset),0) FROM history_files`).Scan(&hf, &hb)
 	out["legacy_history"] = map[string]int64{"files": hf, "bytes": hb}

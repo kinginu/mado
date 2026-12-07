@@ -10,24 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kinginu/mado/internal/messages"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
-// Tool names (DESIGN §29.4).
-const (
-	ToolTypes   = "record_types"
-	ToolAdd     = "record_add"
-	ToolQuery   = "record_query"
-	ToolUpdate  = "record_update"
-	ToolDelete  = "record_delete"
-	ToolPropose = "propose_record_type"
-)
-
-// ChatToolNames are the records tools of chat and concierge sessions.
-var ChatToolNames = []string{ToolTypes, ToolAdd, ToolQuery, ToolUpdate, ToolDelete, ToolPropose}
-
-// ChatTools are the records tools of one chat turn, scoped to the session's owner.
+// ChatTools are the records operations behind the hub's record tools, scoped to the
+// session's owner; the operations keep their earlier tool names (record_add, …).
 type ChatTools struct {
 	Store     *Store
 	Owner     string
@@ -40,6 +28,9 @@ type ChatTools struct {
 	// scope, DESIGN §35): other types are neither listed, read nor written.
 	Restricted bool
 	Allowed    []string
+	// Project is the session's primary project: the default of record_add for a
+	// project-scoped type.
+	Project string
 }
 
 // allows reports whether the session may see records of a type.
@@ -67,17 +58,23 @@ func (c ChatTools) types() ([]*Type, error) {
 	return out, nil
 }
 
-// checkRecord refuses a record of a type outside the scope as if it did not exist.
+// checkRecord refuses a record of a type outside the scope as if it did not exist, and
+// a write to a managed type (attempts have their own tool).
 func (c ChatTools) checkRecord(id int64) error {
-	if !c.Restricted {
-		return nil
-	}
 	r, err := c.Store.Get(c.Owner, id)
 	if err != nil {
 		return err
 	}
-	if !c.allows(r.Type) {
+	if c.Restricted && !c.allows(r.Type) {
 		return notFoundf("no record %d", id) // the same words as an absent id
+	}
+	return c.checkManaged(r.Type)
+}
+
+// checkManaged refuses the generic writes for a type the hub manages.
+func (c ChatTools) checkManaged(typ string) error {
+	if t, err := c.Store.Type(c.Owner, typ); err == nil && t.Managed {
+		return errorf("%s records are written by mado: a session updates its own attempt with record_write type=attempt", t.Name)
 	}
 	return nil
 }
@@ -122,74 +119,6 @@ func toolErr(err error) error {
 	return tools.Error("the records store failed")
 }
 
-// Defs are constant for a session: the type list is in record_types' result, not here,
-// so a label or type change mid-session keeps the definitions' bytes.
-func (c ChatTools) Defs() []messages.Tool {
-	when := map[string]any{
-		"ts":   str("Event time: RFC 3339, or local time \"YYYY-MM-DD HH:MM\" in the user's zone. Omit for now."),
-		"date": str("Local date YYYY-MM-DD when only the day is known (optional)."),
-		"tz":   str("IANA zone the event happened in, when not the user's usual one (optional)."),
-	}
-	add := map[string]any{
-		"type":       str("The record type name."),
-		"data":       map[string]any{"type": "object", "description": "The fields of the type (see record_types); unknown keys are refused."},
-		"source_ref": str("Optional reference, e.g. a URL or a message id."),
-	}
-	for k, v := range when {
-		add[k] = v
-	}
-	upd := map[string]any{
-		"id":   map[string]any{"type": "integer"},
-		"data": map[string]any{"type": "object", "description": "Only the fields to change; null removes a field."},
-	}
-	for k, v := range when {
-		upd[k] = v
-	}
-	agg := map[string]any{"type": "object", "description": "Aggregate instead of listing records. A sum of a stay's or trip's duration counts the time on each day it overlaps.",
-		"properties": map[string]any{
-			"fn":    map[string]any{"type": "string", "enum": aggFns},
-			"field": str("Numeric field, or list.field inside a list of objects (e.g. items.kcal); not needed for count."),
-			"group": map[string]any{"type": "string", "enum": aggGroups},
-		}, "required": []string{"fn"}}
-	zone := " Times are in the user's zone " + c.TZ + "."
-	defs := []messages.Tool{
-		{Name: ToolTypes, Description: "List the record types of the user's life log with their fields, and the current local time. " +
-			"Call it to learn which types exist before the first record_add of a type.",
-			InputSchema: schema(map[string]any{"type": str("One type name (optional; default all).")})},
-		{Name: ToolAdd, Description: "Record a fact in the user's life log when the user reports it (a weight, a meal, a workout, …). " +
-			"Record each fact once, right when the user tells it; check the fields with record_types first if unsure. " +
-			"Errors name the field to fix." + zone,
-			InputSchema: schema(add, "type", "data")},
-		{Name: ToolQuery, Description: "Read the user's life log: list records or aggregate a field per day, week or month. " +
-			"Query instead of guessing or relying on the conversation when the user asks about past records. " +
-			"Past conversations are chat_digest records (summary, decisions, facts, tasks), one per session and day: " +
-			"for \"what did we decide about X\" query type chat_digest with q and a date range." + zone,
-			InputSchema: schema(map[string]any{
-				"type":      str("One type name (optional)."),
-				"types":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Several type names (optional)."},
-				"from":      str("First local date YYYY-MM-DD, inclusive (optional)."),
-				"to":        str("Last local date YYYY-MM-DD, inclusive (optional)."),
-				"q":         str("Words to find in the text fields (optional)."),
-				"limit":     map[string]any{"type": "integer", "description": "At most 200; default 50."},
-				"aggregate": agg,
-			})},
-		{Name: ToolUpdate, Description: "Correct a record (from record_add or record_query) when the user corrects a value or its time.",
-			InputSchema: schema(upd, "id")},
-		{Name: ToolDelete, Description: "Delete a record the user wants removed (it can be restored in mado).",
-			InputSchema: schema(map[string]any{"id": map[string]any{"type": "integer"}}, "id")},
-	}
-	if c.Propose != nil && !c.Restricted {
-		defs = append(defs, messages.Tool{Name: ToolPropose,
-			Description: "Propose a new record type when the user wants to track something no type covers (or a change of one of the user's own types). " +
-				"The user approves or rejects it on a card; it is not usable before mado tells you it was approved. " +
-				"definition: {name (a-z0-9_), title, icon?, description?, fields: [{key, label?, type: number|integer|text|bool|enum|date|time|duration|list|object, " +
-				"unit?, required?, values? (enum), min?, max?, of? (list of scalars), fields? (list of objects, object), description?}], " +
-				"views?: {columns?, chart?: {fields, agg}}, summary? (template like \"{systolic}/{diastolic} mmHg[ · {note}]\")}.",
-			InputSchema: schema(map[string]any{"definition": map[string]any{"type": "object", "description": "The type definition."}}, "definition")})
-	}
-	return defs
-}
-
 // recordView is the compact form of a record for the model.
 type recordView struct {
 	ID      int64           `json:"id"`
@@ -197,11 +126,12 @@ type recordView struct {
 	Time    string          `json:"time"`
 	Date    string          `json:"date"`
 	Summary string          `json:"summary,omitempty"`
+	Project string          `json:"project,omitempty"`
 	Data    json.RawMessage `json:"data"`
 }
 
 func (c ChatTools) view(r *Record) recordView {
-	v := recordView{ID: r.ID, Type: r.Type, Time: r.Time().Format(time.RFC3339), Date: r.Date, Data: r.Data}
+	v := recordView{ID: r.ID, Type: r.Type, Time: r.Time().Format(time.RFC3339), Date: r.Date, Project: r.Project, Data: r.Data}
 	if t, err := c.Store.Type(c.Owner, r.Type); err == nil {
 		v.Summary = t.RenderSummary(r.Data)
 	}
@@ -220,7 +150,7 @@ func (c ChatTools) Run(ctx context.Context, name string, input json.RawMessage) 
 
 func (c ChatTools) run(ctx context.Context, name string, input json.RawMessage) (tools.Result, error) {
 	switch name {
-	case ToolTypes:
+	case toolname.RecordTypes:
 		var in struct {
 			Type string `json:"type"`
 		}
@@ -251,11 +181,12 @@ func (c ChatTools) run(ctx context.Context, name string, input json.RawMessage) 
 		}
 		return jsonResult(map[string]any{"now": now.Format("2006-01-02 15:04 (Mon) MST"), "today": now.Format("2006-01-02"),
 			"timezone": c.TZ, "types": out}), nil
-	case ToolAdd:
+	case toolname.RecordAdd:
 		var in struct {
 			Type      string          `json:"type"`
 			Data      json.RawMessage `json:"data"`
 			SourceRef string          `json:"source_ref"`
+			Project   string          `json:"project"`
 			When
 		}
 		if err := decodeInput(input, &in); err != nil {
@@ -264,19 +195,28 @@ func (c ChatTools) run(ctx context.Context, name string, input json.RawMessage) 
 		if err := c.checkType(in.Type); err != nil {
 			return tools.Result{}, err
 		}
+		if err := c.checkManaged(in.Type); err != nil {
+			return tools.Result{}, err
+		}
+		if in.Project == "" && c.Project != "" {
+			if t, err := c.Store.Type(c.Owner, in.Type); err == nil && t.ProjectScoped {
+				in.Project = c.Project
+			}
+		}
 		r, err := c.Store.Add(c.Owner, c.TZ, NewRecord{Type: in.Type, Data: in.Data, When: in.When, SourceKind: SourceChat,
-			SourceSessionID: c.SessionID, SourceRef: in.SourceRef}, c.editor())
+			SourceSessionID: c.SessionID, SourceRef: in.SourceRef, Project: in.Project}, c.editor())
 		if err != nil {
 			return tools.Result{}, err
 		}
 		return jsonResult(map[string]any{"record": c.view(r)}), nil
-	case ToolQuery:
+	case toolname.RecordQuery:
 		var in struct {
 			Type      string    `json:"type"`
 			Types     []string  `json:"types"`
 			From      string    `json:"from"`
 			To        string    `json:"to"`
 			Q         string    `json:"q"`
+			Project   string    `json:"project"`
 			Limit     int       `json:"limit"`
 			Aggregate *AggQuery `json:"aggregate"`
 		}
@@ -319,7 +259,7 @@ func (c ChatTools) run(ctx context.Context, name string, input json.RawMessage) 
 		if limit <= 0 {
 			limit = 50
 		}
-		recs, more, err := c.Store.Find(c.Owner, Query{Types: types, From: in.From, To: in.To, Q: in.Q, Limit: min(limit, 200)})
+		recs, more, err := c.Store.Find(c.Owner, Query{Types: types, From: in.From, To: in.To, Q: in.Q, Project: in.Project, Limit: min(limit, 200)})
 		if err != nil {
 			return tools.Result{}, err
 		}
@@ -328,10 +268,11 @@ func (c ChatTools) run(ctx context.Context, name string, input json.RawMessage) 
 			out = append(out, c.view(r))
 		}
 		return jsonResult(map[string]any{"records": out, "more": more}), nil
-	case ToolUpdate:
+	case toolname.RecordUpdate:
 		var in struct {
-			ID   int64           `json:"id"`
-			Data json.RawMessage `json:"data"`
+			ID      int64           `json:"id"`
+			Data    json.RawMessage `json:"data"`
+			Project *string         `json:"project"`
 			When
 		}
 		if err := decodeInput(input, &in); err != nil {
@@ -340,18 +281,18 @@ func (c ChatTools) run(ctx context.Context, name string, input json.RawMessage) 
 		if string(bytes.TrimSpace(in.Data)) == "null" {
 			in.Data = nil
 		}
-		if len(in.Data) == 0 && in.When.IsZero() {
-			return tools.Result{}, Error("nothing to change: give data, ts, date or tz")
+		if len(in.Data) == 0 && in.When.IsZero() && in.Project == nil {
+			return tools.Result{}, Error("nothing to change: give data, ts, date, tz or project")
 		}
 		if err := c.checkRecord(in.ID); err != nil {
 			return tools.Result{}, err
 		}
-		r, err := c.Store.Update(c.Owner, in.ID, Patch{Data: in.Data, When: in.When}, c.editor())
+		r, err := c.Store.Update(c.Owner, in.ID, Patch{Data: in.Data, When: in.When, Project: in.Project}, c.editor())
 		if err != nil {
 			return tools.Result{}, err
 		}
 		return jsonResult(map[string]any{"record": c.view(r)}), nil
-	case ToolDelete:
+	case toolname.RecordDelete:
 		var in struct {
 			ID int64 `json:"id"`
 		}
@@ -365,7 +306,7 @@ func (c ChatTools) run(ctx context.Context, name string, input json.RawMessage) 
 			return tools.Result{}, err
 		}
 		return tools.Result{Text: `{"deleted":` + strconv.FormatInt(in.ID, 10) + `}`}, nil
-	case ToolPropose:
+	case toolname.ProposeRecordType:
 		if c.Propose == nil || c.Restricted {
 			break
 		}

@@ -1,12 +1,15 @@
 // The composer (DESIGN §17.5): Enter sends, Shift+Enter is a newline, Esc
 // interrupts. Chat sessions take files (attach button, paste, drop: POST /api/files,
 // then file_ids in the send) and have a model picker; code sessions show their
-// permission mode and accept `/new <machine> <project> [profile] [mode]`.
+// permission mode, accept `/new <machine> <project> [profile] [mode]` and put dropped
+// or pasted files into .mado/inbox/ of the working directory, naming them in the text.
 import { html, useState, useRef, useEffect } from "../lib.js";
 import { api } from "../api.js";
 import { toast } from "./toast.js";
 import { IconClip, IconSend, IconStop } from "./icons.js";
 import { cx, fmtBytes, permissionLabel } from "../util.js";
+import { uploadFile, refusal } from "./files.js";
+import { t } from "../i18n.js";
 
 let nextLocal = 1;
 
@@ -23,13 +26,22 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
   const isChat = s.kind === "chat";
   const cc = s.kind === "claude_chat"; // a Claude Code chat takes files too (DESIGN §35)
   const takesFiles = isChat || cc;
+  const inbox = s.kind === "code" && !!s.machine_id; // DESIGN §40.2
 
   useEffect(() => { setText(""); setFiles([]); if (ta.current) ta.current.focus(); }, [s.id]);
   useEffect(() => {
     if (dropFiles && dropFiles.length) { addFiles(dropFiles); clearDrop(); }
   }, [dropFiles]);
 
+  const toInbox = (/** @type {File} */ f) => {
+    const local = nextLocal++;
+    setFiles((xs) => [...xs, { local, name: f.name || "pasted", size: f.size }]);
+    uploadFile(s.id, "inbox=1&name=" + encodeURIComponent(f.name || "pasted"), f, () => {}).then(
+      (r) => setText((v) => v + (v && !/\s$/.test(v) ? " " : "") + r.rel + " "),
+      (e) => toast(refusal(e, f.name || "pasted", 0))).finally(() => setFiles((xs) => xs.filter((x) => x.local !== local)));
+  };
   const addFiles = (/** @type {File[]} */ list) => {
+    if (inbox) { list.forEach(toInbox); return; }
     if (!takesFiles) { toast("code sessions take no attachments"); return; }
     for (const f of list) {
       const local = nextLocal++;
@@ -91,7 +103,7 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
   };
   const onPaste = (e) => {
     const fs = e.clipboardData && e.clipboardData.files;
-    if (fs && fs.length && takesFiles) {
+    if (fs && fs.length && (takesFiles || inbox)) {
       e.preventDefault();
       addFiles([...fs]);
     }
@@ -102,7 +114,7 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
 
   return html`<form class="composer" onSubmit=${(e) => { e.preventDefault(); send(); }}>
     ${files.length > 0 && html`<div class="chips">${files.map((f) => html`<span key=${f.local} class=${cx("chip", !f.id && "loading")}>
-      <span class="c-name">${f.name}</span><span class="muted"> ${f.id ? fmtBytes(f.size) : "uploading…"}</span>
+      <span class="c-name">${f.name}</span><span class="muted"> ${f.id ? fmtBytes(f.size) : inbox ? t("files.to_inbox") : "uploading…"}</span>
       <button type="button" class="link" aria-label=${"remove " + f.name} onClick=${() => removeFile(f)}>×</button></span>`)}</div>`}
     <textarea ref=${ta} rows=${rows} value=${text} placeholder=${placeholder} aria-label="Message"
       onInput=${(e) => setText(e.currentTarget.value)} onKeyDown=${onKeyDown} onPaste=${onPaste}></textarea>

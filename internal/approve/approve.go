@@ -26,15 +26,16 @@ import (
 
 	"github.com/kinginu/mado/internal/inbox"
 	"github.com/kinginu/mado/internal/messages"
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
 const (
 	ServerName = "mado"
-	ToolName   = "approve"
 	// PromptTool is the value for --permission-prompt-tool.
-	PromptTool = "mcp__" + ServerName + "__" + ToolName
+	PromptTool = "mcp__" + ServerName + "__" + toolname.Approve
 )
 
 // Legacy names (before M31): a hub that sends only tool names, no definitions, gets
@@ -42,17 +43,17 @@ const (
 // change here.
 
 // JobTools are the names an old hub may give a job session (DESIGN §23.6).
-var JobTools = []string{inbox.ToolProposeTask}
+var JobTools = []string{toolname.ProposeTask}
 
 // LegacyCodeTools are the names an old hub may give a code session (DESIGN §17.12).
-var LegacyCodeTools = []string{tools.WebSearch, tools.FetchURL}
+var LegacyCodeTools = []string{toolname.WebSearch, toolname.FetchURL}
 
 // LegacyToolDef is the definition of a name an old hub sends, and whether it is one.
 func LegacyToolDef(name string) (messages.Tool, bool) {
 	switch {
 	case slices.Contains(LegacyCodeTools, name):
 		return tools.Definition(name, nil), true
-	case name == inbox.ToolProposeTask:
+	case name == toolname.ProposeTask:
 		return inbox.ProposeTaskDef(), true
 	}
 	return messages.Tool{}, false
@@ -70,7 +71,7 @@ func LegacyDefs(names []string) []proto.ToolDef {
 		}
 		seen[n] = true
 		out = append(out, proto.ToolDef{Name: d.Name, Description: d.Description, InputSchema: d.InputSchema,
-			TimeoutMS: (ToolTimeout - proto.ToolMargin).Milliseconds(), Ask: n != tools.WebSearch && n != inbox.ToolProposeTask})
+			TimeoutMS: (ToolTimeout - proto.ToolMargin).Milliseconds(), Ask: n != toolname.WebSearch && n != toolname.ProposeTask})
 	}
 	return out
 }
@@ -194,8 +195,8 @@ func (l *hubList) listed() []any {
 func ServeWith(ctx context.Context, in io.Reader, out io.Writer, o Options) error {
 	decide := o.Decide
 	approveDef := map[string]any{
-		"name":        ToolName,
-		"description": "mado permission prompt: forwards the request to the user's browser.",
+		"name":        toolname.Approve,
+		"description": prompts.Approve,
 		"inputSchema": toolSchema,
 	}
 	hub := &hubList{ready: make(chan struct{})}
@@ -286,7 +287,7 @@ func ServeWith(ctx context.Context, in io.Reader, out io.Writer, o Options) erro
 				Name      string          `json:"name"`
 				Arguments json.RawMessage `json:"arguments"`
 			}
-			if err := json.Unmarshal(m.Params, &tc); err == nil && tc.Name != ToolName && o.Call != nil {
+			if err := json.Unmarshal(m.Params, &tc); err == nil && tc.Name != toolname.Approve && o.Call != nil {
 				d, ok := hub.get(tc.Name)
 				if !ok {
 					reply(m.ID, map[string]any{"content": []any{map[string]any{"type": "text",
@@ -307,7 +308,7 @@ func ServeWith(ctx context.Context, in io.Reader, out io.Writer, o Options) erro
 				Name      string  `json:"name"`
 				Arguments Request `json:"arguments"`
 			}
-			if err := json.Unmarshal(m.Params, &p); err != nil || p.Name != ToolName {
+			if err := json.Unmarshal(m.Params, &p); err != nil || p.Name != toolname.Approve {
 				reply(m.ID, nil, &rpcError{-32602, "unknown tool or bad arguments"})
 				continue
 			}

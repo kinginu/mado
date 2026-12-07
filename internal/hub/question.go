@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/kinginu/mado/internal/prompts"
 )
 
 // Answering Claude Code's AskUserQuestion from mado (DESIGN §21).
@@ -16,7 +18,7 @@ const (
 	// reasonQuestion is the auto mode reason of a question: never decided by policy.
 	reasonQuestion = "a question for you"
 	// dismissMessage is what claude reads when the user dismisses the card.
-	dismissMessage = "The user dismissed the question in mado."
+	dismissMessage = prompts.UserDismissed
 	// maxAnswer bounds one answer and one note, in bytes.
 	maxAnswer = 2000
 )

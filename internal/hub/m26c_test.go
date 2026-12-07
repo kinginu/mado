@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,8 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/records"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/usage"
 )
 
@@ -599,7 +602,7 @@ func TestChatDigestRoutesAndIsolation(t *testing.T) {
 	}
 	// Bob's records do not include it.
 	bobTools := records.ChatTools{Store: x.h.records, Owner: "bob", TZ: "UTC"}
-	r, err := bobTools.Run(context.Background(), records.ToolQuery, json.RawMessage(`{"type":"chat_digest","q":"PostgreSQL"}`))
+	r, err := bobTools.Run(context.Background(), toolname.RecordQuery, json.RawMessage(`{"type":"chat_digest","q":"PostgreSQL"}`))
 	if err != nil || strings.Contains(r.Text, "PostgreSQL") {
 		t.Errorf("bob's record_query %v %s", err, r.Text)
 	}
@@ -621,18 +624,17 @@ func TestChatDigestRecordQuerySearch(t *testing.T) {
 	from, to := day(7, 0, 0).Format("2006-01-02"), day(0, 0, 0).Format("2006-01-02")
 	for _, q := range []string{"Kaminari", "PostgreSQL", "concurrent writes", "1200 products", "Hetzner"} {
 		in, _ := json.Marshal(map[string]any{"type": "chat_digest", "q": q, "from": from, "to": to})
-		r, err := tools.Run(context.Background(), records.ToolQuery, in)
+		r, err := tools.Run(context.Background(), toolname.RecordQuery, in)
 		if err != nil || !strings.Contains(r.Text, `"type":"chat_digest"`) || !strings.Contains(r.Text, "Shop backend") {
 			t.Errorf("q=%q: %v %s", q, err, r.Text)
 		}
 	}
-	r, _ := tools.Run(context.Background(), records.ToolQuery, json.RawMessage(`{"type":"chat_digest","q":"MongoDB"}`))
+	r, _ := tools.Run(context.Background(), toolname.RecordQuery, json.RawMessage(`{"type":"chat_digest","q":"MongoDB"}`))
 	if strings.Contains(r.Text, "Shop backend") {
 		t.Errorf("q=MongoDB matched: %s", r.Text)
 	}
-	defs := tools.Defs()
-	for _, df := range defs {
-		if df.Name == records.ToolQuery && !strings.Contains(df.Description, "chat_digest") {
+	for _, df := range hubToolDefs {
+		if df.Name == toolname.RecordQuery && !strings.Contains(df.Description, "chat_digest") {
 			t.Errorf("record_query does not mention digests: %s", df.Description)
 		}
 	}
@@ -678,6 +680,32 @@ func TestChatDigestInputAndContract(t *testing.T) {
 	out, _ := parseDigestOutput(`{"title":"T","summary":"S","decisions":["d"],"facts":[],"tasks":[],"people":[],"projects":[]}`)
 	if _, err := records.Builtin("chat_digest").ValidateData(out.recordData("sess")); err != nil {
 		t.Errorf("record data: %v", err)
+	}
+	if strings.Contains(string(out.recordData("sess")), "verified") {
+		t.Error("an answer without verified facts writes the key")
+	}
+}
+
+// A digest marks what the conversation verified, with its evidence; an answer without
+// the key (or a record from before it) stays valid.
+func TestChatDigestVerified(t *testing.T) {
+	text := `{"title":"T","summary":"S","decisions":[],"facts":["the ring hangs on chip 6"],` +
+		`"verified":[{"statement":"6 of 20 runs hung","evidence":"run.log"},{"statement":"6 of 20 runs hung","evidence":"again"}],` +
+		`"tasks":[],"people":[],"projects":[]}`
+	out, err := parseDigestOutput(text)
+	if err != nil || len(out.Verified) != 1 || out.Verified[0].Evidence != "run.log" || len(out.Facts) != 1 {
+		t.Fatalf("%v %+v", err, out)
+	}
+	data := out.recordData("sess")
+	if _, err := records.Builtin("chat_digest").ValidateData(data); err != nil || !strings.Contains(string(data), `"verified":[{"statement":"6 of 20 runs hung","evidence":"run.log"}]`) {
+		t.Errorf("record data %s: %v", data, err)
+	}
+	if _, err := parseDigestOutput(strings.Replace(text, `"evidence":"run.log"`, `"evidence":""`, 1)); err == nil || !strings.Contains(err.Error(), "needs its evidence") {
+		t.Errorf("verified without evidence: %v", err)
+	}
+	if !strings.Contains(prompts.ChatDigest, `"verified": [{"statement": string, "evidence": string}]`) ||
+		!strings.Contains(chatDigestRepair(errors.New("x")), "facts, verified, tasks") {
+		t.Error("the prompt or the repair message does not name verified")
 	}
 }
 

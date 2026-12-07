@@ -3,6 +3,7 @@
 // A srcdoc frame would inherit the app's CSP (script-src 'self'), so the frame loads the
 // hub's widget host document (DESIGN §33.18), which takes the widget by postMessage.
 import { html, useRef, useEffect } from "../lib.js";
+import { t } from "../i18n.js";
 
 /** The widget document's own policy: no network, no nested documents, inline code only. */
 export const WIDGET_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; " +
@@ -35,7 +36,7 @@ export function themeCSS(/** @type {Element|null} */ root) {
     box.appendChild(s);
     css += `--${v}:${getComputedStyle(s).color};`;
   }
-  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = document.documentElement.getAttribute("data-theme") === "dark";
   css += `--font:${getComputedStyle(host).fontFamily.replace(/[<>;{}]/g, "")};color-scheme:${dark ? "dark" : "light"}}`;
   box.remove();
   return css;
@@ -57,7 +58,7 @@ window.addEventListener("message", (e) => {
     if (f.contentWindow === e.source && d.h > 40) f.height = String(Math.min(2400, Math.ceil(d.h)));
   }
 });
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+window.addEventListener("mado-theme", () => { // theme_boot.js: the setting or the system changed
   for (const f of frames) {
     const css = themeCSS(f.closest(".kb-pg"));
     if (f.contentWindow) f.contentWindow.postMessage({ type: "mado-theme", css }, "*");
@@ -75,7 +76,7 @@ export function Widget({ tpl, caption, descID }) {
     const f = document.createElement("iframe");
     f.setAttribute("sandbox", "allow-scripts");
     f.setAttribute("referrerpolicy", "no-referrer");
-    f.setAttribute("title", caption || "対話図");
+    f.setAttribute("title", caption || t("kb.fig.widget"));
     if (descID) f.setAttribute("aria-describedby", descID);
     f.height = String(height);
     const doc = widgetDoc(body, themeCSS(box.closest(".kb-pg")));

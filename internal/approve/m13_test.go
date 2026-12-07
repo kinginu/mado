@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
 )
 
@@ -45,8 +46,8 @@ func TestToolResultUpdatedInput(t *testing.T) {
 		t.Fatalf("bad updated input used: %v", m)
 	}
 	// A deny never carries an input.
-	m = resultOf(t, toolResult(r, Decision{Allow: false, Message: "The user dismissed the question in mado.", UpdatedInput: json.RawMessage(upd)}))
-	if m["behavior"] != "deny" || m["updatedInput"] != nil || m["message"] != "The user dismissed the question in mado." {
+	m = resultOf(t, toolResult(r, Decision{Allow: false, Message: prompts.UserDismissed, UpdatedInput: json.RawMessage(upd)}))
+	if m["behavior"] != "deny" || m["updatedInput"] != nil || m["message"] != prompts.UserDismissed {
 		t.Fatalf("deny: %v", m)
 	}
 }

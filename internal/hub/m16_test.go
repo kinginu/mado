@@ -11,8 +11,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/kinginu/mado/internal/inbox"
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // M16 (DESIGN §23.6): the claude digest executor on job sessions.
@@ -99,7 +99,7 @@ func TestDigestClaudeExecutor(t *testing.T) {
 	ss := core.next(proto.TStartSession).(*proto.StartSession)
 	if ss.Job == nil || ss.Job.Kind != "digest" || ss.Job.MainModel != "sonnet" || !strings.Contains(ss.Job.System, "inbox summarizer") ||
 		ss.CWD != "/home/u/.local/state/mado/jobs" || ss.Profile.Kind != proto.KindSubscription || ss.PermissionMode != "default" ||
-		len(ss.Tools) != 1 || ss.Tools[0] != "propose_task" {
+		len(ss.Tools) != 1 || ss.Tools[0] != toolname.ProposeTask {
 		t.Fatalf("start_session %+v job %+v", ss, ss.Job)
 	}
 	sid := ss.SessionID
@@ -124,13 +124,13 @@ func TestDigestClaudeExecutor(t *testing.T) {
 	ev(3, map[string]any{"type": "assistant", "message": map[string]any{"id": "msg_1", "model": "claude-sonnet-4-5",
 		"content": []any{map[string]any{"type": "tool_use", "id": "tu_1", "name": "mcp__mado__propose_task"}}, "usage": map[string]any{"input_tokens": 100}}})
 	args, _ := json.Marshal(map[string]any{"title": "Review PR #42", "body": "carol asked", "item_ids": []int64{ids[0], 99999}})
-	core.send(&proto.ToolCall{SessionID: sid, CallID: "c1", Name: "propose_task", Args: args})
+	core.send(&proto.ToolCall{SessionID: sid, CallID: "c1", Name: toolname.ProposeTask, Args: args})
 	tr := core.next(proto.TToolResult).(*proto.ToolResult)
 	if tr.CallID != "c1" || tr.IsError || !strings.Contains(tr.Content, "proposed") {
 		t.Fatalf("tool result %+v", tr)
 	}
 	// propose_task from another machine is dropped; web tools are not run as a job tool.
-	alpha.send(&proto.ToolCall{SessionID: sid, CallID: "c2", Name: "propose_task", Args: args})
+	alpha.send(&proto.ToolCall{SessionID: sid, CallID: "c2", Name: toolname.ProposeTask, Args: args})
 	digest := fmt.Sprintf("## angel\n- carol asks for a review [#%d]", ids[0])
 	ev(4, map[string]any{"type": "assistant", "message": map[string]any{"id": "msg_2", "model": "claude-sonnet-4-5",
 		"content": []any{map[string]any{"type": "text", "text": digest}}, "usage": map[string]any{"input_tokens": 150}}})
@@ -150,10 +150,8 @@ func TestDigestClaudeExecutor(t *testing.T) {
 	if read := x.items(t, "?state=read"); len(read) != 2 || read[0].DigestID != started.ID {
 		t.Fatalf("read %+v", read)
 	}
-	var tasks struct{ Tasks []inbox.Task }
-	x.getJSON(t, "/api/inbox/tasks?state=proposed", &tasks)
-	if len(tasks.Tasks) != 1 || tasks.Tasks[0].Title != "Review PR #42" || len(tasks.Tasks[0].ItemIDs) != 1 || tasks.Tasks[0].DigestID != started.ID {
-		t.Fatalf("tasks %+v", tasks.Tasks)
+	if tk := inboxWork(t, x.chatHub); len(tk) != 1 || tk[0].Data["title"] != "Review PR #42" || len(tk[0].Data["links"].([]any)) != 1 {
+		t.Fatalf("tasks %+v", tk)
 	}
 	s, err := x.store.Session(sid)
 	if err != nil || s.Kind != KindDigest || s.MachineName != "core" || s.IsChat() || s.ProfileName != "subscription" {
@@ -175,14 +173,13 @@ func TestDigestClaudeExecutor(t *testing.T) {
 		t.Fatalf("send to a digest job: %d", st)
 	}
 	// After the run the job tool is refused.
-	core.send(&proto.ToolCall{SessionID: sid, CallID: "c3", Name: "propose_task", Args: args})
+	core.send(&proto.ToolCall{SessionID: sid, CallID: "c3", Name: toolname.ProposeTask, Args: args})
 	if tr := core.next(proto.TToolResult).(*proto.ToolResult); tr.CallID != "c3" || !tr.IsError {
 		t.Fatalf("late call %+v", tr)
 	}
 	noStart(t, alpha, "alpha")
-	x.getJSON(t, "/api/inbox/tasks?state=proposed", &tasks)
-	if len(tasks.Tasks) != 1 {
-		t.Fatalf("tasks after foreign calls %+v", tasks.Tasks)
+	if tk := inboxWork(t, x.chatHub); len(tk) != 1 {
+		t.Fatalf("tasks after foreign calls %+v", tk)
 	}
 }
 

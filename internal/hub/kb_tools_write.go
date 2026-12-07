@@ -12,7 +12,7 @@ import (
 	"github.com/kinginu/mado/internal/tools"
 )
 
-// kb_page_create's page assembly and kb_item (DESIGN §33.19).
+// page_write op=create's page assembly and the item operations (DESIGN §33.19).
 
 var sectionOpenRe = regexp.MustCompile(`^\s*<section\b([^>]*)>`)
 var attrRe = regexp.MustCompile(`\b(id|data-role|data-item)="([^"]*)"`)
@@ -135,9 +135,9 @@ func (t *kbToolSet) item(ctx context.Context, input json.RawMessage) (tools.Resu
 				continue
 			}
 			n++
-			line := it.ID + " " + kb.Label(it.Ja, it.En)
+			line := "item:" + it.ID + " " + kb.Label(it.Ja, it.En)
 			if it.En != "" && it.En != it.Ja {
-				line = it.ID + " " + it.Ja + " / " + it.En
+				line = "item:" + it.ID + " " + it.Ja + " / " + it.En
 			}
 			if g := it.GlossJa; g != "" {
 				line += " | " + g
@@ -169,7 +169,7 @@ func (t *kbToolSet) item(ctx context.Context, input json.RawMessage) (tools.Resu
 			b.WriteString(line + "\n")
 		}
 		if n == 0 {
-			return tools.Result{Text: "no items match; create one with op=create\n"}, nil
+			return tools.Result{Text: "no items match; create one with map_write op=create\n"}, nil
 		}
 		return tools.Result{Text: fmt.Sprintf("%d item(s)\n", n) + b.String()}, nil
 	case "create":
@@ -199,7 +199,7 @@ func (t *kbToolSet) item(ctx context.Context, input json.RawMessage) (tools.Resu
 		if in.GlossEn != nil {
 			it.GlossEn = str(in.GlossEn)
 		}
-		if it, err = st.UpdateItem(ctx, user, *it); err != nil {
+		if it, err = st.UpdateItem(ctx, user, *it, t.author("")); err != nil {
 			return tools.Result{}, err
 		}
 		if relabel {

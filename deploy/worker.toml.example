@@ -35,6 +35,8 @@ router_listen = "127.0.0.1:8742"      # default; fixed so claude children surviv
 # exclude = []                          # never these, e.g. ["~/work/secret"]
 # backfill_days = 0                     # first run: 0 = everything, N = files modified in the last N days
 # poll = "10s"
-# batch_kb = 1024                       # one batch; the next waits for the hub's acknowledgement
-# max_kb_per_sec = 4096                 # -1 = unlimited
+# pace = "auto"                         # batch sizes follow the link and live session frames always go first;
+#                                       # "fixed" = every batch batch_kb
+# batch_kb = 1024                       # cap of one batch; the next waits for the hub's acknowledgement
+# max_kb_per_sec = 0                    # optional cap on the rate (0 or -1 = none beyond the automatic pacing)
 # state_file = "~/.local/state/mado/ingest.json"   # offsets and file identities

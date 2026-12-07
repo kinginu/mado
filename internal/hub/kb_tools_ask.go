@@ -6,17 +6,19 @@ import (
 	"fmt"
 
 	"github.com/kinginu/mado/internal/approval"
-	"github.com/kinginu/mado/internal/records"
+	"github.com/kinginu/mado/internal/prompts"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
 // Reads of subjects labelled ask (DESIGN §33.9, §33.19): the call becomes a §31 request
-// (risk other, grant key kb_read:<page | record type | branch:map/item>, once or for
+// (risk other, grant key read:page:<id> | read:type:<name> | read:branch:<map>/<item>, once or for
 // the session); approved, the handler repeats the call with that key opened and the
 // note carries the result to the model.
 
-// kbAskTools are the tools whose reads can ask.
-var kbAskTools = []string{toolKBRead, toolKBMap, records.ToolQuery}
+// kbAskTools are the tools whose reads can ask; kb_read and kb_map for requests
+// stored before the hub tools were consolidated.
+var kbAskTools = []string{toolname.Read, toolname.Search, toolname.RecordQuery, toolname.KBRead, toolname.KBMap}
 
 func init() {
 	kbSetups = append(kbSetups, func(h *Hub) {
@@ -65,21 +67,17 @@ func (k kbAskHandler) Resume(ctx context.Context, c approval.Call) (approval.Out
 		return approval.Outcome{}, tools.Error("the session is gone")
 	}
 	tc := h.sessionToolCtx(s)
-	if !h.toolsFor(tc).has(a.Tool) {
-		return approval.Outcome{}, tools.Error("the session is no longer offered " + a.Tool)
-	}
-	var res tools.Result
-	if a.Tool == records.ToolQuery {
-		rs := h.kbRecordTools(tc)
-		if rs == nil {
-			return approval.Outcome{}, tools.Error("records are off")
+	tool, input, key := a.Tool, a.Input, aliasGrantKey(a.Key)
+	if n, in, ok, err := h.aliasCall(tc, tool, input); ok { // a request stored under an old name
+		if err != nil {
+			return approval.Outcome{}, tools.Error(err.Error())
 		}
-		rs.approved = a.Key
-		res, err = rs.Run(ctx, a.Tool, a.Input)
-	} else {
-		ts := &kbToolSet{h: h, c: tc, approved: a.Key}
-		res, err = ts.Run(ctx, a.Tool, a.Input)
+		tool, input = n, in
 	}
+	if !h.toolsFor(tc).has(tool) {
+		return approval.Outcome{}, tools.Error("the session is no longer offered " + tool)
+	}
+	res, err := (&hubTools{h: h, c: tc, approved: key}).Run(ctx, tool, input)
 	if err != nil {
 		return approval.Outcome{}, err
 	}
@@ -91,5 +89,5 @@ func (k kbAskHandler) Resume(ctx context.Context, c approval.Call) (approval.Out
 		scope = "for the rest of this session"
 	}
 	return approval.Outcome{Text: res.Text,
-		Note: fmt.Sprintf("Approval %s: the owner approved %q (%s). Result of %s:\n\n%s", c.ID, c.Title, scope, a.Tool, res.Text)}, nil
+		Note: fmt.Sprintf(prompts.ApprovalResult, c.ID, c.Title, scope, a.Tool, res.Text)}, nil
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/kinginu/mado/internal/oai/oaitest"
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
@@ -16,7 +17,7 @@ func TestChatTurnOnOpenAIModel(t *testing.T) {
 	fake := oaitest.New(t, func(n int, r oaitest.Request) oaitest.Reply {
 		if n == 1 {
 			return oaitest.Reply{Chunks: []string{oaitest.Role(), oaitest.Reasoning("search first"),
-				oaitest.ToolStart(0, "chatcmpl-tool-77", "web_search"), oaitest.ToolArgs(0, `{"query":`), oaitest.ToolArgs(0, `"mado"}`),
+				oaitest.ToolStart(0, "chatcmpl-tool-77", toolname.WebSearch), oaitest.ToolArgs(0, `{"query":`), oaitest.ToolArgs(0, `"mado"}`),
 				oaitest.Finish("tool_calls")}, Usage: `{"prompt_tokens":500,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":256}}`}
 		}
 		return oaitest.Reply{Chunks: []string{oaitest.Role(), oaitest.Text("Found "), oaitest.Text("it."), oaitest.Finish("stop")},
@@ -63,7 +64,7 @@ func TestChatTurnOnOpenAIModel(t *testing.T) {
 	_ = json.Unmarshal(reqs[1].Raw, &second)
 	ms := second.Messages
 	if len(ms) != 4 || ms[0].Role != "system" || ms[2].Role != "assistant" || ms[3].Role != "tool" ||
-		ms[3].ToolCallID != "chatcmpl-tool-77" || len(second.Tools) == 0 || second.Tools[0].Function.Name != "web_search" {
+		ms[3].ToolCallID != "chatcmpl-tool-77" || len(second.Tools) == 0 || second.Tools[0].Function.Name != toolname.WebSearch {
 		t.Fatalf("second request %s", reqs[1].Raw)
 	}
 	if strings.Contains(string(reqs[1].Raw), "search first") {

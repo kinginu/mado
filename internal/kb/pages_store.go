@@ -533,12 +533,27 @@ type SnippetHit struct {
 	Snippet string `json:"snippet"`
 }
 
-// SearchSnippets is Search with a snippet per hit and an optional path prefix.
+// SearchSnippets is Search with a snippet per hit and an optional path prefix. Pages whose
+// id, title, path or item label holds every term come first, as hits without a section.
 func (s *Store) SearchSnippets(ctx context.Context, user, q, prefix string, limit int) ([]SnippetHit, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	terms := strings.Fields(q)
+	if len(terms) == 0 {
+		return []SnippetHit{}, nil
+	}
+	prefix = strings.TrimSuffix(prefix, "/")
+	under := func(query string, all []any) (string, []any) {
+		if prefix == "" {
+			return query, all
+		}
+		return query + ` AND (p.path=? OR p.path LIKE ? ESCAPE '\')`, append(all, prefix, likeEscape(prefix)+"/%")
+	}
+	out, err := s.searchPageNames(ctx, user, q, terms, under, limit)
+	if err != nil || len(out) >= limit {
+		return out, err
+	}
 	var long, conds []string
 	var args []any
 	for _, t := range terms {
@@ -549,9 +564,6 @@ func (s *Store) SearchSnippets(ctx context.Context, user, q, prefix string, limi
 			p := "%" + likeEscape(t) + "%"
 			args = append(args, p, p)
 		}
-	}
-	if len(terms) == 0 {
-		return []SnippetHit{}, nil
 	}
 	query := `SELECT s.page_id, p.path, p.title, p.lead, s.section_id, s.heading, p.label, s.text FROM kb_sections s
 		JOIN kb_pages p ON p.user_id=s.user_id AND p.id=s.page_id WHERE s.user_id=?`
@@ -564,17 +576,13 @@ func (s *Store) SearchSnippets(ctx context.Context, user, q, prefix string, limi
 		query += ` AND ` + c
 	}
 	all = append(all, args...)
-	if prefix = strings.TrimSuffix(prefix, "/"); prefix != "" {
-		query += ` AND (p.path=? OR p.path LIKE ? ESCAPE '\')`
-		all = append(all, prefix, likeEscape(prefix)+"/%")
-	}
-	all = append(all, limit)
+	query, all = under(query, all)
+	all = append(all, limit-len(out))
 	rows, err := s.DB.QueryContext(ctx, query+` ORDER BY p.path, s.ord LIMIT ?`, all...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []SnippetHit{}
 	for rows.Next() {
 		var h SnippetHit
 		var text string
@@ -582,6 +590,39 @@ func (s *Store) SearchSnippets(ctx context.Context, user, q, prefix string, limi
 			return nil, err
 		}
 		h.Snippet = snippet(text, terms, 40)
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// searchPageNames finds pages by id, title, path or item label, an exact id or title
+// first. The hits have no section; their heading is the title.
+func (s *Store) searchPageNames(ctx context.Context, user, q string, terms []string,
+	under func(string, []any) (string, []any), limit int) ([]SnippetHit, error) {
+	query := `SELECT p.id, p.path, p.title, p.lead, p.label FROM kb_pages p
+		LEFT JOIN kb_items i ON i.user_id=p.user_id AND i.id=p.item WHERE p.user_id=?`
+	all := []any{user}
+	for _, t := range terms {
+		query += ` AND (p.id LIKE ? ESCAPE '\' OR p.title LIKE ? ESCAPE '\' OR p.path LIKE ? ESCAPE '\'
+			OR COALESCE(i.ja, '') LIKE ? ESCAPE '\' OR COALESCE(i.en, '') LIKE ? ESCAPE '\')`
+		p := "%" + likeEscape(t) + "%"
+		all = append(all, p, p, p, p, p)
+	}
+	query, all = under(query, all)
+	q = strings.Join(terms, " ")
+	all = append(all, q, q, limit)
+	rows, err := s.DB.QueryContext(ctx, query+` ORDER BY (lower(p.id)=lower(?) OR lower(p.title)=lower(?)) DESC, p.path LIMIT ?`, all...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SnippetHit{}
+	for rows.Next() {
+		var h SnippetHit
+		if err := rows.Scan(&h.PageID, &h.Path, &h.Title, &h.Lead, &h.Label); err != nil {
+			return nil, err
+		}
+		h.Heading = h.Title
 		out = append(out, h)
 	}
 	return out, rows.Err()

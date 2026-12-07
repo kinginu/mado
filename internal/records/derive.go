@@ -94,7 +94,7 @@ func (s *Store) Derive(user, defTZ string, in NewRecord, ed Editor) (*Record, De
 		ts.UnixMilli(), tz, date, string(data), searchText(data), now.UnixMilli(), cur.ID, user); err != nil {
 		return nil, "", err
 	}
-	if err := addRevision(tx, cur.ID, cur.Rev+1, op, data, ts.UnixMilli(), tz, date, ed, now); err != nil {
+	if err := addRevision(tx, cur.ID, cur.Rev+1, op, data, ts.UnixMilli(), tz, date, cur.Project, ed, now); err != nil {
 		return nil, "", err
 	}
 	if err := tx.Commit(); err != nil {

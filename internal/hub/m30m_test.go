@@ -8,6 +8,7 @@ import (
 
 	"github.com/kinginu/mado/internal/approval"
 	"github.com/kinginu/mado/internal/kb"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // M30 maps-backend: the map, placement, edition and hue routes, the item detail and
@@ -184,7 +185,7 @@ func TestKBProposalApproval(t *testing.T) {
 		if res.Approval.GrantKey != "kb_structure:ca" || res.Approval.Risk != approval.Other || !strings.Contains(d.Fields[1].Value, "局所予測器") {
 			t.Fatalf("request %+v", res.Approval)
 		}
-		out, err := x.h.requestApproval(ctx, sid, sub, kbProposeTool, res)
+		out, err := x.h.requestApproval(ctx, sid, sub, toolname.KBPropose, res)
 		if err != nil || !strings.Contains(out.Text, "has NOT run") {
 			t.Fatalf("gate %+v %v", out, err)
 		}

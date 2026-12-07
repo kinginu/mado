@@ -1,0 +1,111 @@
+name = "work"
+title = "Work item"
+icon = "📌"
+description = "One piece of work, in a project or (without one) in the inbox: an issue, a task, an investigation or a design, all kept alike. Its state lives here, not in a chat: update the same record as the work moves on. The attempts on it are attempt records."
+summary = '[#{number} ]{title}[ · {status}][ · next: {next_step}][ · blocked: {blocker}]'
+project_scoped = true
+project_optional = true
+
+[[fields]]
+key = "kind"
+label = "Kind"
+type = "enum"
+values = ["issue", "task", "investigation", "design"]
+required = true
+
+[[fields]]
+key = "number"
+label = "No."
+type = "integer"
+min = 1
+description = "The local number, unique within the project."
+
+[[fields]]
+key = "title"
+label = "Title"
+type = "text"
+required = true
+
+[[fields]]
+key = "status"
+label = "Status"
+type = "enum"
+values = ["planned", "active", "waiting", "done", "merged", "closed", "proposed"]
+required = true
+
+[[fields]]
+key = "due"
+label = "Due"
+type = "date"
+
+[[fields]]
+key = "summary"
+label = "Summary"
+type = "text"
+
+[[fields]]
+key = "next_step"
+label = "Next step"
+type = "text"
+
+[[fields]]
+key = "blocker"
+label = "Blocker"
+type = "text"
+description = "What the work waits for, when it waits."
+
+[[fields]]
+key = "links"
+label = "Links"
+type = "list"
+of = "text"
+
+[[fields]]
+key = "updated"
+label = "Updated"
+type = "date"
+description = "The day the status or the work last changed."
+
+[[fields]]
+key = "adopted"
+label = "Adopted attempt"
+type = "integer"
+description = "The attempt record whose approach was adopted; set by the person."
+
+[[fields]]
+key = "theme"
+label = "Theme"
+type = "text"
+
+[[fields]]
+key = "upstream_issue"
+label = "Upstream issue"
+type = "text"
+description = "Kind issue: URL or owner/repo#number of the upstream issue."
+
+[[fields]]
+key = "upstream_prs"
+label = "Upstream PRs"
+type = "list"
+of = "text"
+
+[[fields]]
+key = "local_prs"
+label = "Local PRs"
+type = "list"
+of = "text"
+
+[[fields]]
+key = "bounty"
+label = "Bounty"
+type = "bool"
+
+[[fields]]
+key = "bounty_amount"
+label = "Amount"
+type = "number"
+unit = "USD"
+min = 0
+
+[views]
+columns = ["number", "kind", "title", "status", "next_step", "blocker", "updated"]

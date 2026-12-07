@@ -2,6 +2,7 @@
 // masthead, branches, the outline-free nodes, relation glyphs, cross-links, tallies,
 // growth marks and a proposal's preview. Positions come from map_geom.js.
 import { html } from "../lib.js";
+import { t } from "../i18n.js";
 import { hueClass, nodeStrength } from "./colors.js";
 import { UNDERLINE, altArc, arrow, brace, crossLink, linkEnds, measure } from "./map_geom.js";
 
@@ -254,28 +255,28 @@ function glyphFor(/** @type {any} */ g, /** @type {any} */ n, /** @type {any[]} 
 }
 
 /** A region's tally: a tiny bar of the three strengths and the counts, plus overflow. */
-function tally(/** @type {string} */ id, /** @type {any} */ t, /** @type {number} */ x, /** @type {number} */ y, /** @type {boolean} */ left,
+function tally(/** @type {string} */ id, /** @type {any} */ c, /** @type {number} */ x, /** @type {number} */ y, /** @type {boolean} */ left,
   /** @type {string} */ hc, /** @type {boolean} */ overflow, /** @type {any} */ r, /** @type {boolean} */ project) {
   const BW = 46, BH = 5;
   const parts = [];
   let txt = "";
-  if (t && t.total) {
-    const k = t.known / t.total * BW, v = t.vague / t.total * BW;
+  if (c && c.total) {
+    const k = c.known / c.total * BW, v = c.vague / c.total * BW;
     const bx = left ? x - BW : x;
     parts.push(html`<g key="bar" class=${"kbm-tbar kb-c " + hc} data-d="1">
       <rect class="bg" x=${r1(bx)} y=${r1(y - 2)} width=${BW} height=${BH} rx="1.5" />
       <rect data-u="known" x=${r1(bx)} y=${r1(y - 2)} width=${r1(k)} height=${BH} />
       <rect data-u="vague" x=${r1(bx + k)} y=${r1(y - 2)} width=${r1(v)} height=${BH} /></g>`);
-    txt = project ? "済 " + t.known + "・進行 " + t.vague + (t.refuted ? "・反証 " + t.refuted : "") + "・未 " + t.other
-      : t.known + "・" + t.vague + "・" + t.other + (t.unread ? "　未読 " + t.unread : "");
+    txt = project ? t("map.tally.project", { done: c.known, doing: c.vague, other: c.other, refuted: c.refuted ? t("map.dot") + t("map.tally.refuted", { n: c.refuted }) : "" })
+      : t("map.tally.subject", { known: c.known, vague: c.vague, other: c.other }) + (c.unread ? t("map.space") + t("map.tally.unread", { n: c.unread }) : "");
   }
   const tx = left ? x - BW - 5 : x + BW + 5;
   parts.push(html`<text key="t" class="kbm-tally" x=${r1(tx)} y=${r1(y + 3.5)} text-anchor=${left ? "end" : "start"}>${txt}</text>`);
   if (overflow) {
     const bw = 30, tw = measure(txt, 10.5);
     const bx = left ? tx - tw - 6 - bw : tx + tw + 6;
-    parts.push(html`<g key="ov" class="kbm-badge"><title>${"領域があふれています（使用 " + r.used_rows + " / 予約 " + r.reserved_rows + " 行）．斜線が広げた部分．次の版で整理されます"}</title>
-      <rect x=${r1(bx)} y=${r1(y - 6)} width=${bw} height="14" rx="7" /><text x=${r1(bx + bw / 2)} y=${r1(y + 4.5)} text-anchor="middle">超過</text></g>`);
+    parts.push(html`<g key="ov" class="kbm-badge"><title>${t("map.tally.overflow_title", { used: r.used_rows, reserved: r.reserved_rows })}</title>
+      <rect x=${r1(bx)} y=${r1(y - 6)} width=${bw} height="14" rx="7" /><text x=${r1(bx + bw / 2)} y=${r1(y + 4.5)} text-anchor="middle">${t("map.tally.over")}</text></g>`);
   }
   return html`<g key=${"t" + id} class="kbm-region-label">${parts}</g>`;
 }

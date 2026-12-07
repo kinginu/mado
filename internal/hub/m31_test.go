@@ -15,6 +15,7 @@ import (
 	"github.com/kinginu/mado/internal/messages"
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/records"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
@@ -106,24 +107,33 @@ func (x *m31) createChat(t *testing.T, body map[string]any) (string, *proto.Star
 		st := x.do(t, "POST", "/api/sessions", body, &out)
 		done <- res{st, out}
 	}()
-	select {
-	case f := <-x.fw.ch:
-		sf, ok := f.(*proto.StartSession)
-		if !ok {
-			t.Fatalf("frame %T", f)
+	var r res
+	var sf *proto.StartSession
+	for sf == nil {
+		select {
+		case f := <-x.fw.ch:
+			s, ok := f.(*proto.StartSession)
+			if !ok {
+				t.Fatalf("frame %T", f)
+			}
+			sf = s
+		case r = <-done:
+			if body["kind"] != "code" { // a code session is answered without waiting for the worker's ack
+				t.Fatalf("create answered without a start: %d %v", r.st, r.out)
+			}
+			done = nil
 		}
-		x.fw.send(&proto.Ack{Ref: sf.ID, OK: true})
-		r := <-done
-		if r.st != 201 {
-			t.Fatalf("create %d %v", r.st, r.out)
-		}
-		id := r.out["id"].(string)
-		x.h.store.UpdateSessionState(x.mID, &proto.SessionState{SessionID: id, State: proto.StateIdle, ClaudeSessionID: "0b5c3c1e-5a4f-4c8e-9a51-1c1f3f2c9d10"})
-		return id, sf
-	case r := <-done:
-		t.Fatalf("create answered without a start: %d %v", r.st, r.out)
 	}
-	return "", nil
+	x.fw.send(&proto.Ack{Ref: sf.ID, OK: true})
+	if done != nil {
+		r = <-done
+	}
+	if r.st != 201 {
+		t.Fatalf("create %d %v", r.st, r.out)
+	}
+	id := r.out["id"].(string)
+	x.h.store.UpdateSessionState(x.mID, &proto.SessionState{SessionID: id, State: proto.StateIdle, ClaudeSessionID: "0b5c3c1e-5a4f-4c8e-9a51-1c1f3f2c9d10"})
+	return id, sf
 }
 
 func names(defs []proto.ToolDef) string {
@@ -134,6 +144,19 @@ func names(defs []proto.ToolDef) string {
 	return strings.Join(n, ",")
 }
 
+// The tool sets by name, for the expected lists of the registry tests.
+var conciergeToolNames = []string{toolname.Inspect, toolname.Propose, toolname.Read, toolname.Search}
+
+// sortedTools is the registry's list of the tools in groups: sorted by name, joined by commas.
+func sortedTools(groups ...[]string) string {
+	var all []string
+	for _, g := range groups {
+		all = append(all, g...)
+	}
+	slices.Sort(all)
+	return strings.Join(all, ",")
+}
+
 func TestRegistryPerKindProfileAndScope(t *testing.T) {
 	x := newM31(t, allCaps)
 	h := x.h
@@ -141,24 +164,24 @@ func TestRegistryPerKindProfileAndScope(t *testing.T) {
 		return &Session{ID: proto.NewID(), OwnerSub: "local", Kind: kind, Concierge: concierge, ProfileName: "subscription", MachineID: "m"}
 	}
 	list := func(c toolCtx) string { return names(h.toolsFor(c).ToolDefs()) }
-	kbt := "kb_guide,kb_item,kb_map,kb_more,kb_outline,kb_page_create,kb_patch,kb_propose,kb_read,kb_search,kb_status,"
-	rec := "propose_record_type,record_add,record_delete,record_query,record_types,record_update"
-	if got := list(toolCtx{S: sess(KindChat, false), Kind: tkChat, Scope: Scope{Mode: ScopeNormal}}); got != "demo_approval,fetch_url,"+kbt+rec+",web_search" {
+	web := []string{toolname.FetchURL, toolname.WebSearch}
+	full := sortedTools([]string{toolname.DemoApproval}, web, hubToolNames)
+	if got := list(toolCtx{S: sess(KindChat, false), Kind: tkChat, Scope: Scope{Mode: ScopeNormal}}); got != full {
 		t.Errorf("light chat: %s", got)
 	}
-	if got := list(toolCtx{S: sess(KindChat, true), Kind: tkConcierge}); got != "inspect_dir,list_machines,list_profiles,list_projects,propose,session_status" {
+	if got := list(toolCtx{S: sess(KindChat, true), Kind: tkConcierge}); got != sortedTools(conciergeToolNames) {
 		t.Errorf("concierge: %s", got)
 	}
 	cc := toolCtx{S: sess(KindClaudeChat, false), Kind: tkClaudeChat, ProfileKind: proto.KindSubscription, Scope: Scope{Mode: ScopeNormal}}
-	if got := list(cc); got != "demo_approval,fetch_url,"+kbt+rec+",web_search" {
+	if got := list(cc); got != full {
 		t.Errorf("claude chat: %s", got)
 	}
 	code := h.toolsFor(toolCtx{S: sess(KindCode, false), Kind: tkCode, ProfileKind: proto.KindRouter})
-	if got := names(code.ToolDefs()); got != "fetch_url,"+kbt+rec+",web_search" {
+	if got := names(code.ToolDefs()); got != sortedTools(web, hubToolNames) {
 		t.Errorf("code: %s", got)
 	}
 	for _, d := range code.ToolDefs() {
-		if d.Ask != (d.Name == tools.FetchURL) {
+		if d.Ask != (d.Name == toolname.FetchURL) {
 			t.Errorf("code %s ask %v", d.Name, d.Ask)
 		}
 	}
@@ -168,28 +191,23 @@ func TestRegistryPerKindProfileAndScope(t *testing.T) {
 	for _, mode := range []string{ScopeNone, ScopeUnrecorded} {
 		c := cc
 		c.Scope = Scope{Mode: mode}
-		if got := list(c); got != "demo_approval,fetch_url,web_search" {
+		if got := list(c); got != sortedTools([]string{toolname.DemoApproval}, web) {
 			t.Errorf("%s: %s", mode, got)
 		}
 	}
+	// A restricted scope keeps the same definitions; what it reaches is decided per call.
 	c := cc
 	c.Scope = Scope{Mode: ScopeRestricted, RecordTypes: []string{"weight"}}
-	o := h.toolsFor(c)
-	if got := names(o.ToolDefs()); got != "demo_approval,fetch_url,kb_guide,kb_item,kb_map,kb_more,kb_outline,kb_page_create,kb_patch,kb_propose,kb_read,kb_search,kb_status,record_add,record_delete,record_query,record_types,record_update,web_search" {
-		t.Errorf("restricted: %s", got)
-	}
-	for _, d := range o.Defs() {
-		if d.Name == records.ToolTypes && (strings.Contains(d.Description, "meal") || strings.Contains(d.Description, "weight")) {
-			t.Errorf("restricted record_types %q", d.Description)
-		}
+	ra, _ := json.Marshal(h.toolsFor(c).ToolDefs())
+	rb, _ := json.Marshal(h.toolsFor(cc).ToolDefs())
+	if string(ra) != string(rb) {
+		t.Error("a restricted scope changed the definitions")
 	}
 	// Classes reach the definitions; the same session gets the same bytes again.
 	for _, d := range h.toolsFor(cc).ToolDefs() {
-		want := map[string]time.Duration{"web_search": 30 * time.Second, "fetch_url": 2 * time.Minute, "demo_approval": 2 * time.Minute,
-			"propose_record_type": 2 * time.Minute}[d.Name]
-		if strings.HasPrefix(d.Name, "kb_") {
-			want = 2 * time.Minute
-		}
+		want := map[string]time.Duration{toolname.WebSearch: 30 * time.Second, toolname.FetchURL: 2 * time.Minute, toolname.DemoApproval: 2 * time.Minute,
+			toolname.Propose: 2 * time.Minute, toolname.Read: 2 * time.Minute, toolname.Search: 2 * time.Minute, toolname.PageWrite: 2 * time.Minute,
+			toolname.MapWrite: 2 * time.Minute}[d.Name]
 		if want == 0 {
 			want = 30 * time.Second
 		}
@@ -254,7 +272,8 @@ func TestOldWorkerGetsNamesAndNoChats(t *testing.T) {
 	var created struct{ ID string }
 	x.do(t, "POST", "/api/sessions", map[string]any{"kind": "code", "machine": x.mID, "cwd": "/proj/a", "profile": "subscription"}, &created)
 	st := x.fw.next(proto.TStartSession).(*proto.StartSession)
-	if strings.Join(st.Tools, ",") != "web_search,fetch_url" || names(st.ToolDefs) != "fetch_url,kb_guide,kb_item,kb_map,kb_more,kb_outline,kb_page_create,kb_patch,kb_propose,kb_read,kb_search,kb_status,propose_record_type,record_add,record_delete,record_query,record_types,record_update,web_search" {
+	if strings.Join(st.Tools, ",") != toolname.WebSearch+","+toolname.FetchURL ||
+		names(st.ToolDefs) != sortedTools([]string{toolname.FetchURL, toolname.WebSearch}, hubToolNames) {
 		t.Fatalf("start %v %s", st.Tools, names(st.ToolDefs))
 	}
 	var out map[string]any
@@ -290,7 +309,7 @@ func TestClaudeChatStartSendAndScope(t *testing.T) {
 		st.CWD != "" || len(st.Tools) != 0 {
 		t.Fatalf("start %+v %+v", st, st.Chat)
 	}
-	if !strings.Contains(names(st.ToolDefs), "record_add") || strings.Contains(st.Chat.System, time.Now().Format("2006")) {
+	if !strings.Contains(names(st.ToolDefs), toolname.RecordWrite) || strings.Contains(st.Chat.System, time.Now().Format("2006")) {
 		t.Fatalf("defs %s", names(st.ToolDefs))
 	}
 	// A second chat has the same prompt bytes and tool list.
@@ -302,7 +321,7 @@ func TestClaudeChatStartSendAndScope(t *testing.T) {
 	}
 	// Without the knowledge tools the prompt has no knowledge base line.
 	_, st3 := x.createChat(t, map[string]any{"kind": "claude_chat", "profile": "subscription", "scope": map[string]any{"mode": ScopeNone}})
-	if st3.Chat.System != chat.ClaudeSystem || strings.Contains(names(st3.ToolDefs), "kb_outline") {
+	if st3.Chat.System != chat.ClaudeSystem || strings.Contains(names(st3.ToolDefs), toolname.Read) {
 		t.Fatalf("no-knowledge chat %q %s", st3.Chat.System, names(st3.ToolDefs))
 	}
 
@@ -343,14 +362,14 @@ func TestClaudeChatStartSendAndScope(t *testing.T) {
 		Tools   []string
 	}
 	x.getJSON(t, "/api/sessions/"+id, &detail)
-	if detail.Session.Backend != BackendClaude || detail.Session.Scope.Mode != ScopeNormal || !slices.Contains(detail.Tools, "record_add") {
+	if detail.Session.Backend != BackendClaude || detail.Session.Scope.Mode != ScopeNormal || !slices.Contains(detail.Tools, toolname.RecordWrite) {
 		t.Fatalf("detail %+v %v", detail.Session, detail.Tools)
 	}
 	if c := x.do(t, "PATCH", "/api/sessions/"+id, map[string]any{"scope": map[string]any{"mode": "none"}}, nil); c != 200 {
 		t.Fatalf("scope %d", c)
 	}
 	tf := x.fw.next(proto.TSessionTools).(*proto.SessionTools)
-	if tf.SessionID != id || strings.Contains(names(tf.Tools), "record") || !strings.Contains(names(tf.Tools), "web_search") {
+	if tf.SessionID != id || strings.Contains(names(tf.Tools), "record") || !strings.Contains(names(tf.Tools), toolname.WebSearch) {
 		t.Fatalf("session_tools %s", names(tf.Tools))
 	}
 	// Unchanged: nothing is sent again, not on a reconnect either.
@@ -384,7 +403,7 @@ func TestClaudeChatRelayRecordsAndApprovals(t *testing.T) {
 			}
 		}
 	}
-	r := call("c1", "record_add", `{"type":"weight","data":{"kg":71.5}}`)
+	r := call("c1", toolname.RecordAdd, `{"type":"weight","data":{"kg":71.5}}`)
 	if r.IsError || !strings.Contains(r.Content, `"summary":"71.5 kg"`) {
 		t.Fatalf("record_add %+v", r)
 	}
@@ -393,7 +412,7 @@ func TestClaudeChatRelayRecordsAndApprovals(t *testing.T) {
 		t.Fatalf("records %+v", recs)
 	}
 
-	r = call("c2", "demo_approval", `{"text":"first line"}`)
+	r = call("c2", toolname.DemoApproval, `{"text":"first line"}`)
 	var card struct {
 		ApprovalID string `json:"approval_id"`
 	}
@@ -410,7 +429,7 @@ func TestClaudeChatRelayRecordsAndApprovals(t *testing.T) {
 		t.Fatalf("note %+v", um)
 	}
 	// Under the session grant the second call runs at once, without a card.
-	r = call("c3", "demo_approval", `{"text":"second line"}`)
+	r = call("c3", toolname.DemoApproval, `{"text":"second line"}`)
 	if r.IsError || len(r.Event) > 0 || !strings.Contains(r.Content, "Wrote line #2") {
 		t.Fatalf("granted %+v", r)
 	}
@@ -420,7 +439,7 @@ func TestClaudeChatRelayRecordsAndApprovals(t *testing.T) {
 
 	// Rejection on a fresh chat: a note and a turn (a user message).
 	id2, _ := x.createChat(t, map[string]any{"kind": "chat", "backend": "claude", "profile": "r"})
-	x.fw.send(&proto.ToolCall{SessionID: id2, CallID: "d1", Name: "demo_approval", Args: json.RawMessage(`{"text":"no"}`)})
+	x.fw.send(&proto.ToolCall{SessionID: id2, CallID: "d1", Name: toolname.DemoApproval, Args: json.RawMessage(`{"text":"no"}`)})
 	r = x.fw.next(proto.TToolResult).(*proto.ToolResult)
 	json.Unmarshal(r.Event, &card)
 	x.do(t, "POST", "/api/approvals/"+card.ApprovalID, map[string]any{"decision": "reject", "reason": "not now"}, nil)
@@ -429,7 +448,7 @@ func TestClaudeChatRelayRecordsAndApprovals(t *testing.T) {
 		t.Fatalf("reject note %+v", um)
 	}
 	// Expiry: stored as a note claude does not see, no turn.
-	x.fw.send(&proto.ToolCall{SessionID: id2, CallID: "d2", Name: "demo_approval", Args: json.RawMessage(`{"text":"late"}`)})
+	x.fw.send(&proto.ToolCall{SessionID: id2, CallID: "d2", Name: toolname.DemoApproval, Args: json.RawMessage(`{"text":"late"}`)})
 	r = x.fw.next(proto.TToolResult).(*proto.ToolResult)
 	json.Unmarshal(r.Event, &card)
 	x.store.db.Exec(`UPDATE tool_approvals SET expires_at=? WHERE id=?`, nowMS()-1, card.ApprovalID)
@@ -441,18 +460,18 @@ func TestClaudeChatRelayRecordsAndApprovals(t *testing.T) {
 
 	// Scopes: none hides the records tools from the relay too; restricted narrows.
 	x.h.store.SetSessionScope(id, Scope{Mode: ScopeNone})
-	if r := call("c4", "record_query", `{}`); !r.IsError || !strings.Contains(r.Content, "not offered") {
+	if r := call("c4", toolname.RecordQuery, `{}`); !r.IsError || !strings.Contains(r.Content, "not offered") {
 		t.Fatalf("none %+v", r)
 	}
 	x.h.store.SetSessionScope(id, Scope{Mode: ScopeRestricted, RecordTypes: []string{"meal"}})
-	if r := call("c5", "record_query", `{"type":"weight"}`); !r.IsError {
+	if r := call("c5", toolname.RecordQuery, `{"type":"weight"}`); !r.IsError {
 		t.Fatalf("restricted read weight %+v", r)
 	}
-	if r := call("c6", "web_search", `{"query":"otters"}`); r.IsError || !strings.Contains(r.Content, "Sea otter") {
+	if r := call("c6", toolname.WebSearch, `{"query":"otters"}`); r.IsError || !strings.Contains(r.Content, "Sea otter") {
 		t.Fatalf("web_search %+v", r)
 	}
 	// A tool of another session kind, and a session of another machine's.
-	if r := call("c7", "generate_image", `{"prompt":"x"}`); !r.IsError {
+	if r := call("c7", toolname.GenerateImage, `{"prompt":"x"}`); !r.IsError {
 		t.Fatalf("generate_image %+v", r)
 	}
 }
@@ -474,7 +493,7 @@ func TestHubToolPermissionPromptAllowed(t *testing.T) {
 func TestNoteWaitsForTheMachine(t *testing.T) {
 	x := newM31(t, allCaps)
 	id, _ := x.createChat(t, map[string]any{"kind": "chat", "backend": "claude", "profile": "r"})
-	x.fw.send(&proto.ToolCall{SessionID: id, CallID: "c1", Name: "demo_approval", Args: json.RawMessage(`{"text":"x"}`)})
+	x.fw.send(&proto.ToolCall{SessionID: id, CallID: "c1", Name: toolname.DemoApproval, Args: json.RawMessage(`{"text":"x"}`)})
 	r := x.fw.next(proto.TToolResult).(*proto.ToolResult)
 	var card struct {
 		ApprovalID string `json:"approval_id"`
@@ -598,7 +617,7 @@ func TestToolCallCancelledWhenWorkerLeaves(t *testing.T) {
 	id, _ := x.createChat(t, map[string]any{"kind": "chat", "backend": "claude", "profile": "r"})
 	bs := blockingSearch{started: make(chan struct{}, 1), cancelled: make(chan struct{}, 1)}
 	x.h.tools.Search = bs
-	x.fw.send(&proto.ToolCall{SessionID: id, CallID: "c1", Name: "web_search", Args: json.RawMessage(`{"query":"x"}`)})
+	x.fw.send(&proto.ToolCall{SessionID: id, CallID: "c1", Name: toolname.WebSearch, Args: json.RawMessage(`{"query":"x"}`)})
 	select {
 	case <-bs.started:
 	case <-time.After(5 * time.Second):

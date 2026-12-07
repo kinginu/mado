@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kinginu/mado/internal/approval"
-	"github.com/kinginu/mado/internal/chat"
 	"github.com/kinginu/mado/internal/kb"
-	"github.com/kinginu/mado/internal/messages"
 	"github.com/kinginu/mado/internal/records"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
@@ -35,22 +35,14 @@ type kbRecordSet struct {
 // are off.
 func (h *Hub) kbRecordTools(c toolCtx) *kbRecordSet {
 	ts := h.recordTools(c.S)
-	rt, ok := ts.(records.ChatTools)
-	if !ok {
+	if ts == nil {
 		return nil
 	}
+	rt := *ts
 	if c.Scope.Mode == ScopeRestricted {
 		rt.Restricted, rt.Allowed = true, c.Scope.RecordTypes
 	}
 	return &kbRecordSet{h: h, c: c, full: rt}
-}
-
-// recordToolSet is the registry's offer: nil stays nil.
-func (h *Hub) recordToolSet(c toolCtx) chat.ToolSet {
-	if rs := h.kbRecordTools(c); rs != nil {
-		return rs
-	}
-	return nil
 }
 
 // decide computes every type's verdict once per call.
@@ -83,19 +75,16 @@ func (k *kbRecordSet) decide(ctx context.Context) error {
 	return nil
 }
 
-// Defs do not depend on labels: hidden types are left out of results only.
-func (k *kbRecordSet) Defs() []messages.Tool { return k.full.Defs() }
-
 func (k *kbRecordSet) Run(ctx context.Context, name string, input json.RawMessage) (tools.Result, error) {
 	if err := k.decide(ctx); err != nil {
 		return tools.Result{}, tools.Error("the records store failed")
 	}
 	switch name {
-	case records.ToolPropose:
+	case toolname.ProposeRecordType:
 		return k.full.Run(ctx, name, input)
-	case records.ToolQuery:
+	case toolname.RecordQuery:
 		return k.query(ctx, input)
-	case records.ToolUpdate:
+	case toolname.RecordUpdate:
 		return k.update(ctx, input)
 	}
 	return k.view.Run(ctx, name, input)
@@ -110,9 +99,9 @@ func (k *kbRecordSet) update(ctx context.Context, input json.RawMessage) (tools.
 	_ = json.Unmarshal(input, &in)
 	r, err := k.full.Store.Get(k.full.Owner, in.ID)
 	if err != nil || k.verdicts[r.Type].Verdict != kb.Ask {
-		return k.view.Run(ctx, records.ToolUpdate, input)
+		return k.view.Run(ctx, toolname.RecordUpdate, input)
 	}
-	if _, err := k.view.Run(ctx, records.ToolUpdate, input); err != nil {
+	if _, err := k.view.Run(ctx, toolname.RecordUpdate, input); err != nil {
 		return tools.Result{}, err
 	}
 	b, _ := json.Marshal(map[string]any{"updated": r.ID, "type": r.Type})
@@ -121,25 +110,25 @@ func (k *kbRecordSet) update(ctx context.Context, input json.RawMessage) (tools.
 
 // queryIn is record_query's input (DESIGN §29.4).
 type queryIn struct {
-	Type      string            `json:"type"`
-	Types     []string          `json:"types"`
-	From      string            `json:"from"`
-	To        string            `json:"to"`
-	Q         string            `json:"q"`
-	Limit     int               `json:"limit"`
-	Aggregate *records.AggQuery `json:"aggregate"`
+	Type      string            `json:"type,omitempty"`
+	Types     []string          `json:"types,omitempty"`
+	From      string            `json:"from,omitempty"`
+	To        string            `json:"to,omitempty"`
+	Q         string            `json:"q,omitempty"`
+	Project   string            `json:"project,omitempty"`
+	Where     map[string]any    `json:"where,omitempty"`
+	Limit     int               `json:"limit,omitempty"`
+	Aggregate *records.AggQuery `json:"aggregate,omitempty"`
 }
 
-func (k *kbRecordSet) query(ctx context.Context, input json.RawMessage) (tools.Result, error) {
-	var in queryIn
-	if err := kbDecode(input, &in); err != nil {
-		return tools.Result{}, err
-	}
-	types := in.Types
+// queryTypes resolves the types a query reads under the access labels: the named
+// ones, or every allowed one (skipped lists the ask types left out). A named ask type
+// not yet approved returns the request asking the owner; input is the call to repeat.
+func (k *kbRecordSet) queryTypes(ctx context.Context, in queryIn, input json.RawMessage) (types, skipped []string, ask *tools.Result, err error) {
+	types = slices.Clone(in.Types)
 	if in.Type != "" {
 		types = append(types, in.Type)
 	}
-	var skipped []string
 	if len(types) == 0 {
 		for _, t := range k.view.Allowed {
 			if k.verdicts[t].Verdict == kb.Allow || k.approved == kbTypeGrant(t) {
@@ -148,18 +137,16 @@ func (k *kbRecordSet) query(ctx context.Context, input json.RawMessage) (tools.R
 				skipped = append(skipped, t)
 			}
 		}
-		if len(types) == 0 {
-			return tools.Result{Text: "records 0\n" + skippedNote(skipped)}, nil
-		}
+		return types, skipped, nil, nil
 	}
 	for _, t := range types {
 		d, ok := k.verdicts[t]
 		if !ok || d.Verdict == kb.Deny {
-			return tools.Result{}, tools.Error(fmt.Sprintf("no record type %q", t))
+			return nil, nil, nil, tools.Error(fmt.Sprintf("no record type %q", t))
 		}
 		if d.Verdict == kb.Ask && k.approved != kbTypeGrant(t) {
 			if len(types) > 1 {
-				return tools.Result{}, tools.Error("type " + t + " needs the owner's approval: query it on its own")
+				return nil, nil, nil, tools.Error("type " + t + " needs the owner's approval: query it on its own")
 			}
 			title := t
 			if rt, err := k.full.Store.Type(k.full.Owner, t); err == nil && rt.Title != "" {
@@ -178,8 +165,27 @@ func (k *kbRecordSet) query(ctx context.Context, input json.RawMessage) (tools.R
 			if why := k.h.kbWhyAskedJa(ctx, k.full.Owner, d); why != "" {
 				fields = append(fields, approval.Field{Key: "確認する理由", Value: why})
 			}
-			return kbAskRequest(k.c.S, records.ToolQuery, input, kbTypeGrant(t), "AI に記録「"+title+"」を読ませる", fields)
+			res, err := kbAskRequest(k.c.S, toolname.RecordQuery, input, kbTypeGrant(t), "AI に記録「"+title+"」を読ませる", fields)
+			return nil, nil, &res, err
 		}
+	}
+	return types, nil, nil, nil
+}
+
+func (k *kbRecordSet) query(ctx context.Context, input json.RawMessage) (tools.Result, error) {
+	var in queryIn
+	if err := kbDecode(input, &in); err != nil {
+		return tools.Result{}, err
+	}
+	types, skipped, ask, err := k.queryTypes(ctx, in, input)
+	if err != nil || ask != nil {
+		if ask != nil {
+			return *ask, nil
+		}
+		return tools.Result{}, err
+	}
+	if len(types) == 0 {
+		return tools.Result{Text: "records 0\n" + skippedNote(skipped)}, nil
 	}
 	st := k.full.Store
 	owner := k.full.Owner
@@ -208,9 +214,27 @@ func (k *kbRecordSet) query(ctx context.Context, input json.RawMessage) (tools.R
 	if limit <= 0 {
 		limit = 50
 	}
-	recs, more, err := st.Find(owner, records.Query{Types: types, From: in.From, To: in.To, Q: in.Q, Limit: min(limit, 200)})
+	project := in.Project
+	if project == "*" {
+		project = ""
+	}
+	q := records.Query{Types: types, From: in.From, To: in.To, Q: in.Q, Project: project, Limit: min(limit, 200)}
+	if len(in.Where) > 0 {
+		q.Limit = 5000 // filtered here, then cut
+	}
+	recs, more, err := st.Find(owner, q)
 	if err != nil {
 		return tools.Result{}, recordsErr(err)
+	}
+	if len(in.Where) > 0 {
+		kept := recs[:0]
+		for _, r := range recs {
+			if matchWhere(dataOf(r), in.Where) {
+				kept = append(kept, r)
+			}
+		}
+		recs, more = kept, more || len(kept) > min(limit, 200)
+		recs = recs[:min(len(recs), min(limit, 200))]
 	}
 	text := compactRecords(st, owner, k.full.TZ, recs, more) + skippedNote(skipped)
 	if len(text) > kbResultCap-kbMarkerRoom {
@@ -222,6 +246,35 @@ func (k *kbRecordSet) query(ctx context.Context, input json.RawMessage) (tools.R
 		text = part
 	}
 	return tools.Result{Text: text}, nil
+}
+
+// matchWhere keeps a record whose fields equal the given values (a list: any of them).
+func matchWhere(data map[string]any, where map[string]any) bool {
+	for k, want := range where {
+		got := fmt.Sprint(data[k])
+		if data[k] == nil {
+			got = ""
+		}
+		switch w := want.(type) {
+		case []any:
+			ok := false
+			for _, x := range w {
+				ok = ok || fmt.Sprint(x) == got
+			}
+			if !ok {
+				return false
+			}
+		case nil:
+			if got != "" {
+				return false
+			}
+		default:
+			if fmt.Sprint(w) != got {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func skippedNote(skipped []string) string {
@@ -241,7 +294,7 @@ func recordsErr(err error) error {
 }
 
 // compactRecords renders records as one header line per type and one row per record:
-// id|date|time|<the type's fields>|summary. Cells are cut at 60 characters.
+// id|date|time|[project|]<the type's fields>|summary, project for project-scoped types.
 func compactRecords(st *records.Store, owner, tz string, recs []*records.Record, more bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "records %d", len(recs))
@@ -268,7 +321,11 @@ func compactRecords(st *records.Store, owner, tz string, recs []*records.Record,
 		for _, f := range t.Fields {
 			keys = append(keys, f.Key)
 		}
-		fmt.Fprintf(&b, "type %s %s: id|date|time|%s|summary\n", t.Name, t.Title, strings.Join(keys, "|"))
+		head := "id|date|time|"
+		if t.ProjectScoped {
+			head += "project|"
+		}
+		fmt.Fprintf(&b, "type %s %s: %s%s|summary\n", t.Name, t.Title, head, strings.Join(keys, "|"))
 		for _, r := range byType[tn] {
 			var data map[string]json.RawMessage
 			_ = json.Unmarshal(r.Data, &data)
@@ -277,6 +334,9 @@ func compactRecords(st *records.Store, owner, tz string, recs []*records.Record,
 				tm = tm.In(loc)
 			}
 			row := []string{fmt.Sprint(r.ID), r.Date, tm.Format("15:04")}
+			if t.ProjectScoped {
+				row = append(row, r.Project)
+			}
 			for _, k := range keys {
 				row = append(row, esc.Replace(recordCell(data[k])))
 			}

@@ -15,17 +15,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
 )
 
 // DefaultPrompt is appended to the main model's system prompt when the profile's
-// roles.prompt is empty. Keep it under 150 words; TestPromptRules checks its rules.
-const DefaultPrompt = `You direct this session and review the work; subagents do it. Delegate with the Agent tool:
-- researcher: investigation. Any question about what code, docs or logs say or do (summaries and explanations included, even of one file), any task that needs more than two file reads, and any command beyond a quick check.
-- implementer: every file change, however small, with the build and tests that go with it.
-- simple: mechanical edits such as renames, boilerplate and formatting.
-Yourself, you may read at most two files and run quick checks, only to decide what to delegate or to verify a report. Never edit a file yourself.
-Give each subagent a self-contained brief: goal, files, constraints and how to check the result. Answer the user only after you have reviewed the subagent's report against the brief; if it falls short, send it back with corrections.`
+// roles.prompt is empty.
+const DefaultPrompt = prompts.RolesDefault
 
 // Defaults for the model aliases.
 const (
@@ -131,22 +127,20 @@ func AgentsWith(r *proto.Roles, researcherExtra []string) map[string]Agent {
 	e, _ := Effective(r)
 	return map[string]Agent{
 		"implementer": {
-			Description: "Implementation specialist: writes and edits code, then builds and runs the tests. Use proactively for every file change, however small.",
-			Prompt: "You are the implementer. Carry out the brief you are given: make the code changes, build, run the relevant tests, " +
-				"and report what you changed (files, key decisions) and the test results. Stay inside the brief; if it is unclear or wrong, say so instead of guessing.",
-			Model: e.Implementer,
+			Description: prompts.ImplementerDescription,
+			Prompt:      prompts.ImplementerPrompt,
+			Model:       e.Implementer,
 		},
 		"researcher": {
-			Description: "Investigator: reads and searches code, docs and logs and runs read-only commands, then reports findings. Use proactively for any question that needs more than two file reads or any command beyond a quick check.",
-			Prompt: "You are the researcher. Answer the question in the brief by reading and searching the code, docs and logs. Do not edit files. " +
-				"Report concise findings with file paths and line numbers, and say what you could not confirm.",
+			Description:     prompts.ResearcherDescription,
+			Prompt:          prompts.ResearcherPrompt,
 			Model:           e.Researcher,
 			Tools:           append([]string{"Read", "Grep", "Glob", "Bash", "WebFetch"}, researcherExtra...),
 			DisallowedTools: []string{"Edit", "Write", "NotebookEdit"},
 		},
 		"simple": {
-			Description: "Mechanical edits: scaffolding, boilerplate, renames and formatting that need no design decisions. Use proactively for such edits.",
-			Prompt:      "You do mechanical edits. Do exactly what the brief says, without redesigning anything, and report the files you changed.",
+			Description: prompts.SimpleDescription,
+			Prompt:      prompts.SimplePrompt,
 			Model:       e.Simple,
 			Tools:       []string{"Read", "Edit", "Write", "Bash"},
 		},
@@ -244,15 +238,7 @@ type hookInput struct {
 }
 
 // DenyMessage tells the main model to delegate instead.
-func DenyMessage(tool, enforce string) string {
-	what := "File changes go to the implementer subagent (mechanical edits to simple)"
-	if tool == "Bash" || tool == "PowerShell" {
-		what = "Commands and investigation go to the researcher subagent; builds, tests and file changes to implementer"
-	}
-	return fmt.Sprintf("Blocked by mado (roles.enforce = %s): the main model may not use %s. %s. "+
-		"Delegate now with the Agent tool (subagent_type implementer, researcher or simple) and a self-contained brief, "+
-		"then review its report before you answer.", enforce, tool, what)
-}
+func DenyMessage(tool, enforce string) string { return prompts.RolesDeny(tool, enforce) }
 
 // Guard decides one PreToolUse call. It returns a non-empty denial message when the
 // main model calls a blocked tool. Unreadable input is an error (the caller denies).

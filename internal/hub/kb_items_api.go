@@ -70,7 +70,12 @@ func (h *Hub) apiKBItem(w http.ResponseWriter, r *http.Request, ws *WebSession) 
 		kbError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"item": it, "placements": ps, "contexts": cs, "links": ls, "understanding": u})
+	es, err := h.kb.store.ItemEdits(ctx, sub, id)
+	if err != nil {
+		kbError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"item": it, "placements": ps, "contexts": cs, "links": ls, "understanding": u, "edits": es})
 }
 
 func (h *Hub) apiKBPatchItem(w http.ResponseWriter, r *http.Request, ws *WebSession) {
@@ -98,7 +103,7 @@ func (h *Hub) apiKBPatchItem(w http.ResponseWriter, r *http.Request, ws *WebSess
 	if in.Meta != nil {
 		it.Meta = in.Meta
 	}
-	if it, err = h.kb.store.UpdateItem(ctx, sub, *it); err != nil {
+	if it, err = h.kb.store.UpdateItem(ctx, sub, *it, kb.Author{Kind: kb.ActorPerson}); err != nil {
 		kbError(w, err)
 		return
 	}

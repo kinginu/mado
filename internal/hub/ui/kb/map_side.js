@@ -3,24 +3,33 @@
 // through the renderPageSection seam; the map itself never holds page content. Subject
 // maps set understanding here, project maps the node's status.
 import { html, useEffect, useRef, useState } from "../lib.js";
-import { STATUS_JA, hueClass } from "./colors.js";
+import { hueClass } from "./colors.js";
+import { t, fmtDate } from "../i18n.js";
 import { renderPageSection } from "./page_section.js";
 import { getStatus } from "./maps_api.js";
 
-export const LEVEL_JA = { unknown: "知らない", vague: "曖昧", known: "知っている", unrated: "未評価" };
+/** An understanding level's name in the current locale. */
+export const levelName = (/** @type {string} */ l) => /** @type {Record<string, string>} */ ({
+  unknown: t("map.level.unknown"), vague: t("map.level.vague"), known: t("map.level.known"), unrated: t("map.level.unrated"),
+})[l] || l;
 
-/** A status event's summary ("item: old -> new (note)") as 「進行中（note）」. */
+/** A project node status's name in the current locale. */
+export const statusName = (/** @type {string} */ s) => /** @type {Record<string, string>} */ ({
+  unverified: t("map.status.unverified"), verified: t("map.status.verified"), refuted: t("map.status.refuted"),
+  todo: t("map.status.todo"), doing: t("map.status.doing"), done: t("map.status.done"),
+})[s] || s;
+
+/** A status event's summary ("item: old -> new (note)") as the new status and the note. */
 function statusLine(/** @type {string} */ s) {
   const m = /->\s*(\w*)(?:\s+\((.*)\))?\s*$/.exec(s || "");
   if (!m) return s;
-  const st = m[1] ? STATUS_JA[/** @type {"done"} */ (m[1])] || m[1] : "なし";
-  return m[2] ? st + "（" + m[2] + "）" : st;
+  const st = m[1] ? statusName(m[1]) : t("map.side.none");
+  return m[2] ? st + t("map.paren", { x: m[2] }) : st;
 }
 
 function shortDate(/** @type {number} */ ms) {
   if (!ms) return "";
-  const d = new Date(ms);
-  return (d.getMonth() + 1) + "/" + String(d.getDate()).padStart(2, "0");
+  return fmtDate(ms, { month: "numeric", day: "numeric" });
 }
 
 /**
@@ -50,7 +59,7 @@ export function SideView(p) {
     if (!page) return;
     let gone = false;
     renderPageSection(el, page, section).then((r) => { if (!gone) setTitle(r.title); },
-      (e) => { if (!gone) setErr(e.message || "ページを読み込めません"); });
+      (e) => { if (!gone) setErr(e.message || t("map.side.load_failed")); });
     return () => { gone = true; };
   }, [page, section]);
   useEffect(() => { setSheet("half"); }, [p.item && p.item.id]);
@@ -99,36 +108,36 @@ export function SideView(p) {
   const status = st.status || "";
   const choices = p.step ? ["todo", "doing", "done"] : ["unverified", "verified", "refuted"];
   const shown = status || (p.step ? "todo" : "unverified");
-  return html`<aside class=${cls} data-d="1" data-u="known" aria-label="項目の表示">
-    ${p.phone && html`<div class="kbm-grip" title="ドラッグで高さを変える" onPointerDown=${onDown} onPointerMove=${onMove} onPointerUp=${onUp} onPointerCancel=${onUp}><span></span></div>`}
+  return html`<aside class=${cls} data-d="1" data-u="known" aria-label=${t("map.side.label")}>
+    ${p.phone && html`<div class="kbm-grip" title=${t("map.side.grip")} onPointerDown=${onDown} onPointerMove=${onMove} onPointerUp=${onUp} onPointerCancel=${onUp}><span></span></div>`}
     <div class="kbm-side-head" onPointerDown=${onDown} onPointerMove=${onMove} onPointerUp=${onUp} onPointerCancel=${onUp}>
       <div class="kbm-side-title">
         <span class="kbm-side-label" title=${label}>${label}</span>
         ${(p.lang === "both" || p.lang === "ja") && it.en && html`<span class="kbm-side-en">${it.en}</span>`}
-        <span class="kbm-side-where">${page ? (section ? "節 #" + section : "ページ全体") + (title ? "　" + title : "") : ""}</span>
-        ${p.others.map((o) => html`<span class="kbm-side-other" key=${o.map}>他の地図：<a href=${"/kb/maps/" + encodeURIComponent(o.map) + "?focus=" + encodeURIComponent(it.id)}>
+        <span class="kbm-side-where">${page ? (section ? t("map.side.section", { id: section }) : t("map.side.whole_page")) + (title ? t("map.space") + title : "") : ""}</span>
+        ${p.others.map((o) => html`<span class="kbm-side-other" key=${o.map}>${t("map.side.other_map")}<a href=${"/kb/maps/" + encodeURIComponent(o.map) + "?focus=" + encodeURIComponent(it.id)}>
           <span class=${"kbm-swatch kb-c " + hueClass(o.hue)} data-d="1" data-u="known"></span>${o.title}${o.path ? " › " + o.path : ""}</a></span>`)}
         ${p.project
           ? html`<span class="kbm-understand kbm-status">
-              <span>${p.step ? "進み" : "検証"}：${STATUS_JA[/** @type {"done"} */ (shown)]}${st.status_at ? "（" + shortDate(st.status_at) + (st.status_by && st.status_by !== "person" ? "・" + st.status_by : "") + "）" : ""}</span>
+              <span>${p.step ? t("map.side.progress") : t("map.side.verification")}${t("map.sep")}${statusName(shown)}${st.status_at ? t("map.paren", { x: shortDate(st.status_at) + (st.status_by && st.status_by !== "person" ? t("map.dot") + st.status_by : "") }) : ""}</span>
               ${choices.map((v) => html`<button type="button" key=${v} class=${"st-" + v} aria-pressed=${shown === v ? "true" : "false"} disabled=${!p.onStatus}
-                title=${p.onStatus ? "" : "オフライン：状態の設定にはハブが要る"} onClick=${() => p.onStatus && p.onStatus(v)}>${STATUS_JA[/** @type {"done"} */ (v)]}</button>`)}
+                title=${p.onStatus ? "" : t("map.side.status_offline")} onClick=${() => p.onStatus && p.onStatus(v)}>${statusName(v)}</button>`)}
             </span>`
           : html`<span class="kbm-understand">
-              <span>理解：${u && u.level !== "unrated" ? LEVEL_JA[/** @type {"known"} */ (u.level)] + (u.at ? "（" + shortDate(u.at) + "）" : "") : "未評価"}</span>
+              <span>${t("map.side.understanding")}${t("map.sep")}${u && u.level !== "unrated" ? levelName(u.level) + (u.at ? t("map.paren", { x: shortDate(u.at) }) : "") : levelName("unrated")}</span>
               ${["unknown", "vague", "known"].map((v) => html`<button type="button" key=${v} aria-pressed=${u && u.level === v ? "true" : "false"}
-                onClick=${() => p.onLevel(v)}>${LEVEL_JA[/** @type {"known"} */ (v)]}</button>`)}
+                onClick=${() => p.onLevel(v)}>${levelName(v)}</button>`)}
             </span>`}
       </div>
-      ${page && html`<a class="kbm-open" href=${"/kb/pages/" + encodeURIComponent(page) + (section ? "#" + section : "")}>ページを開く</a>`}
-      <button type="button" class="kbm-close" aria-label="閉じる" onClick=${p.onClose}>×</button>
+      ${page && html`<a class="kbm-open" href=${"/kb/pages/" + encodeURIComponent(page) + (section ? "#" + section : "")}>${t("map.side.open_page")}</a>`}
+      <button type="button" class="kbm-close" aria-label=${t("map.close")} onClick=${p.onClose}>×</button>
     </div>
     ${p.children}
     ${hist.length > 0 && html`<ol class="kbm-status-hist">${hist.slice(0, 5).map((e) => html`<li key=${e.id}>
-      <span class="muted">${shortDate(e.at)}</span> ${e.actor_kind === "person" ? "本人" : e.model || e.actor_kind}：${statusLine(e.summary)}
-      ${e.session_id && html` <a href=${"/kb/sessions/" + encodeURIComponent(e.session_id)}>セッション</a>`}</li>`)}</ol>`}
+      <span class="muted">${shortDate(e.at)}</span> ${e.actor_kind === "person" ? t("map.side.person") : e.model || e.actor_kind}${t("map.sep")}${statusLine(e.summary)}
+      ${e.session_id && html` <a href=${"/kb/sessions/" + encodeURIComponent(e.session_id)}>${t("map.side.session")}</a>`}</li>`)}</ol>`}
     <div class="kbm-side-body">
-      ${!page && html`<p class="kbm-missing">未作成　<a href=${"/kb?new=&item=" + encodeURIComponent(it.id) + "&title=" + encodeURIComponent(it.ja || it.en || it.id)}>ページを作る</a></p>`}
+      ${!page && html`<p class="kbm-missing">${t("map.side.no_page")}${t("map.space")}<a href=${"/kb?new=&item=" + encodeURIComponent(it.id) + "&title=" + encodeURIComponent(it.ja || it.en || it.id)}>${t("map.side.create_page")}</a></p>`}
       ${err && html`<p class="kbm-missing">${err}</p>`}
       <div class="kbm-side-page" ref=${body}></div>
     </div>

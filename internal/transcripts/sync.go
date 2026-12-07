@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	iofs "io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kinginu/mado/internal/history"
 	"github.com/kinginu/mado/internal/proto"
@@ -43,9 +45,22 @@ type Options struct {
 	// to its current end; only lines added later are shipped. 0 = everything.
 	BackfillDays int
 	StatePath    string
-	BatchBytes   int   // default 1 MiB
+	BatchBytes   int   // default 1 MiB; with Auto the cap of the automatic size
 	MaxLine      int   // default 8 MiB; longer lines become a mado_oversize placeholder
 	BytesPerSec  int64 // 0 = unlimited
+	// Auto sizes batches from the time each takes to be acknowledged (pacer), so that
+	// live frames sharing the connection wait at most about TargetDelay.
+	Auto        bool
+	TargetDelay time.Duration // default 150ms
+	// LiveRecent reports live session traffic on the connection (smaller batches).
+	LiveRecent func() bool
+	// Parts reports that the hub takes a long line in pieces (proto.IngestFeatureParts).
+	Parts func() bool
+	// OnProgress is called after each acknowledged batch and at the start of a scan.
+	OnProgress func()
+	// RecheckUnreadable is how often a file the worker may not read is tried again
+	// (default 1h); in between it is counted, not opened.
+	RecheckUnreadable time.Duration
 	// Defer reports a conversation that must not be shipped yet (a live mado session's,
 	// or any new file while a mado session has not reported its conversation id).
 	Defer func(claudeSessionID string, isNew bool) bool
@@ -101,6 +116,9 @@ type FileState struct {
 	Acked    time.Time `json:"acked,omitempty"`
 	Err      string    `json:"err,omitempty"`
 	ErrAt    time.Time `json:"err_at,omitempty"`
+	// Unreadable: the last open failed for lack of permission (at UnreadableAt).
+	Unreadable   bool      `json:"unreadable,omitempty"`
+	UnreadableAt time.Time `json:"unreadable_at,omitempty"`
 }
 
 type stateFile struct {
@@ -117,9 +135,12 @@ type Syncer struct {
 	lastSave time.Time
 	lastSend time.Time
 
+	pacer *pacer // nil unless Auto
+
 	mu      sync.Mutex
 	status  proto.IngestStatus
 	shipped int64
+	rw      rateWindow
 }
 
 // New loads the state file (a missing or unreadable one starts empty).
@@ -136,7 +157,13 @@ func New(opt Options) *Syncer {
 	if opt.Log == nil {
 		opt.Log = slog.Default()
 	}
+	if opt.RecheckUnreadable <= 0 {
+		opt.RecheckUnreadable = time.Hour
+	}
 	s := &Syncer{opt: opt, files: map[string]*FileState{}}
+	if opt.Auto {
+		s.pacer = newPacer(opt.BatchBytes, opt.TargetDelay, opt.LiveRecent)
+	}
 	if b, err := os.ReadFile(opt.StatePath); err == nil {
 		var sf stateFile
 		if json.Unmarshal(b, &sf) == nil && sf.Format == stateFormat && sf.Files != nil {
@@ -160,7 +187,38 @@ func (s *Syncer) Status() proto.IngestStatus {
 	st.Shipped = s.shipped
 	st.Errors = append([]proto.IngestError(nil), s.status.Errors...)
 	st.Dirs = append([]string(nil), s.status.Dirs...)
+	if s.status.ErrorKinds != nil {
+		st.ErrorKinds = map[string]int{}
+		for k, v := range s.status.ErrorKinds {
+			st.ErrorKinds[k] = v
+		}
+	}
+	st.Rate = s.rw.rate(s.opt.Now())
+	st.ETASec = 0
+	if st.Rate > 0 && st.Backlog > 0 {
+		st.ETASec = st.Backlog / st.Rate
+	}
+	if s.pacer != nil {
+		st.ChunkKB = s.pacer.size() >> 10
+	}
 	return st
+}
+
+func (s *Syncer) progress() {
+	if s.opt.OnProgress != nil {
+		s.opt.OnProgress()
+	}
+}
+
+// errorKind groups a file's error for the status: permissions are counted apart.
+func errorKind(err string) string {
+	switch {
+	case strings.Contains(err, "no such file"):
+		return "vanished"
+	case strings.Contains(err, "permission denied"):
+		return "permissions"
+	}
+	return "read"
 }
 
 // SetBackoff records the caller's wait after a failed send ("" when none).
@@ -245,6 +303,34 @@ func (s *Syncer) Scan(ctx context.Context, send Sender) error {
 	seen := map[string]bool{}
 	var st proto.IngestStatus
 	var scanErr error
+	// Progress during the scan: totals from what is known before shipping anything.
+	done := func(fs *FileState, f found) bool {
+		return fs != nil && (fs.Excluded || fs.Offset >= f.size)
+	}
+	recheck := func(fs *FileState) bool {
+		return fs != nil && fs.Unreadable && now.Sub(fs.UnreadableAt) < s.opt.RecheckUnreadable
+	}
+	var total, acked int64
+	var filesDone int
+	for _, f := range all {
+		fs := s.files[f.path]
+		switch {
+		case recheck(fs) || (fs != nil && fs.Excluded):
+		case fs != nil:
+			total, acked = total+f.size, acked+min(fs.Offset, f.size)
+		default:
+			total += f.size
+		}
+		if done(fs, f) {
+			filesDone++
+		}
+	}
+	s.mu.Lock()
+	// "Scanning" means work to ship: a scan that finds nothing new does not flicker the page.
+	s.status.Scanning, s.status.Files, s.status.FilesDone, s.status.BytesTotal, s.status.BytesAcked = total > acked, len(all), filesDone, total, acked
+	s.status.Backlog = total - acked
+	s.mu.Unlock()
+	s.progress()
 	for _, f := range all {
 		seen[f.path] = true
 		if ctx.Err() != nil {
@@ -252,6 +338,11 @@ func (s *Syncer) Scan(ctx context.Context, send Sender) error {
 			break
 		}
 		fs, known := s.files[f.path]
+		wasDone := done(fs, f)
+		if recheck(fs) {
+			st.Unreadable++
+			continue
+		}
 		if s.opt.Defer != nil && s.opt.Defer(f.sessionID, !known) {
 			st.Deferred++
 			if known {
@@ -268,15 +359,34 @@ func (s *Syncer) Scan(ctx context.Context, send Sender) error {
 		}
 		fs.ConfigDir, fs.Default, fs.SessionID = f.dir, f.def, f.sessionID
 		if scanErr == nil {
-			if err := s.syncFile(ctx, fs, f, !known, now, send); err != nil {
-				var se *SendError
-				if errors.As(err, &se) {
-					scanErr = err
-				} else {
-					fs.Err, fs.ErrAt = err.Error(), now
-					s.dirty = true
-				}
+			err := s.syncFile(ctx, fs, f, !known || fs.HeadHash == "", now, send) // never opened counts as new
+			var se *SendError
+			switch {
+			case err == nil:
+				fs.Unreadable = false
+			case errors.As(err, &se):
+				scanErr = err
+			case errors.Is(err, iofs.ErrPermission):
+				// Counted, not an error: tried again after RecheckUnreadable.
+				fs.Unreadable, fs.UnreadableAt, fs.Err = true, now, ""
+				s.dirty = true
+			default:
+				fs.Err, fs.ErrAt = err.Error(), now
+				s.dirty = true
 			}
+		}
+		if fs.Unreadable {
+			st.Unreadable++
+			s.mu.Lock()
+			s.status.BytesTotal -= f.size - min(fs.Offset, f.size)
+			s.status.Backlog = s.status.BytesTotal - s.status.BytesAcked
+			s.mu.Unlock()
+			continue
+		}
+		if !wasDone && done(fs, f) {
+			s.mu.Lock()
+			s.status.FilesDone++
+			s.mu.Unlock()
 		}
 		switch {
 		case fs.Excluded:
@@ -300,10 +410,15 @@ func (s *Syncer) Scan(ctx context.Context, send Sender) error {
 	}
 	st.Files = len(all)
 	var errs []proto.IngestError
+	kinds := map[string]int{}
 	for _, fs := range s.files {
 		if fs.Err != "" {
 			errs = append(errs, proto.IngestError{Path: fs.Path, Error: fs.Err, At: fs.ErrAt})
+			kinds[errorKind(fs.Err)]++
 		}
+	}
+	if st.Unreadable > 0 {
+		kinds["unreadable (permissions)"] = st.Unreadable
 	}
 	sort.Slice(errs, func(i, j int) bool { return errs[i].At.After(errs[j].At) })
 	if len(errs) > maxErrors {
@@ -312,6 +427,22 @@ func (s *Syncer) Scan(ctx context.Context, send Sender) error {
 	s.save(true)
 	s.mu.Lock()
 	st.Enabled, st.Dirs, st.LastScan, st.LastAck, st.Errors, st.Backoff = true, s.status.Dirs, now, s.status.LastAck, errs, s.status.Backoff
+	if len(kinds) > 0 {
+		st.ErrorKinds = kinds
+	}
+	// Totals of the state after the scan: what is shipped or left of the readable files.
+	for _, f := range all {
+		fs := s.files[f.path]
+		if fs == nil || fs.Excluded || fs.Unreadable {
+			continue
+		}
+		st.BytesTotal += f.size
+		st.BytesAcked += min(fs.Offset, f.size)
+		if fs.Offset >= f.size {
+			st.FilesDone++
+		}
+	}
+	st.FilesDone += st.Excluded
 	s.status = st
 	s.mu.Unlock()
 	return scanErr
@@ -420,6 +551,22 @@ func (s *Syncer) setTail(fs *FileState) error {
 func (s *Syncer) ship(ctx context.Context, fs *FileState, f found, send Sender) error {
 	file := proto.IngestFile{Path: f.path, ConfigDir: fs.ConfigDir, DefaultConfig: fs.Default, ClaudeSessionID: fs.SessionID,
 		CWD: fs.CWD, Size: f.size, MTime: f.mtime}
+	// one sends a batch, waits for its ack and feeds the pacer.
+	one := func(b *proto.IngestBatch, n int) (*proto.IngestAck, error) {
+		s.pace(ctx, n)
+		t0 := time.Now()
+		ack, err := send(ctx, b)
+		if err != nil {
+			return nil, &SendError{Err: err}
+		}
+		if s.pacer != nil {
+			s.pacer.observe(n, time.Since(t0))
+		}
+		if !ack.OK {
+			return nil, &SendError{Err: errors.New(ack.Error), RetryAfter: time.Duration(ack.RetryAfterMS) * time.Millisecond}
+		}
+		return ack, nil
+	}
 	emit := func(lines []history.Line, end int64) error {
 		b := &proto.IngestBatch{File: file, Gen: fs.Gen, From: fs.Offset, End: end, Lines: make([]string, len(lines))}
 		n := 0
@@ -427,18 +574,25 @@ func (s *Syncer) ship(ctx context.Context, fs *FileState, f found, send Sender) 
 			b.Lines[i] = string(l.Raw)
 			n += len(l.Raw)
 		}
-		s.pace(ctx, n)
-		ack, err := send(ctx, b)
-		if err != nil {
-			return &SendError{Err: err}
+		var ack *proto.IngestAck
+		var err error
+		if len(lines) == 1 && s.pacer != nil && n > s.pacer.size() && s.opt.Parts != nil && s.opt.Parts() {
+			ack, err = s.shipPieces(lines[0].Raw, b, one)
+		} else {
+			ack, err = one(b, n)
 		}
-		if !ack.OK {
-			return &SendError{Err: errors.New(ack.Error), RetryAfter: time.Duration(ack.RetryAfterMS) * time.Millisecond}
+		if err != nil {
+			return err
 		}
 		now := s.opt.Now()
 		s.mu.Lock()
 		s.shipped += end - fs.Offset
 		s.status.LastAck = now
+		if s.status.Scanning {
+			s.status.BytesAcked += end - fs.Offset
+			s.status.Backlog = max(0, s.status.BytesTotal-s.status.BytesAcked)
+		}
+		s.rw.add(now, end-fs.Offset)
 		s.mu.Unlock()
 		fs.Offset, fs.Hub, fs.Acked, fs.Err = end, ack.SessionID, now, ""
 		if err := s.setTail(fs); err != nil {
@@ -446,9 +600,16 @@ func (s *Syncer) ship(ctx context.Context, fs *FileState, f found, send Sender) 
 		}
 		s.dirty = true
 		s.save(false)
+		s.progress()
 		return nil
 	}
-	end, err := history.ReadTail(f.path, fs.Offset, s.opt.MaxLine, s.opt.BatchBytes, emit)
+	size := func() int {
+		if s.pacer != nil {
+			return s.pacer.size()
+		}
+		return s.opt.BatchBytes
+	}
+	end, err := history.ReadTailFunc(f.path, fs.Offset, s.opt.MaxLine, size, emit)
 	if err != nil {
 		return err
 	}
@@ -459,6 +620,43 @@ func (s *Syncer) ship(ctx context.Context, fs *FileState, f found, send Sender) 
 		return s.setTail(fs)
 	}
 	return nil
+}
+
+// shipPieces sends one long line in pieces of the pacer's size; the hub acknowledges
+// each piece as partial and the last one as the line's batch, which it returns.
+func (s *Syncer) shipPieces(raw []byte, b *proto.IngestBatch, one func(*proto.IngestBatch, int) (*proto.IngestAck, error)) (*proto.IngestAck, error) {
+	total := int64(len(raw))
+	for off := 0; ; {
+		n := cutUTF8(raw[off:], s.pacer.size())
+		p := *b
+		p.Lines, p.Part = []string{string(raw[off : off+n])}, &proto.IngestPart{Off: int64(off), Total: total}
+		ack, err := one(&p, n)
+		if err != nil {
+			return nil, err
+		}
+		off += n
+		if off >= len(raw) {
+			return ack, nil
+		}
+		if !ack.Partial {
+			return nil, &SendError{Err: errors.New("the hub did not take a piece of a long line")}
+		}
+	}
+}
+
+// cutUTF8 is at most n bytes of b ending on a character boundary (at least one byte).
+func cutUTF8(b []byte, n int) int {
+	if n >= len(b) {
+		return len(b)
+	}
+	k := n
+	for k > 0 && !utf8.RuneStart(b[k]) {
+		k--
+	}
+	if k == 0 {
+		return n
+	}
+	return k
 }
 
 // pace waits so that shipping stays under BytesPerSec.

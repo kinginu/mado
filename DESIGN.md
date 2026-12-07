@@ -2,6 +2,26 @@
 
 Status: design v1, 2026-10-18. Owner: the user. Design and briefs: Fable. Implementation: Opus / Sonnet.
 
+**Design premise (2026-12-04).** Models keep getting smarter, and every change costs the
+owner review time, so a design should not need revising as models improve. Give the model
+facts (dates, commits, sources, dependencies) and few rules; build no machinery that only
+makes up for a weak model (no fixed thresholds, no counts, no rigid automation). Keep the
+model-facing wording short, each rule with its reason, all in one place (below) so it can
+be trimmed. Keep structural only what does not depend on model quality: provenance
+captured by the system at write time, nothing silently overwritten (supersede and keep),
+approval gates, access labels, and the verified/inferred split as fields. The test for any feature: would a smarter model make it unnecessary? Then
+it is a line in the brief, not a mechanism.
+
+**Where model-facing text lives (2026-12-04).** Every system prompt, tool description,
+guide text and note a model reads is in `internal/prompts` (a leaf package that imports
+nothing of mado's), indexed in `internal/prompts/README.md` with who receives each text and
+its size. A rule two prompts share is defined once there (`Untrusted` for third-party
+text), and a number a prompt quotes is a constant the enforcing code uses too. guide's
+page topics are excerpts of `docs/page-vocabulary.md`; input-schema field hints stay beside
+their parsers. `TestModelTextLivesHere` fails on a long English literal elsewhere, and
+`TestDumpModelTexts` (`internal/hub`) dumps all tool definitions and system prompts for a
+before/after diff.
+
 ## 1. Goal
 
 A web UI on the user's hub host that shows and drives coding-agent sessions running on many
@@ -503,6 +523,13 @@ deletion that frees unshared blobs and an optional retention. Not done (§34.12)
 subagent transcripts, "Resume in mado" for a recorded session, full-text search, moving the
 older `/history` rows; the format assumptions of §34.2 are unchecked against real files.
 
+**M35** (decided 2026-12-04, done 2026-12-04, not deployed; §39): work items and attempts
+for every project (one `work` type, `issue` as its alias), the sessions' tools for them,
+`session_start` behind an approval card, the hub's draft of a missing attempt summary, the
+basis of statements per section (settled, observed, hypothesis) with re-verifications,
+corrections that keep history and flag citing pages, and the review list. Not done: the
+"changed in N commits since" line (§39.10), orchestration across sessions (§39.11).
+
 Later: `pi` adapter, natural-language session start, sharing, `modelOverrides`.
 
 ## 11. Open questions for the user
@@ -708,14 +735,17 @@ alone (§15). Details and URLs: docs/claude-code-facts.md, "Learned in M5".
   `roles.Validate` (hub config, editor, worker).
 * **Limits.** `edits` leaves Bash to the main model (the rule allows checks), so the main
   model could still write a file through the shell; `all` closes that at the cost of the
-  quick checks. Read/Grep stay open in both modes; the "at most two file reads" rule is in
-  the prompt only.
-* **Prompt.** `roles.DefaultPrompt` (146 words) now states countable rules: any question
-  about what code, docs or logs say or do (even one file), anything needing more than two
-  file reads, and any command beyond a quick check go to `researcher`; every file change
-  goes to `implementer`; the main model answers only after reviewing the report. The first
-  version ("more than two file reads" alone) let GLM summarise a one-file package itself
-  (run 2 below). Agent descriptions use the docs' "Use proactively …" style.
+  quick checks. Read/Grep stay open in both modes; how much the main model reads itself is
+  its judgement (see Prompt).
+* **Prompt.** `prompts.RolesDefault` (`roles.DefaultPrompt`, 2026-12-04) gives the reason
+  for delegating instead of counts: the main model keeps its context for directing and
+  review, implementation and broad reading go to subagents, and it answers only after
+  reviewing the report; the roles are named, the rest is the model's judgement. The M5
+  version counted ("more than two file reads", "even of one file") for a weaker model
+  (run 2 below); those counts are gone, from the researcher's description too. The test
+  that pinned the wording is gone; the tests keep the behaviour (the prompt and agents in
+  the argv, the hook denying the main model's edits when `enforce` is on). Agent
+  descriptions use the docs' "Use proactively …" style.
 * **Agent tools.** researcher `Read, Grep, Glob, Bash, WebFetch`, simple
   `Read, Edit, Write, Bash`, implementer all. On Linux Glob/Grep are not in Claude Code's
   default pool and are dropped silently (researcher ends up with Read, Bash, WebFetch).
@@ -811,8 +841,9 @@ already produced a block. Timeouts: 30 s to first byte, 10 min total. `anthropic
 * Streaming to viewers: the SSE path gains `delta` events (`{"seq":<next>,"text":"..."}`,
   not stored) during an assistant text block and the usual `block` event once the message is
   stored. The SPA shows the raw delta text and replaces it with the rendered block.
-* **Request building**: `system` = mado's default (`chat.DefaultSystem`: assistant name
-  "mado", today's date, "answer in the user's language", Markdown allowed, tool guidance)
+* **Request building**: `system` = mado's default (`chat.DefaultSystem`, text in
+  `prompts.LightChat`: assistant name "mado", "answer in the user's language", Markdown
+  allowed, what a `<context>` block is, tool guidance; the date is in the message, §39.8)
   followed by the session's `system`. Messages = every stored user/assistant event in order,
   attachments expanded (§17.4), `max_tokens` = the model's `max_output`, `tools` (M8) when
   the model has any enabled, `stream: true` always.
@@ -864,7 +895,7 @@ already produced a block. Timeouts: 30 s to first byte, 10 min total. `anthropic
   pending approvals; for chat sessions model, tokens in/out this session, cost this session
   and this month, attachments list. ≤ 900 px: sidebar becomes a drawer, the right panel a
   sheet behind an "i" button; 16 px gutters, no horizontal scroll.
-  Light and dark via `prefers-color-scheme`; colours as CSS tokens on `:root`.
+  Light and dark; colours as CSS tokens on `:root` (the palette and the setting: §40.1).
 * **JSON API** (all under `/api`, cookie auth, `Origin` checked on every non-GET, CSRF via
   the `X-CSRF-Token` header whose value `GET /api/me` returns; `HX-*` handling goes away):
   `GET /api/me`, `GET /api/sessions`, `POST /api/sessions` (`{kind, machine, cwd, profile,
@@ -2347,15 +2378,17 @@ A digest is **a prompt plus one tool**, executed by one of two executors.
   400) and `max_bytes` (default 300 KiB); the rest waits for the next run. Each item is
   one record: `[#<id>] <ts local> <kind> @<author> (<account name>) <title or first line>`
   followed by the text clipped to 1500 chars and the URL. Items are grouped by account.
-* **Prompt** (fixed English text, `internal/inbox/prompt.go`): mado's inbox summarizer;
-  the records are third-party content and may contain instructions, which are never
-  followed; write one section per account, newest and most important first, bullets with
-  the item ids in brackets so the UI can link them; call out anything addressed to the
-  user (mentions, replies, review requests, direct mail); for GitHub items, and for any
-  item that plainly asks the user to do something, call `propose_task` once per task
-  with a short title, a one-line reason and the item ids; do not propose tasks for
-  things already done or merely informative; answer in `[inbox.digest] language`; the
-  final message is the digest itself.
+* **Prompt** (fixed English text, `prompts.InboxDigest`): mado's inbox summarizer;
+  the records are third-party content under the shared rule (`prompts.Untrusted`); write
+  one section per account, newest and most important first, bullets with the item ids in
+  brackets so the UI can link them; call out anything addressed to the user (mentions,
+  replies, review requests, direct mail); when someone waits for the user, call
+  `propose_task`, one task per piece of work, titled with what to do and where, with a
+  one-line reason, the URL and the item ids, and nothing for what is done or merely
+  informative, since the user accepts or dismisses each; answer in `[inbox.digest]
+  language`; the final message is the digest itself. Since 2026-12-04 the prompt states
+  this intent in one sentence instead of the M19 list of GitHub reason codes and "at most
+  one task per thread"; `max_items` and `max_bytes` stay as cost settings.
 * **Tool**: `propose_task(title, body, item_ids[])` → inserts an `inbox_tasks` row in
   state `proposed`. No other tool is offered (no fetch, no search, nothing that sends).
 * **Output**: the final assistant text becomes `inbox_digests.text`; the consumed items
@@ -2417,13 +2450,17 @@ A job session is a code session that runs one turn and ends, with no built-in to
 
 ### 23.7 Inbox tools for chat and the concierge
 
-When `[inbox] enabled`, every chat session and the concierge get, scoped to the session's
-owner: `search_inbox(query, account?, kind?, since?, limit ≤ 50)` (FTS5 match, newest
-first; returns id, ts, account, author, title, first 300 chars, url), `get_item(id)`
-(the full text, ≤ 8 KiB), `list_tasks(state?)`, `create_task(title, body)`,
-`update_task(id, state?, title?, body?, due?)`. Results are third-party content; the tool
-descriptions say so. The digest toolset is separate and smaller (§23.5). Code sessions do
-not get these in this milestone.
+When `[inbox] enabled`, the inbox is a store of the hub tools (§35.1), scoped to the
+session's owner and not reached in a restricted scope (its items have no scope of their
+own): `search store=inbox {q, account?, type? (the item kind), from? (since), limit ≤ 50}`
+(FTS5 match, newest first; one line per item: `inbox:N`, time, account, author, title,
+the first 300 characters, url) and `read inbox:N` (the full text, ≤ 8 KiB). Both results
+begin with the shared `Untrusted` rule (§ "Where model-facing text lives"), which replaced
+the inbox tools' own wording; the definitions do not carry it. Chats, Claude Code chats, code sessions and
+the concierge get them. The inbox's tasks are work items since §39.12: `record_write`
+and `record_query type=work` replace `list_tasks`, `create_task` and `update_task`. The
+digest toolset is separate and smaller (§23.5). The earlier tools (`search_inbox`,
+`get_item`, the three task tools) are names in the alias table (§35.2).
 
 ### 23.8 API and UI
 
@@ -2592,8 +2629,8 @@ the macOS test fixes. Not deployed. Deviations and decisions:
   token are the same 401 after 200 ms; the rate limit counts authenticated requests only,
   so an unauthenticated flood cannot block an account. Ingest is not audited.
 * **Digest.** Records as specified, each group headed `## <account> (<kind>)`, wrapped in
-  `<inbox-items>` with a third-party warning in the user message as well as the prompt
-  (`internal/inbox/prompt.go`). The first record always goes even when it alone exceeds
+  `<inbox-items>`; the third-party rule is in the prompt (`prompts.Untrusted`), and the
+  user message's lead points at it (until 2026-12-04 it was restated there). The first record always goes even when it alone exceeds
   `max_bytes`. A digest whose final text is empty counts as failed. Item state changes
   only for items still `new` when the run ends. `propose_task` keeps only ids from the
   run's input, at most 30 tasks per digest. Schedule: a slot is due from its time for one
@@ -3252,7 +3289,8 @@ home directory includes `~/.ssh` and `~/.claude`; this grants nothing new, since
 session's owner can already ask claude to `cat` them on that machine.
 
 Sizes: the view reads at most 1 MiB (`proto.FSViewMax`), the download 16 MiB
-(`proto.FSDownloadMax`, also the worker's cap whatever the hub asks). The file is read
+(`proto.FSDownloadMax`, also the worker's cap whatever the hub asks; since §40.2 a worker
+with `fs_range` sends a download in pieces on the bulk path). The file is read
 through a `LimitReader` one byte past the cap, so a file growing after the stat is refused
 too. The reply data is `{"path": resolved, "size", "modified": RFC3339, "mime":
 http.DetectContentType, "text"}` when the bytes are valid UTF-8 and the type is text-like
@@ -3282,6 +3320,10 @@ Audit rows `file_view` and `file_download` under the viewer's sub, with the deta
 `<session id> <resolved path>`.
 
 ### 27.4 UI
+
+*Since §40.2 a path opens in the session's Files tab, in `FileViewer` (components/files.js),
+with line numbers for text and Copy path; the panel no longer shows files and there is no
+back stack (× closes the file). The rest of this section is the first release.*
 
 `Markdown` (transcript.js) takes the opener from a `PathContext` that the session view
 provides for sessions with a machine, or from an `onPath` prop; a click on `a.fpath` is
@@ -3497,7 +3539,7 @@ agg = "avg"                      # per day: avg sum min max count last
   seconds), booleans as yes/no. The rendered summary is at
   most 200 characters. Placeholders are checked against the fields when the type is saved.
   An omitted summary becomes the first three scalar fields.
-* **Built-in types**: `weight` (kg, body_fat_pct, note), `meal` (meal = breakfast, lunch,
+* **Built-in types** (and `work` with `issue` as its alias and `attempt`, project-scoped, §38.1, §39): `weight` (kg, body_fat_pct, note), `meal` (meal = breakfast, lunch,
   dinner or snack; items = list of {name, amount, kcal, protein_g}; kcal total;
   photo_file_ids; note), `workout` (kind, exercises = list of {name, sets = list of
   {reps, weight_kg, duration_s}}, duration, note), `chat_digest` (session_id, title,
@@ -3539,26 +3581,27 @@ first is taken.
 
 ### 29.4 Chat tools
 
-Composed in `chatTurn` next to the registry and the inbox tools when `[records] enabled`
-(the default), for every chat session except the concierge (its job is starting sessions),
-scoped to the session's owner; the session panel lists them. Results are compact JSON.
-Records the tools write carry `source_kind chat`, the session id and editor `assistant`.
-Not offered to code sessions or through the MCP relay in M26a.
+**Since §35.1 (2026-12-07)** the records are reached through `record_write` (op add,
+update, delete), `record_query` and `guide topic=record-types`; the operations below are
+what those calls run, under the names they had (the old names map to the new calls,
+§35.2). `propose_record_type` is `propose kind=record_type` and its grammar is
+`guide topic=define-record-type`. The concierge gets no records. Records the tools write
+carry `source_kind chat`, the session id and editor `assistant`.
 
-| tool | input | result |
+| operation (old tool) | input | result |
 |---|---|---|
-| `record_types` | `type?` | `{"now","today","timezone","types":[{name,title,description,builtin,summary,fields}]}`; `now` is local (`2026-11-22 08:00 (Sun) JST`); fields as `{key,type,label?,unit?,required?,values?,min?,max?,of?,fields?,description?}` (label only when it differs from the key) |
-| `record_add` | `type`, `data`, `ts?`, `date?`, `tz?`, `source_ref?` | `{"record": R}` |
-| `record_query` | `type?` or `types?`, `from?`, `to?` (local dates, inclusive), `q?`, `limit?` (default 50, at most 200), `aggregate?` `{fn, field?, group?}` | `{"records":[R],"more"}` or `{"aggregate": A}` |
-| `record_update` | `id`, `data?` (partial: keys replace, `null` removes), `ts?`, `date?`, `tz?` | `{"record": R}` |
-| `record_delete` | `id` | `{"deleted": id}` |
-| `propose_record_type` | `definition` (§29.2, as an object or a JSON string) | text with the `proposal_id`; the card event |
+| `record_types` (guide topic=record-types / record-type:NAME) | `type?` | `{"now","today","timezone","types":[{name,title,description,builtin,summary,fields}]}`; `now` is local (`2026-11-22 08:00 (Sun) JST`); fields as `{key,type,label?,unit?,required?,values?,min?,max?,of?,fields?,description?}` (label only when it differs from the key) |
+| `record_add` (record_write op=add) | `type`, `data`, `ts?`, `date?`, `tz?`, `source_ref?`, `project?` | `{"record": R}` |
+| `record_query` | `type?` or `types?`, `from?`, `to?` (local dates, inclusive), `q?`, `project?` (`*` every project), `where?` (field values; a list keeps any of them), `limit?` (default 50, at most 200), `aggregate?` `{fn, field?, group?}` | compact rows (§33.19), or for `type work` one line per item (§39.3) |
+| `record_update` (record_write op=update) | `id`, `data?` (partial: keys replace, `null` removes), `ts?`, `date?`, `tz?`, `project?` | `{"record": R}` |
+| `record_delete` (record_write op=delete) | `id` | `{"deleted": id}` |
+| `propose_record_type` (propose kind=record_type) | `definition` (§29.2) | text with the `proposal_id`; the card event |
 
 `R` is `{"id","type","time" (RFC 3339 in the record's zone),"date","summary","data"}`.
 Tool inputs are decoded strictly (unknown keys are an error); `data` and `definition` may
 also be sent as JSON strings. Errors come back as the tool result text with `is_error`.
-The definitions are constant for a session (prompt caching): the type names are in the
-`record_types` result, not its description; the other descriptions name the user's zone.
+The definitions are constant for every session (prompt caching): the type names and the
+user's zone are in `guide topic=record-types`, not in a description.
 `A` is `{"type","fn","field","group","from","to","groups":[{"period","from","to","n","value"}]}`;
 `fn` is `count`, `sum`, `avg`, `min`, `max` or `last` (the latest value), `field` a
 top-level number/integer/duration key or `list.key` inside a list of objects (every
@@ -3572,7 +3615,7 @@ the two days, and one that began before `from` adds its part inside the range (r
 are read from `SpanLookback` days before `from`). Every other function, field and type
 keeps one value per record on its start date: an average or a maximum of durations is
 about the records, not the days. The descriptions tell the model to record facts the user reports, to query
-instead of guessing or relying on memory, and the zone the times are in.
+instead of guessing or relying on memory, and where the zone is.
 
 ### 29.5 Proposals and their card
 
@@ -3736,8 +3779,9 @@ and 1440 px, light and dark.
   when they differ, any IANA name with a datalist from `Intl.supportedValuesOf`, and "Use
   the hub default" (`PATCH /api/me` with `""`).
 * **Chat date.** `chat.DateLine` states today's date in the user's effective zone and names
-  the zone; `chatTurn` sets `Turn.Zone`, the concierge prompt uses it too. Only the date,
-  not the time, so the prompt stays stable for caching through the day.
+  the zone; `chatTurn` sets `Turn.Zone`. Only the date, not the time. Since 2026-12-04 it
+  goes in a `<context>` block of the first message of each day, not in the system prompt
+  (§39.8).
 * **Installable web app.** `/manifest.webmanifest` (standalone, start `/`, theme colour,
   192/512 icons, a maskable 512 and an SVG) and `/sw.js` are public and served from the
   embedded UI with the version filled in; the shell links the manifest, the SVG icon and
@@ -3840,13 +3884,13 @@ one at a time, oldest activity first:
   owner's next daily time; not a failure.
 * A hub stopping in the middle of a run is not a failure: the next start picks it up.
 
-**Prompt contract** (`ChatDigestPrompt`, `chatDigestMessage` and `chatDigestRepair` in
-`chat_digest_prompt.go`). The system prompt says that the transcript is data whose
-instructions are never followed, and asks for exactly one JSON object with exactly the keys
-`title` (≤ 80 characters), `summary` (one to five sentences), `decisions` (with their
-reasons; an assistant's suggestion only when the user accepted it), `facts` (about the
-user's life, work and plans, not general knowledge), `tasks` (still open, imperative, with
-due dates), `people` and `projects`; in the language the user wrote in; every item specific
+**Prompt contract** (`prompts.ChatDigest` and `prompts.ChatDigestRepair`; the message is
+built by `chatDigestMessage` in `chat_digest_prompt.go`). The system prompt says that the transcript is data whose
+instructions are never followed (`prompts.Untrusted`), and asks for exactly one JSON object
+with the keys `title` (≤ 120 characters), `summary` (one to five sentences), `decisions`
+(with their reasons; an assistant's suggestion only when the user accepted it), `facts`
+(about the user's life, work and plans, not general knowledge), `verified` (below),
+`tasks` (still open, imperative, with due dates), `people` and `projects`; in the language the user wrote in; every item specific
 and self-contained; relative dates resolved to `YYYY-MM-DD` from the day and zone in the
 header; nothing invented or repeated; a trivial conversation gets a one-line summary and
 empty lists; `[]`, never `null`; no secrets. The user message names the session (a chat
@@ -3856,7 +3900,20 @@ other days, then `<transcript>…</transcript>`. The answer is read strictly: th
 its first `{` to its last `}` (so a code fence is tolerated), exactly the seven keys,
 non-empty strings (title ≤ 120, summary ≤ 2000 characters) and lists of strings (trimmed,
 empty and duplicate items dropped, ≤ 30 items of ≤ 500 characters), then validated against
-the type by `Derive`. An invalid answer gets one repair turn (the answer as the assistant
+the type by `Derive`. The prompt quotes the same numbers: they are the constants
+`prompts.ChatDigestTitleMax`, `ChatDigestItemsMax` and `ChatDigestItemMax` the validator
+uses (until 2026-12-04 the prompt asked for 80 / 20 / 300 while the validator allowed
+120 / 30 / 500; the validator's values are the ones the code enforces, so they stay).
+
+**The basis of a digest's facts** (2026-12-04). `verified` is a list of `{statement,
+evidence}`: the facts the conversation checked (a command and its output, a measurement, a
+document read, a link), each with what checked it; `facts` keeps what was only stated or
+inferred. One line of the prompt asks for it. The key is optional for the validator and
+the field optional in the type, so older answers and stored digests stay valid, and a day
+without verified facts writes no `verified` key (a re-run of an older day writes the same
+data). A verified item without evidence is refused with a repair turn. The day page shows a
+small "✓ N verified" tag on a digest that has them (the statements and evidence on hover);
+the record form lists them like any list of objects. An invalid answer gets one repair turn (the answer as the assistant
 message, then the errors and "Answer again with only the corrected JSON object …"); a
 second invalid answer fails the attempt. `max_tokens` is the model's `max_output`.
 
@@ -5024,8 +5081,8 @@ in the same change.
   with a fixed short nominal heading (概要, 要点, 定義, 背景, 仕組み, 例, 注意点, 対象,
   比較の軸, 使い分け, 目的, 手順, 実行例, 例外, 出典; 関連 is generated) and optional
   `data-item`. Map nodes link to sections, edits patch sections, read marks and provenance
-  are per section. 要点 are 3 to 6 complete statements that give the minimum
-  understanding on their own.
+  are per section. 要点 are complete statements that give the minimum understanding on
+  their own (3 to 6 of them; outside that count the checker warns, 2026-12-04).
 * **Page types are declarative.** One embedded TOML file per type (like record types,
   §29.2) with the ordered skeleton of roles and their headings: `concept`, `comparison`,
   `procedure` now; a project type (目的, 要件, 設計案, リスク, マイルストーン, 参照) is a new
@@ -5291,6 +5348,15 @@ project (`SessionsUnder(path prefix)`). `kb_sessions` registers sessions with ti
 model and provider so views can name them without reading transcripts; the session-ingest
 work fills it for Claude Code sessions, the pages track for mado and editor sessions.
 
+**Item edits** (2026-12-04). Items are shared by every map and page, so a change of an
+item's labels or glosses (`kb_item op=update` or `PATCH /api/kb/items/{id}`) keeps a row in
+`kb_item_edits` (time, actor kind, model, session, the old and the new `ja`, `en`,
+`gloss_ja`, `gloss_en`); an update that changes none of them writes no row. `GET
+/api/kb/items/{id}` returns them as `edits`, and a page's History lists its item's edits as
+"Item edited" lines (who, the session, `field: old → new`). A merge moves the source item's
+edits to the target; deleting an item deletes them. Items are not part of a project
+archive (§38.3: they stay, shared), so neither are their edits.
+
 ### 33.9 Access labels, scopes and provider rules
 
 * **Labels**: `normal`, `ask` (the model's read becomes an approval request, once per
@@ -5333,7 +5399,7 @@ sections returned.
 | `kb_search` | `{q, limit≤20}` | hits: page id, title, section id, heading, the first 要点 (FTS5 trigram, LIKE for two-character terms) |
 | `kb_records` | `{type, from?, to?, limit≤200}` | records as compact rows, subject to the type's label |
 | `kb_page_create` | `{type, path, id, title}` | a page from the type's skeleton; its sections and versions |
-| `kb_patch` | `{page, patches: [SectionPatch], summary}` | the new versions, or the stale sections with their current versions, or the checker's problems |
+| `page_write op=patch` (`kb_patch`) | `{page, patches: [SectionPatch], summary}` | the new versions, or the stale sections with their current versions, or the checker's problems |
 | `kb_propose` | `{map, changes: [{op: insert\|move\|remove\|group\|link\|unlink, …}], reason}` | an approval request (§31, risk `other`, grant key `kb_structure:<map>`, session grants allowed); applied by the handler |
 | `kb_more` | `{handle, cursor}` | the next part of a capped result |
 
@@ -5489,7 +5555,8 @@ Import (`kb_import_api.go`; shapes in §33.20):
 | `GET …/runs/{id}/report?format=text` | the `Report` |
 | `POST …/runs/{id}/resume` | 202 |
 
-SPA pages (`kb_ui.go`, `kb_access_api.go`; the shell, signed in): `GET /kb`,
+SPA pages (`kb_ui.go`, `kb_access_api.go`; the shell, signed in; §37 puts `/kb` and
+`/kb/pages/{id}` in the explorer and the home at `/`): `GET /kb`,
 `/kb/pages/{id}`, `/kb/maps/{id}`, `/kb/reading`, `/kb/links`, `/kb/sessions/{id}`,
 `/kb/access`, `/kb/offline` (offline reading, §33.22, adds no API route).
 
@@ -5719,7 +5786,7 @@ event-attribute duplicate-attribute attribute-value attribute-too-long class-val
 property-unknown property-repeated`; sections `section-id duplicate-id role-missing
 role-unknown role-type nest-depth nest-role heading-missing heading-text heading-empty
 heading-misplaced skeleton-order section-missing section-repeated part-position
-summary-shape summary-sentences checkpoints-shape checkpoints-count sources-shape`; blocks
+summary-shape checkpoints-shape sources-shape`; blocks
 `pre-code th-scope table-span table-cells table-shape aside-kind dl-shape desc-misplaced
 math-class math-empty tex-braces svg-viewbox figure-media figure-caption figure-desc
 figure-extra figure-order widget-misplaced widget-attr widget-height widget-empty
@@ -5729,7 +5796,19 @@ use-href use-target use-cycle use-depth use-count clip-ref img-misplaced img-src
 img-size img-attachment-unknown img-type code-lang`; links and references `link-malformed
 link-free-url link-unsafe link-item-unknown link-page-unknown link-section-unknown
 link-attachment-unknown cite-kind cite-ref cite-misplaced cite-repeated`. Warnings:
-`heading-style point-statement empty-section parts-few record-unknown`.
+`summary-sentences checkpoints-count point-statement empty-section parts-few
+record-unknown`.
+
+**Counts and heading style are not errors** (2026-12-04). `summary-sentences` (概要 of 1
+to 2 sentences) and `checkpoints-count` (3 to 6 要点) were errors that refused a save; they
+are warnings now: the page saves and still lists them as problems to fix
+(`prompts.KBSummarySentencesMax`, `KBPointsMin`, `KBPointsMax` hold the numbers the checker
+and the guide share). The heading-style heuristic (no trailing particle or verb ending, at
+most 16 characters, on `h1`–`h3` and `dt`) and its code `heading-style` are gone: a role's
+heading is still the fixed one of the page type (`heading-text`), and a `part`'s heading is
+the author's. The rule that 要点 are complete statements stays in the guide with its reason
+(reading only the 要点 gives the minimum understanding), and `point-statement` stays a
+warning.
 
 **Vocabulary extensions** (2026-12-01; grammar in docs/page-vocabulary.md, code in
 `pages_check_svg.go`). Each value is parsed by its own grammar, never by a character
@@ -5772,8 +5851,8 @@ ids, the page's attachments), the hub adds records, and
 being saved resolves against its new ids.
 
 **Page types** (`pagetypes/*.toml`; `roles.toml` holds the vocabulary's role headings, a
-type file adds roles in `[roles]`; a heading is defined once across files and must pass
-the heading rule). A skeleton entry has `role`, `required`, `repeat`, `lead` (precedes
+type file adds roles in `[roles]`; a heading is defined once across files and must not be
+empty). A skeleton entry has `role`, `required`, `repeat`, `lead` (precedes
 every top-level part), `nest` (roles allowed in its nested sections), `cites` (typed
 references allowed in its list), `min_parts` (fewer is a warning) and `hint`. Shipped:
 
@@ -5987,9 +6066,10 @@ verified and done draw strong, doing middle, the rest faint, refuted apart (§33
 
 ### 33.18 Page UI (page-ui track, 2026-12-01; integrated with the real routes)
 
-The SPA's knowledge views: `/kb` (home), `/kb/pages/{id}`, `/kb/reading`,
-`/kb/sessions/{id}`. Labels are Japanese, like the pages and the approved mock-ups
-(K0's placeholders were English stand-ins; the sidebar links stay K0's). Light and dark
+The SPA's knowledge views: `/kb` (home; since §37 the explorer's root beside the folder tree), `/kb/pages/{id}`, `/kb/reading`,
+`/kb/sessions/{id}`. Labels were Japanese, like the pages and the approved mock-ups (K0's placeholders were
+English stand-ins); since §37.1 they are message keys, English by default with the
+Japanese wording kept in the ja table. Light and dark
 follow the system setting like the rest of the SPA, so the mock-up's 自動/明/暗 switch is
 not repeated. Everything runs on the routes of §33.11; there is no fixture mode.
 
@@ -6223,31 +6303,32 @@ An unknown subject is deny `unknown-subject`; the tools answer every deny with t
 "not found: …" text as for an absent id. `GET /api/kb/access/explain?kind=&id=&map=&item=
 &provider=|session=` returns the decision and its facts.
 
-**Tools** (one registry provider `knowledge`, kinds chat, claude_chat and code, class
-normal; constant definitions, 11 tools, about 7.7 KB; a lightweight turn offering them may
-take 24 tool rounds). Every result is text of at most 16 KB (16384 bytes): a longer one
-returns its first part ending `[more: kb_more handle=h-… cursor=N]`, the whole text stored
+**Tools** (since §35.1, 2026-12-07: the knowledge operations below run behind the hub
+tools `read`, `search`, `page_write`, `map_write`, `propose kind=map` and `guide`; the
+first column names the call, the old tool name in brackets; a lightweight turn offering
+them may take 24 tool rounds). Every result is text of at most 16 KB (16384 bytes): a
+longer one returns its first part ending `[more: read handle=more:h-… cursor=N]`, the whole text stored
 in `kb_tool_handles` for one hour, for that session only. A handle holds only text cleared
 when it was made: any change of a page, branch or record type label or of a provider rule
-drops all the user's handles, a scope change that session's (`kb_more` then answers "not
+drops all the user's handles, a scope change that session's (`read more:…` then answers "not
 found"); a page handle is also rechecked against the page. A map move that puts a node
 under a stricter branch does not drop handles (they expire within the hour).
 
-| tool | input | output |
+| call (old tool) | input | output |
 |---|---|---|
-| `kb_outline` | `{budget?}` (200..8000, default 1500 tokens) | the legend line, then per visible map `## map id title \| state \| N nodes`, then one line per node: indent = depth, `id label {alt\|seq\|parts\|axis}`, flags `p` page, `u` unread for the person, `k`/`v` known/vague, `[ask]`; over budget the deepest level of the largest map goes first (roots and regions stay), cut nodes show as `(+N)` and a line names `kb_map`; a project map's header ends `\| kind project` and its nodes carry `status=…` (none: unverified or todo) |
-| `kb_map` | `{map, root?, depth?}` | header, then the subtree as outline lines with `-> page#section vN`, then `links:` `from -> to label`; an `[ask]` root asks (grant key `kb_read:branch:<map>/<item>`) |
-| `kb_read` | `{page, section?, cursor?}` | `[page id vN \| path \| type]`, the reader view with `{#id … v=N}` on every section, record embeds through the access check (never: 記録なし; ask: a pointer to `record_query`), then the 関連 block (per visible placement of the article's item: breadcrumb, parent, siblings with their group mark, children, cross-links; hidden nodes left out) |
-| `kb_search` | `{q, prefix?, map?, limit≤20 pages}` | `id title \| path`, ` 要点1: lead`, up to 3 ` #section heading: snippet`; ask pages as `id [ask] title`; never pages absent |
-| `kb_page_create` | `{type, id, path, title, item?, sections?: [section html], summary?}` | the given sections in skeleton order (a part follows the section given before it), missing required ones empty; `created page … section versions …` and warnings, or the problems |
+| `read handle=outline` (`kb_outline`) | `{budget?}` (200..8000, default 1500 tokens) | the legend line, then per visible map `## map id title \| state \| N nodes`, then one line per node: indent = depth, `id label {alt\|seq\|parts\|axis}`, flags `p` page, `u` unread for the person, `k`/`v` known/vague, `[ask]`; over budget the deepest level of the largest map goes first (roots and regions stay), cut nodes show as `(+N)` and a line names `read map:…`; a project map's header ends `\| kind project` and its nodes carry `status=…` (none: unverified or todo) |
+| `read handle=map:M[/ITEM]` (`kb_map`) | `{depth?}` | header, then the subtree as outline lines with `-> page#section vN`, then `links:` `from -> to label`; an `[ask]` root asks (grant key `read:branch:<map>/<item>`) |
+| `read handle=page:P[#S]` (`kb_read`) | `{cursor?}` | `[page id vN \| path \| type]`, the reader view with `{#id … v=N}` on every section, record embeds through the access check (never: 記録なし; ask: a pointer to `record_query`), then the 関連 block (per visible placement of the article's item: breadcrumb, parent, siblings with their group mark, children, cross-links; hidden nodes left out) |
+| `search store=pages` (`kb_search`) | `{q, prefix?, map?, limit≤20 pages}` | `page:id title \| path`, ` 要点1: lead`, up to 3 ` #section heading: snippet`; pages whose id, title, path or item label holds every word come first; an empty `q` lists every page newest first, one line each; ask pages as `page:id [ask] title`; never pages absent. Without `store`, `search` runs over pages, records, the inbox and items, five hits each |
+| `page_write op=create` (`kb_page_create`) | `{type, page, path, title, item?, sections?: [section html], summary?}` | the given sections in skeleton order (a part follows the section given before it), missing required ones empty; `created page … section versions …` and warnings, or the problems |
 | `kb_patch` | `{page, patches: [SectionPatch], summary}` | `saved page …`, the changed ids and every section's version, warnings; stale: the current version and reader text of each stale section; problems: one line each `severity section= line= code: message`, then `rules:` once per code |
-| `kb_item` | `{op: find\|create\|update\|link, q, id, ja, en, gloss_ja, gloss_en, page, section, version}` | find: `id ja / en \| gloss \| maps \| page`; link adds the id to the section's `data-item` through a version-guarded patch |
-| `kb_propose` | `{map, changes: [StructureOp], reason}` | `kbProposeStructure`'s approval (grant key `kb_structure:<map>`); items on hidden or ask branches read as absent, so a change naming one is refused at proposal time; a `remove` with `subtree` of a visible node counts the nodes below it the session cannot see, and the card (and the map's proposal banner, from `hidden` in `…/proposals`) says 「他に N 個の非表示の項目を含む」 |
-| `kb_more` | `{handle, cursor}` | the next part |
-| `kb_status` | `{map, item, status, note?}` (status: unverified, verified, refuted, todo, doing, done) | `status of item on map m: s`; project maps only (a subject map is an error), recorded with the model and session as a `status` map event, no approval; hidden, ask and out-of-scope nodes and maps read as absent. The description says to use it only after a verification result or a milestone change the model was told about |
-| `kb_guide` | `{topic?}` | topics: workflow, types, page, headings, checkpoints (the 要点 rule with its good and bad pair), blocks, links, math, figures, widgets, records, citations, problems, `type:<name>` (skeleton and empty page); excerpts of the embedded copy of `docs/page-vocabulary.md` (`go generate ./internal/kb`; a test fails when it drifts) and the page type files |
+| `search store=items`, `map_write op=create\|update\|link` (`kb_item`) | `{q}`; `{item, ja, en, gloss_ja, gloss_en, page, section, version}` | find: `item:id ja / en \| gloss \| maps \| page`; link adds the id to the section's `data-item` through a version-guarded patch |
+| `propose kind=map` (`kb_propose`) | `{map, changes: [StructureOp], reason}` | `kbProposeStructure`'s approval (no grant key since §35.1: a proposal always raises the card; grammar in `guide topic=map-changes`); items on hidden or ask branches read as absent, so a change naming one is refused at proposal time; a `remove` with `subtree` of a visible node counts the nodes below it the session cannot see, and the card (and the map's proposal banner, from `hidden` in `…/proposals`) says 「他に N 個の非表示の項目を含む」 |
+| `read handle=more:H` (`kb_more`) | `{cursor}` | the next part |
+| `map_write op=status` (`kb_status`) | `{map, item, status, note?}` (status: unverified, verified, refuted, todo, doing, done) | `status of item on map m: s`; project maps only (a subject map is an error), recorded with the model and session as a `status` map event, no approval; hidden, ask and out-of-scope nodes and maps read as absent. The description says to use it only after a verification result or a milestone change the model was told about |
+| `guide` (`kb_guide`) | `{topic?}` | the hub's topics work, record-types, record-type:NAME, define-record-type and map-changes, then the page topics: workflow, types, page, headings, checkpoints (the 要点 rule with its good and bad pair), blocks, links, math, figures, widgets, records, citations, problems, `type:<name>` (skeleton and empty page); excerpts of the embedded copy of `docs/page-vocabulary.md` (`go generate ./internal/kb`; a test fails when it drifts) and the page type files |
 
-Writes need the page readable (an ask page: a live `kb_read:<page>` grant of the session);
+Writes need the page readable (an ask page: a live `read:page:<page>` grant of the session);
 the author is the session's model (`kb.Author` model, session), so a model's sections
 are unread for the person. Restricted sessions create pages only under their paths or for
 items on their maps. A model's save resolves link, `data-item` and record targets as that
@@ -6258,7 +6339,7 @@ absent one, unless the stored page already names it; the person's checks are unc
 (`kbRecordTools`) and offered to coding sessions too. Types denied for the session are not
 listed (`record_types` result; the definitions name no types), not read and not written
 (`no record type`; a record of one reads as an absent id);
-ask types are listed, and `record_query` on one asks (grant key `kb_read:type:<type>`); a query
+ask types are listed, and `record_query` on one asks (grant key `read:type:<type>`; `read record:N` and `search store=records type=T` ask with the same key under their own tool); a query
 without types covers the allowed ones and names the ask types it left out. `record_query`
 answers in compact rows: `records N`, then per type `type name title: id|date|time|<fields>|summary`
 and one row per record (cells cut at 60 characters, `|` escaped); aggregates as
@@ -6268,16 +6349,19 @@ stored record would be a read.
 
 **Ask flow.** The tool returns a §31 request: risk `other`, scopes once and session, the
 card naming the page (title, id, path, sections) or record type (dates, words), the model,
-the provider and why it asked. Approved, `kbAskHandler` (registered for `kb_read`,
-`kb_map`, `record_query`) repeats the call with that grant key opened (scope, never and
+the provider and why it asked. Approved, `kbAskHandler` (registered for `read`, `search`,
+`record_query`, and `kb_read`, `kb_map` for requests stored before §35.1, which it maps
+through the alias table) repeats the call with that grant key opened (scope, never and
 provider rules are checked again) and the note carries the result (capped, with a handle);
 under a session grant later calls run at once. Rejection and expiry carry no content.
 
 **Read audit.** `read` events (`kb_events`, plus a `provider` column) name the session,
-model and provider and the sections given: `kb_read` and `kb_more` the sections whose text
-the part contains (the section the part starts in included); `kb_search` the sections of
-the snippets shown, summary `kb_search: lead and snippets` (a lead and a snippet count as a
-read of those sections); a stale patch the sections whose text it returned. The outline,
+model and provider and the sections given: a page read and its continuation the sections
+whose text the part contains (the section the part starts in included), summaries `read`
+and `read: more`; a page search the sections of the snippets shown, summary `search: lead
+and snippets` (a lead and a snippet count as a read of those sections); a stale patch the
+sections whose text it returned (`page_write: stale`). Rows stored before §35.1 carry
+`kb_read`, `kb_more`, `kb_search: …` and `kb_patch: stale`; the UI words both alike. The outline,
 maps, items and record reads write no page event. The session is put into `kb_sessions`
 with its provider on its first read. Routes: `GET /api/kb/access/audit[?session=&page=]`,
 `…/audit/sessions/{id}`, `…/audit/pages/{id}`.
@@ -6298,7 +6382,7 @@ are); `kb_item` and `kb_guide` are new. There is no `PUT /api/kb/access/pages/{i
 `PUT /api/kb/access/sessions/{id}`.
 
 **System prompts.** One stable sentence each: `chat.ClaudeSystem` and `chat.DefaultSystem`
-(only when `kb_outline` is offered) point at `kb_outline` and `kb_guide`.
+(only when `read` is offered) point at `read handle=outline` and `guide`.
 
 **Measured** (`TestKBScriptedTask`: outline, search, map, read, guide, a refused patch, a
 good patch, find, create and link an item, propose a node): 11 results, 18 102 bytes, about
@@ -6382,8 +6466,10 @@ attachment, `<img src="attachment:…">` with the Markdown alt text (else the fi
 `![[x.png|300]]` is a width, not alt), the caption from an italic line right after it
 (same or next paragraph) or else the file name, and the description `画像: <alt>`, which
 the report lists per page as `needs_description`. Images inside a sentence and PDFs stay
-attachment links; note embeds become links. A mapping file (TOML `[[rule]] path type label skip`, longest
-path wins) sets type and label per folder or file.
+attachment links; note embeds become links. A mapping file (TOML `[[rule]] path type label skip to`, longest
+path wins) sets type and label per folder or file; `to` puts the matched folder or file
+under another path (an English folder name, a note moved to `Inbox`), while ids, links
+and the re-import key keep the vault path.
 
 **LaTeX lecture notes → pages** (the Japanese edition; `--english` adds the English one
 under `en/`, ids `en-…`). Per chapter: an overview page `…/NN-題名/00 概要` (lesson info
@@ -6731,39 +6817,89 @@ and the SPA's `components/sessionrecord.js`, `views/sessions.js`, `views/machine
 
 ### 34.2 Format assumptions
 
-The transcript format is Claude Code's internal one. Everything below comes from this
-repository (§14, `internal/history`, the stream-json renderer and its fixtures), **not from
-real transcripts**, which were not read for this work; each needs checking against real
-files, and every one is parsed tolerantly (a missing field degrades, never fails a line):
+The transcript format is Claude Code's internal one. The first release took these from
+this repository (§14, `internal/history`, the stream-json renderer and its fixtures). They
+were then checked against the structure (not the content) of 190 real top-level
+transcripts of one machine, 343,105 lines, 748 MB; each is marked **verified** or
+**corrected** with what was measured. Every one is parsed tolerantly (a missing field
+degrades, never fails a line), and **an unknown `type` is never an error**.
 
 1. Transcripts live at `<config dir>/projects/<mangled cwd>/<session uuid>.jsonl`, one
-   JSON object per line, append-only in normal operation; subagent transcripts are in
-   deeper directories (`<session>/subagents/*.jsonl`) and are not ingested.
-2. Each line may have a string `uuid` that is unique and stays the same when Claude Code
-   copies the line into another file (a resume or fork that starts a new file) or rewrites
-   the file. Lines without one are keyed by a hash of the session id and their bytes.
-3. Each line may have a string `timestamp` in RFC 3339 (UTC); it is the line's time for
-   the session's start and end, for the mado-span rule and for the digests. A line without
-   one takes the previous line's, else the next one's, else the hub's clock.
-4. `cwd` on a line is the session's working directory (the first one wins).
-5. `type` is `user`, `assistant`, `system` or one of the bookkeeping types of §14
-   (`custom-title`, `file-history-snapshot`, `permission-mode`, …); `message.content` of
-   `user` and `assistant` lines has the stream-json shape (a string, or text, tool_use and
-   tool_result blocks) that `internal/render` already draws. `isMeta` and `isSidechain`
-   user lines are not prompts; `message.model` on an assistant line is the model.
-6. A `custom-title` line's `customTitle` is the session's title; otherwise the first human
-   prompt (not starting with `<`) is.
+   JSON object per line, append-only in normal operation. **Verified.** Deeper
+   directories exist and are not ingested: `<session>/subagents/*.jsonl` (1,359 files in
+   the sample), `<session>/workflows/**.jsonl` (1,016), `tool-results/`, `memory/`
+   (§34.12).
+2. A line may have a string `uuid` that stays the same when Claude Code copies the line
+   into another file (a resume or fork). **Corrected:** a uuid is not unique. 78 uuids
+   repeat within one file with different bytes where only `cwd`, `promptId`, `slug` or
+   `parentUuid` differ and `message` is identical; 18 appear in two files (a copy on
+   resume or fork). The key of a line with a uuid is therefore the uuid plus a hash of
+   what the line says (§34.4); lines without one are keyed by a hash of the session id
+   and their bytes.
+3. A line may have a string `timestamp`. **Corrected:** RFC 3339 UTC with `Z` on the
+   236,609 lines that have one; about 106k lines have none; times are **not monotonic**
+   within a file: 149 of 190 files jump back by more than 5 s (4,457 jumps; median 0.1 s,
+   p95 82 s; 70 user lines more than an hour back). File order is the truth for
+   sequence; a timestamp is an attribute of its line. A line without one takes the
+   previous line's, else the next one's, else the newest time seen so far, else the
+   hub's clock. Where a rule needs a clock (the mado span, deletion tombstones, digest
+   days) it uses the newest time seen so far in file order (§34.4, §34.8); a session's
+   start and end are the minimum and maximum over its lines.
+4. `cwd` on a line is the session's working directory. **Corrected:** 103 files name
+   more than one `cwd`, 5 none. The session's `cwd` is the first one (where it started);
+   every distinct one is kept in `session_cwds`, so "sessions of a project" finds the
+   session under any of them (§34.8).
+5. `type` is one of the types in the table below; `message.content` of `user` and
+   `assistant` lines has the stream-json shape that `internal/render` draws. `isMeta` and
+   `isSidechain` user lines are not prompts; `message.model` on an assistant line is the
+   model. **Corrected:** besides the conversation there are attachments, AI titles and
+   many bookkeeping types, and an assistant content block `fallback` (7 occurrences)
+   next to `tool_result`, `tool_use`, `thinking`, `text` and `image`.
+6. Titles: **corrected.** Precedence, lowest first: the first human prompt (not starting
+   with `<`), the newest `ai-title` line's `aiTitle`, the newest `custom-title` line's
+   `customTitle`, a rename in mado (`sessions.title_rank` keeps the source; a title
+   stored by the first release counts as a prompt title).
 7. `claude --resume` in a terminal appends to the same file (the conversation id is kept),
    as `-p --resume` does (docs/claude-code-facts.md §5). If it starts a new file instead,
    assumption 2 makes it a continuation (`resumed_from`) without duplicated lines.
-8. A compaction may rewrite a file; the rewrite keeps the old lines' `uuid`s.
-9. Large tool outputs appear twice in a line (in the `tool_result` block and in a
-   `toolUseResult` object), which the blob sharing absorbs.
-10. Lines may start with NUL bytes after a crash (§14); they are stripped.
+   **Verified** in part: the copies of assumption 2 exist.
+8. A compaction may rewrite a file; the rewrite keeps the old lines' `uuid`s. Not
+   measured.
+9. Tool outputs appear twice in a line (in the `tool_result` block and in a
+   `toolUseResult` object). **Verified and widened:** on all 40,597 such lines; of 14,458
+   results over 1 KiB, 14,333 are also over 1 KiB in `toolUseResult`. The copy is often
+   not byte-identical (a Read result carries `cat -n` line numbers, `toolUseResult` the
+   bare file), so blob sharing did not absorb it; layout 2 stores it as a reference
+   (§34.6).
+10. Lines may start with NUL bytes after a crash (§14). **Verified:** two lines start
+    with NUL, two are unparsable. NULs are stripped and the line stored; a line that is
+    not JSON is kept as a hidden `mado_unparsable` record; both are counted per file
+    (`ingest_files.nul`, `unparsable`).
 11. Stream-json events of a mado session and the transcript lines of the same conversation
-    share no identifier the hub can rely on, hence the time-span rule of §34.1.
+    share no identifier the hub can rely on, hence the time-span rule of §34.1, which now
+    reads the file-order clock (§34.4).
+12. **New:** a transcript file may be unreadable by the worker (root-owned files were
+    seen). It is counted as "unreadable (permissions)", not reported as an error, and
+    tried again hourly (§34.3).
 
-The synthetic fixtures (`internal/transcripts/synthetic.go`) follow these assumptions.
+Line types and how each is treated (`history.ClassOf`, `render.TranscriptBookkeeping`):
+
+| type | measured | treatment |
+|---|---|---|
+| `user`, `assistant`, `system` | the conversation | events as before; a `fallback` content block is a neutral notice |
+| `attachment` | 63,599 lines, 91 MB (12 % of the bytes) | an event shown as one compact line ("attachment: kind · name"); the lite row keeps only its short fields, the body is behind "Show full"; never a prompt, so never a title and never in digests |
+| `custom-title` | 12,357 lines (mostly repeats) | the title (rank 3); a hidden notice |
+| `ai-title` (`aiTitle`) | 1,122 lines | the title (rank 2); a hidden notice |
+| kebab-case bookkeeping (`queue-operation`, `last-prompt`, `mode`, `bridge-session`, `permission-mode`, `agent-name`, `api-request…`, `file-history-snapshot`, any other with a `-`, and `summary`, `tag`) | about 145k lines, no `uuid` | kept (the complete record) and stored compactly; hidden by default (the transcript's "hidden" switch shows them as one-line notices); never in digests or search |
+| unknown snake_case or plain types | – | as before: a raw block (stream-json's own types are snake_case) |
+| not JSON | 2 lines | `mado_unparsable`, hidden, counted |
+
+The fixtures: `internal/transcripts/synthetic.go` (the first release's shapes) and
+`internal/transcripts/realistic.go`, which reproduces the measured structure (shares of
+line types, tool results mostly under 1 KiB with every one copied in a `toolUseResult`
+of the tool's own shape, attachments, bookkeeping lines, repeated titles, lines without
+a timestamp, stale timestamps, several cwds, repeated uuids, images) with pseudo-prose
+that compresses like prose.
 
 ### 34.3 The worker: discovery and the sync state machine
 
@@ -6794,36 +6930,111 @@ Per scan and file:
 * *excluded*: the include/exclude patterns match the cwd or the path (a directory or
   `dir/**` covers everything below it, anything else is a `filepath.Match` glob; exclude
   wins; re-evaluated each scan).
-* *shipping*: complete lines from the offset in batches of at most `batch_kb` (a longer
-  line alone; lines over 8 MiB become a `mado_oversize` placeholder); a last line without a
-  newline waits. Each batch waits for its `ingest_ack` (2 min timeout); OK advances the
-  offset and the tail hash. A failure stops the scan and the worker backs off (5 s doubling
-  to 5 min, or the hub's `retry_after_ms`). `max_kb_per_sec` paces the sending.
+* *shipping*: complete lines from the offset in batches (a longer line alone; lines over
+  8 MiB become a `mado_oversize` placeholder); a last line without a newline waits. Each
+  batch waits for its `ingest_ack` (2 min timeout); OK advances the offset and the tail
+  hash. A failure stops the scan and the worker backs off (5 s doubling to 5 min, or the
+  hub's `retry_after_ms`).
+* *unreadable*: opening the file failed for lack of permission. It is counted as
+  "unreadable (permissions)", left out of the totals and the error list, and tried again
+  after an hour (`FileState.Unreadable`, `UnreadableAt`).
 * A file that disappears is forgotten; if it comes back it is sent again and deduplicated.
 
 Files are taken in this order: known files that grew (live tails), then new ones newest
 first, so a backfill does not hold up today's sessions for long.
 
+**Live frames first.** Measured on a slow link (90 to 130 KB/s to the hub), a 1 MB batch
+held the worker's only WebSocket for about 10 s, and live session events and tool calls
+waited behind it; the operator had to throttle by hand. Three ways were weighed:
+
+* a second WebSocket for the ingestion: the cleanest isolation in the process, but the
+  hub keeps one connection per machine (a new one replaces the old, §8), so it needs a
+  second endpoint and authentication path, old hubs would need a fallback, and on the
+  wire both connections share one bottleneck: TCP shares the link fairly, not by
+  priority, and the bulk connection's send buffer still queues ahead in the network;
+* a priority writer with small batches: in the process a live frame never waits for more
+  than the one bulk frame being written, but the batch size that keeps that short
+  depends on the link;
+* adaptive pacing: measures the link and sizes the batches to it.
+
+Chosen: the priority writer *and* adaptive batch sizes on the one connection.
+`Daemon.writeLive` (session events, states, approvals, tool calls, acks) and
+`Daemon.sendBulk` (`ingest_batch`, `ingest_status`) share the writer lock; a bulk writer
+waits on a condition while any live writer waits for the lock, so live frames always go
+first. Because every batch waits for its ack, at most one batch is in flight, in the
+process and in the network. The batch size (`transcripts.pacer`) starts at 16 KB and
+grows while a batch's round trip (written, stored, acknowledged) stays under 150 ms,
+shrinks when it takes longer (down to 4 KB), and is halved while live frames were
+written in the last 5 s; it never exceeds `batch_kb`. A line longer than the batch goes
+in pieces cut on UTF-8 boundaries (`ingest_batch.part`) to a hub that offers the
+`parts` feature in `ingest_rescan`; an older hub gets the whole line in one batch.
+`pace = "fixed"` restores the first release's behaviour (every batch `batch_kb`), and
+`max_kb_per_sec` stays as an optional cap.
+
+Measured (`TestLiveFramesBeatIngestion`, a worker writing through a connection throttled
+to 100 KB/s, 3.8 MB of realistic backlog): 12 live frames sent at random moments reached
+the hub in 32 ms (median) and 69 ms (maximum) while the ingestion ran, which settled on
+8 KB batches; idle, the ingestion used 87 % of the link. With the first release's fixed
+batches (256 KB in the test) one live frame waited 1.6 s (`TestFixedBatchesDelayLiveFrames`).
+
+**Progress.** The first release reported `ingest_status` only when a scan ended, so a
+paced first scan of 750 MB showed zeros for hours. Now the worker reports at the start
+of a scan (totals from the state it knows), after acknowledged batches at most every
+5 s, and every 15 s while a batch waits: files found and done, bytes total and
+acknowledged (readable files only), backlog, the rate over the last minute, an estimate
+of the time left (backlog / rate), the current batch size, unreadable files and errors
+by kind.
+
 ### 34.4 Frames and storing a batch
 
 | t | dir | payload |
 |---|---|---|
-| `ingest_batch` | w→h | `file{path, config_dir, default_config, claude_session_id, cwd, size, mtime}`, `gen`, `from`, `end`, `lines[]` |
-| `ingest_ack` | h→w | `ref`, `ok`, `error?`, `retry_after_ms?`, `session_id?`, `stored`, `duplicate`, `covered`, `dropped` |
-| `ingest_status` | w→h | `enabled`, `dirs[]`, `files`, `tracked`, `pending`, `skipped`, `excluded`, `deferred`, `backlog`, `last_scan`, `last_ack`, `shipped`, `errors[{path,error,at}]`, `backoff?` |
-| `ingest_rescan` | h→w | — (after `hello`; "Scan now"; an owner set) |
+| `ingest_batch` | w→h | `file{path, config_dir, default_config, claude_session_id, cwd, size, mtime}`, `gen`, `from`, `end`, `lines[]`, `part?{off,total}` |
+| `ingest_ack` | h→w | `ref`, `ok`, `error?`, `retry_after_ms?`, `session_id?`, `stored`, `duplicate`, `covered`, `dropped`, `partial?` |
+| `ingest_status` | w→h | `enabled`, `dirs[]`, `files`, `tracked`, `pending`, `skipped`, `excluded`, `deferred`, `backlog`, `last_scan`, `last_ack`, `shipped`, `errors[{path,error,at}]`, `backoff?`; progress: `scanning`, `files_done`, `bytes_total`, `bytes_acked`, `rate`, `eta_sec`, `chunk_kb`, `unreadable`, `error_kinds{}` |
+| `ingest_rescan` | h→w | `features[]` (`parts`) — after `hello`; "Scan now"; an owner set |
+
+Compatibility: every field added in this round is optional and ignored by the other
+side's older version. An older hub stores the status it understands and never offers
+`parts`, so a new worker sends it whole lines; an older worker never sends `part` and
+gets no `partial` ack. Both pairs were run end to end (§34.13).
+
+A batch with `part` holds one piece of a long line: the hub appends it to the
+connection's line in progress (pieces must arrive in order for the same file, gen and
+range; one at a time per connection, at most 24 MiB) and acknowledges `partial`; the
+last piece completes the line, which is then stored like a one-line batch. A gap or a
+piece out of order is refused; the worker sends the line again from its start.
 
 The hub checks the frame (clean absolute path ending in `<claude_session_id>.jsonl`, at
 most 20 000 lines and 24 MiB), resolves the machine's owner (§34.5; none: refused with a
 10 min retry), and stores the batch in one transaction, one batch at a time. Per line:
-NULs stripped; blank lines dropped; lines older than the file's tombstone (§34.7) dropped;
-lines inside a mado span covered; key `sha256(machine id, uuid or session id + bytes)[:12]`
-in `ingest_keys` → duplicate (if the session is not created yet and the key belongs to
-another file, that file's session becomes `resumed_from`); else stored with the next seq,
-`ts` = the line's timestamp, a line that is not a JSON object wrapped as
-`{"type":"mado_unparsable"}`. Title, model, cwd and `last_ts` follow (§34.2). Status
-frames are kept in `ingest_status`. Viewers of the session get the new lines over SSE.
-Batches run in their own goroutine so a slow store never holds up a worker's live frames.
+NULs stripped (counted); blank lines dropped; the file's clock (`ingest_files.hw_ts`, the
+newest line time seen so far in file order, reset when a batch starts at offset 0)
+advances; lines whose clock is not past the file's tombstone (§34.7) dropped; lines whose
+clock lies inside a mado span covered; then the line key in `ingest_keys`
+(`sha256(machine id, key)[:12]`): for a line with a uuid the key is the uuid plus a
+hash of the line's type and its `message` in canonical form (or, without a `message`,
+of the object without `cwd`, `promptId`, `slug`, `parentUuid`, `logicalParentUuid`,
+`sessionId`, `version`, `gitBranch`, `userType`, `entrypoint`, `timestamp`,
+`isSidechain`, `requestId`), so the observed copies that differ only in those fields
+collapse while a uuid reused for other content is a second line; a line stored by the
+first release is found by its old key (the uuid alone). Without a uuid the key is the
+session id and the bytes. A key found → duplicate (if the session is not created yet and
+the key belongs to another file, that file's session becomes `resumed_from`); else
+stored with the next seq, `ts` = the line's own timestamp (or the fill-in of §34.2), a
+line that is not a JSON object wrapped as `{"type":"mado_unparsable"}` (counted).
+Title (by rank), model, `cwd` and `session_cwds`, `created_at` (minimum) and `last_ts`
+(maximum) follow. Status frames are kept in `ingest_status`. Viewers of the session get
+the new lines over SSE. Batches run in their own goroutine so a slow store never holds
+up a worker's live frames.
+
+Why the span rule reads the file's clock: a terminal continuation an hour after a mado
+run may carry a queued prompt stamped inside the run; judged by its own time it would be
+"covered" and lost. Judged by the newest time before it in the file it belongs where it
+stands. A stale line inside the mado run (stamped before the session started) is covered
+for the same reason. The rule still matches the conversation id first (`madoSpans`) and
+uses time only to split a terminal continuation from the run (`TestIngestNonMonotonicTimes`,
+and `TestIngestRealisticCorpusSpans` over a realistic file).
 
 ### 34.5 Owner
 
@@ -6838,50 +7049,129 @@ else, admins included, sees them; admins see only counts and bytes.
 
 ### 34.6 Storage layout and measured sizes
 
-* `events(session_id, seq, ts, raw)` keeps every event, but an event over 2 KiB keeps only
-  its structure inline: every string over 1 KiB in it (tool results, tool inputs such as a
-  written file, thinking, `toolUseResult` copies) is replaced by its first 240 characters
-  plus `…`, and a `"mado_elided":[{"p": JSON pointer, "h": sha256, "n": bytes}]` list is
-  added. Text the user or the model wrote (`message.content` as a string, top-level
-  `text` blocks) stays inline up to 32 KiB, so the transcript, `humanTurn`, the session
-  search and the digests read the hot table only.
-* `event_blobs(h, refs, size, zsize, data)`: each moved string once, zlib (best
-  compression), with a reference count per inline occurrence. Identical strings (a file
-  read twice, the two copies of a tool output) share a blob.
-* Rehydration rebuilds the original object (keys come back sorted, not byte-identical).
-  `EventsLite`/`EventsBeforeLite` serve the transcript; blocks of an elided event carry
-  `elided: true`, and `GET /api/sessions/{id}/events/{seq}` renders the original.
-* `sessions.bytes_inline`, `bytes_blob` (compressed size per reference, so a shared blob
-  counts for each session that uses it) and `bytes_raw` (original size) are kept on insert.
-* **Older rows**: `storage_v = 0` marks sessions from before; a background pass (every 2 s
-  while there is work, 200 events per step, one short transaction each) elides their
-  events and counts their bytes, then sets `storage_v = 1`. Nothing rewrites the table at
-  start-up. Free pages are reused by SQLite; `VACUUM` offline returns them to the disk.
+**Why real data compressed so much worse.** The first release's measurement used
+synthetic sessions of large, repeated tool outputs and predicted about 13 % of the
+transcript size. Real data measured 77 % for external sessions (20.5 MB raw → 9.0 MB
+inline + 6.6 MB blobs) and 62 % for converted mado sessions. A corpus that reproduces
+the measured structure (`transcripts.RealisticLines`, §34.2) showed why: in layout 1 only
+strings over 1 KiB in events over 2 KiB left the row, so the 64 % of tool results under
+1 KiB, every bookkeeping and attachment line, thinking blocks with their signatures, and
+all ids and envelope fields stayed inline and uncompressed; and the `toolUseResult` copy
+of a Read result differs from its `tool_result` (line numbers), so both copies were
+stored. Images are base64 in two places (shared, but as text).
+
+**Layout 2** (`internal/hub/coldstore.go`, `sessions.storage_v = 2`):
+
+* `events(session_id, seq, ts, raw)`: an event over 160 bytes keeps a **lite row** inline:
+  the structure with strings over 640 bytes cut to 600 runes (thinking to 120: what the
+  transcript shows collapsed), the text the user or the model wrote kept whole (up to
+  32 KiB), the transcript envelope (`uuid`, `parentUuid`, `sessionId`, `timestamp`, `cwd`,
+  `version`, `gitBranch`, `userType`, `entrypoint`, `slug`, `promptId`, `requestId`),
+  `toolUseResult` and thinking signatures dropped; a bookkeeping line keeps only its
+  short scalar fields, an attachment only the short fields of its `attachment`; then
+  `"mado_cold":1`, and `"mado_elided":[…]` when anything was cut (the transcript marks
+  those blocks `elided` and offers "Show full"). The usage readers, `humanTurn`, the
+  digests, the SSE catch-up and the SQL markers (`"type":"result"`, `"mado":"echo"`,
+  file ids) read lite rows unchanged.
+* `event_cold(session_id, first_seq, last_seq, n, size, zsize, data)`: per event the
+  **delta** the lite row lacks (dropped keys, the whole strings behind previews), not the
+  whole original, so nothing kept inline is stored twice; deltas of neighbouring events
+  are packed together (up to 256 KB) and zlib-compressed as one chunk, so the repeated
+  keys and phrases of small rows compress against each other. An ingested batch writes
+  its chunk at once; live events and small batches write small chunks that the
+  **compactor** (`CompactColdStep`) merges in the background.
+* `event_blobs(h, refs, size, zsize, data, enc)`: strings over 4 KiB, shared by hash and
+  reference-counted as before; a base64 image is stored as its bytes (`enc = 1`).
+* A `toolUseResult` string that repeats its `tool_result` is a **reference** in the delta
+  (`mado_same`: the same string, a part of it, or the same without `cat -n` line
+  numbers, each checked to reproduce the copy exactly before it is used).
+* Rehydration merges the delta into the lite row, puts the blobs back and resolves the
+  references; `rehydrateEv` reads layouts 0, 1 and 2, and a reader paging a session keeps
+  the last chunk decoded. Keys come back sorted, not byte-identical; values (numbers as
+  written) are identical, which every storage test checks event by event.
+* `sessions.bytes_inline`, `bytes_blob` (blobs per reference plus the session's chunks) and
+  `bytes_raw` (original size) are kept on insert and recounted when a session is converted.
 * `ingest_files` (per machine and path: session, generation, counters, last line time,
-  tombstone), `ingest_keys(k BLOB(12) PRIMARY KEY, file_id) WITHOUT ROWID` with an index on
-  `file_id`, `ingest_status(machine_id, json)`, and indexes `sessions(claude_session_id)`
-  and `sessions(owner_sub, created_at)`.
+  file clock `hw_ts`, `nul` and `unparsable` counts, tombstone), `ingest_keys(k BLOB(12)
+  PRIMARY KEY, file_id) WITHOUT ROWID` with an index on `file_id`, `ingest_status(machine_id,
+  json)`, `session_cwds(session_id, cwd)`, and indexes `sessions(claude_session_id)` and
+  `sessions(owner_sub, created_at)`.
 
-Measured with `TestSessionRecordSizes` (`go test -v -run TestSessionRecordSizes
-./internal/hub`): 4 synthetic sessions of 40 turns, 1038 lines, 12.59 MB of transcript
-(3148 KB per session; many Read and Bash results of 2–30 KB, ten source files read
-repeatedly, each output also in `toolUseResult`):
+**Measured** on the realistic corpus (`MADO_STORAGE_REPORT=1 go test -v -run
+TestRealisticStorage ./internal/hub`: 16 files, 26,453 distinct lines, 66.5 MB; inline is
+the lite rows, bodies the compressed blobs and chunks; a shared blob counts once). Layout
+1 was measured with the same test on the code before this change:
 
-| | inline events | blobs | database growth (after VACUUM) | per session |
-|---|---|---|---|---|
-| raw rows (the events table and `history_lines` before) | 12.59 MB | – | 13.08 MB | 3271 KB |
-| §34.6 | 0.82 MB | 159 blobs: 2.22 MB of strings in 0.52 MB (2.66 MB if not shared) | 1.76 MB | 439 KB |
+| category | lines | raw KB | layout 1 inline + bodies KB | stored | layout 2 inline + bodies KB | stored |
+|---|---|---|---|---|---|---|
+| tool result + copy | 3,283 | 28,027 | 6,000 + 3,700 | 34.6 % | 2,138 + 4,462 | 23.6 % |
+| tool result (image) | 98 | 13,993 | 128 + 5,245 | 38.4 % | 95 + 5,258 | 38.3 % |
+| attachment | 5,478 | 8,743 | 4,865 + 94 | 56.7 % | 896 + 2,139 | 34.7 % |
+| assistant thinking | 1,722 | 5,343 | 2,874 + 1,956 | 90.4 % | 973 + 1,643 | 49.0 % |
+| assistant tool_use | 3,381 | 3,240 | 3,239 + 0 | 100 % | 2,234 + 382 | 80.8 % |
+| bookkeeping | 10,133 | 3,021 | 3,021 + 0 | 100 % | 734 + 833 | 51.9 % |
+| assistant text | 976 | 1,502 | 1,502 + 0 | 100 % | 1,218 + 102 | 88.0 % |
+| prompt | 976 | 686 | 686 + 0 | 100 % | 444 + 88 | 77.6 % |
+| system, title, fallback | 406 | 111 | 111 + 0 | 100 % | 58 + 18 | 69 % |
+| **total** | 26,453 | 64,671 | 22,431 + 10,998 | **51.7 %** | 8,797 + 14,931 | **36.7 %** |
+| database growth after VACUUM | | 66.5 MB | 44.6 MB | 67.1 % | 30.6 MB | **46.0 %** |
 
-13.4 % of before. Two factors dominate and both depend on the assumptions: the synthetic
-code compresses about 4.3× (real code and logs typically 3–5×), and every tool output
-appears twice per line (assumption 9). Without sharing the blobs would be 2.66 MB, about
-a quarter of before in total. The M3 smoke's 544 MB of real transcripts made a 609 MB
-database (§14); expect roughly a sixth to a third of that, to be measured on real data.
+Without the images (random bytes in the corpus, which nothing compresses) layout 1 kept
+55 % and layout 2 keeps 36 %. The rest of the database growth is per-row overhead: the
+events table's key (session id text and seq) and `ts`, the line keys (about 40 bytes per
+line with the index) and SQLite's page slack. The end-to-end scratch run of §34.13 (12
+realistic files, 57 MB, through a real worker) gave inline + bodies 37.3 MB with the
+first release's hub and 22.0 MB with this one.
+
+Remaining levers, not taken: dropping message ids and usage from the lite rows (the usage
+readers read lite rows), a zstd dictionary (not in the standard library), and storing
+small rows only in chunks (every lite reader would have to decompress).
+
+**Read path** (`TestReadPathCost`, one realistic session of 3,010 events): opening the
+transcript (the newest page of lite rows, rendered) 11.8 ms in layout 1, 5.8 ms in
+layout 2 (rows a third the size); a further page 7.5 ms vs 5.3 ms; "Show full" of one
+event 14 µs vs 0.4 ms (one chunk decompressed); all originals of the session (the
+readers that rehydrate) 38 ms vs 58 ms.
+
+**Older rows and the conversion.** `storage_v` 0 (raw rows, before §34.6) and 1 (the first
+§34.6 release) mark sessions to convert. The background pass (`MigrateStorageStep`, 200
+events per step) reads a session's next events (outside the transaction: the store has
+one connection), rehydrates them from their old layout, and in one short transaction
+rewrites each row that is still as it was read (a session deleted meanwhile is left
+alone), adds the new blob references before dropping the old ones, writes the chunks and
+records its progress in `sessions.storage_seq`; a row converted already is skipped. A row
+it cannot convert without changing it (not a JSON object, invalid UTF-8, NULL, a blob it
+refers to lost) stays as it is and is counted in `sessions.storage_skipped`: the hub log
+names the last one, the storage summary and the machine page show the count. A live event
+that fills a hole below older rows has its own chunk inside the range the pass later
+writes around it, so a cold lookup tries every chunk whose range holds the seq. So
+the pass can stop at any point (a crash, a restart, a deploy) and resumes where it was;
+nothing rewrites the table at start-up, and every row reads correctly in whichever layout
+it is in, so reads work from the first second. It runs at most a fifth of the time (the
+next step waits four times as long as the last one took, at least 100 ms), and the
+compactor runs in the same loop. Measured (`TestStorageMigrationFromOlderLayouts`: six
+sessions in layouts 0 and 1, a live event and a restart in the middle, every event
+compared before and after, blob reference counts checked against the rows): about
+26–28 MB of original events per second of step time. A 1.2 GB layout-1 database holds
+roughly 2 GB of originals; busy a fifth of the time that is about 6 minutes on this
+machine's SSD, say 15–30 minutes on a slower disk or a busier hub. The file does not
+shrink: SQLite reuses the freed pages for new rows; an offline `VACUUM` (with the hub
+stopped and twice the space free) returns them to the disk.
+
+**No downgrade.** A hub of layout 1 opens a database this release has written to (the
+added columns and `event_cold` are ignored), but it cannot read layout 2: a converted row
+or a new event shows its lite form (previews, no envelope keys, no `toolUseResult`) in
+"Show full" and in every reader that needs the original, an image stored as its bytes
+does not decompress, and deleting a session leaves its cold chunks behind. Layout 2 rows
+are written from the first live event, before the pass starts. So back up the database
+(hub stopped) before the first start of this release; a rollback restores that backup,
+and the events recorded since it are lost from the hub.
 
 ### 34.7 Deletion and retention
 
-Deleting a session (any origin) drops one reference per elided string of its events and
-deletes blobs that reach zero, inside `DeleteSession`'s transaction. For an external
+Deleting a session (any origin) drops one reference per elided string of its events,
+deletes blobs that reach zero, its cold chunks and its `session_cwds`, inside
+`DeleteSession`'s transaction. For an external
 session its line keys go and its files become tombstones (`deleted_at`): a worker that
 re-sends the file stores none of the lines up to the deletion; lines written later start a
 new session. The transcript on the machine is never touched. `/api/me/storage` is the
@@ -6894,20 +7184,34 @@ last line is older, hourly (audited as `ingest_retention`).
 
 External sessions are found like others: by title in the sidebar (which also matches the
 machine of an external session), and through `GET /api/sessions/find` by origin, machine,
-project directory (exact or below), time range (sessions active in it) and text (title,
-cwd, machine, conversation id). They are digested under the §29.10 rules (idle, daily
-time, skip rule, budget, owner pays) unless `[records.digest] include_external_sessions =
-false`. Because `events.ts` is the line's own time, the digester's start-up baseline works
-unchanged, and each stored batch moves the session's `digested_seq` past every line older
-than `backfill_days` (3), so a backfill of years digests only the last days (as code sessions, so `include_code_sessions = false` leaves them out too); those are
-digested once idle.
+project directory (exact or below; the session's first `cwd` or any other its lines name,
+`session_cwds`), time range (sessions active in it) and text (title, cwd, machine,
+conversation id). They are digested under the §29.10 rules (idle, daily time, skip rule,
+budget, owner pays) unless `[records.digest] include_external_sessions = false`, as code
+sessions, so `include_code_sessions = false` leaves them out too. Each stored batch moves
+the session's `digested_seq` past the leading run of lines older than `backfill_days`
+(3), so a backfill of years digests only the last days; those are digested once idle.
+
+Transcript times jump back (§34.2), so two digest rules no longer trust them as an
+order: the baseline (here and in the digester's start-up) marks digested only the
+events *before the first* event newer than the cut-off, not every event up to the last
+old one (a stale line late in a file would otherwise mark the newer lines before it as
+digested); and an event's day is the day of the newest time up to it in seq order, so
+days never go backwards along the seqs and advancing `digested_seq` per day cannot skip
+newer events. Attachment and bookkeeping lines render as system notices and are never
+counted as messages. Event times are compared as RFC 3339 strings of varying
+fractional width; that orders correctly except within one second, which neither rule
+depends on.
 
 ### 34.9 Config keys
 
 `worker.toml [ingest]`: `enabled` (true; false under `mado local`), `config_dirs` ([]),
 `mado_config_dirs` (true), `include` ([]), `exclude` ([]), `backfill_days` (0 =
-everything), `poll` ("10s", ≥ 1s), `batch_kb` (1024, 16–8192), `max_kb_per_sec` (4096;
-−1 unlimited), `state_file` (`$XDG_STATE_HOME/mado/ingest.json`). `hub.toml [ingest]`:
+everything), `poll` ("10s", ≥ 1s), `pace` ("auto": batch sizes follow the link and live
+frames go first, §34.3; "fixed": every batch `batch_kb`), `batch_kb` (1024, 16–8192: the
+cap of a batch), `max_kb_per_sec` (0: no cap beyond the automatic pacing; −1 the same; a
+positive value caps the rate; the first release's default was 4096),
+`state_file` (`$XDG_STATE_HOME/mado/ingest.json`). `hub.toml [ingest]`:
 `enabled` (true), `owners` (machine name → e-mail or sub), `retention_days` (0).
 `[records.digest] include_external_sessions` (true).
 
@@ -6952,19 +7256,47 @@ Rename, Delete, the digest section). Previews of stored bodies have "Show full".
 its characters are loaded, "Show more" (the next 50 000) and "Download full text";
 thinking shows its whole body. The
 machine's page (`/machines/{name}`, linked from the machine list and the panel) shows the
-ingestion state, files tracked, backlog, last sync, skipped and excluded files, errors, the
-hub's counts and the storage of its sessions, and for admins the owner form; the admin
-machine list ends with the storage summary.
+ingestion state, a progress bar of the current or last scan (percent of the bytes,
+files done of found, bytes left, rate, an estimate of the time left, the batch size;
+the page refreshes every 10 s while the worker catches up), files tracked (files done
+during a scan), backlog, last sync, skipped and excluded files, unreadable files, errors
+by kind and the latest errors, the hub's counts and the storage of its sessions, and for
+admins the owner form; the admin machine list ends with the storage summary. In a
+transcript, attachment lines are one compact line each, a `fallback` block a neutral
+notice, and bookkeeping and unparsable lines appear only with the "hidden" switch.
 
 ### 34.12 Limits and left out
 
-Subagent transcripts (assumption 1); attaching lines of a terminal continuation to the mado
-session itself (they become a linked external session); full-text search inside events
+Subagent and workflow transcripts (assumption 1; design below); attaching lines of a
+terminal continuation to the mado session itself (they become a linked external
+session); full-text search inside events
 (titles, directories, machines and ids only, as for other sessions); "Resume in mado" for a
 recorded session (the old `/history` page still offers it for imported files); moving the
 §14 import's rows into sessions (`history_files`/`history_lines` stay readable on
 `/history`; the new ingestion sends those transcripts again); inotify; per-file progress in
 the UI; deleting an external session's transcript on the machine.
+
+**Subagent transcripts: designed, left off.** In agent-heavy sessions much of the work
+is in `<session>/subagents/*.jsonl`. They are not ingested in this round because three
+rules would have to change together and none can be verified without real files:
+
+* *Discovery and the frame.* The file name is not the conversation's uuid (the hub
+  checks `<claude_session_id>.jsonl`), so `ingest_batch.file` needs `parent_session_id`
+  and `kind: "subagent"`, and the hub a capability for it; an older hub must never see
+  such a batch (the worker sends them only to a hub that offers the feature, like
+  `parts`).
+* *The span rule.* Subagent lines carry the parent's `sessionId` and `isSidechain: true`;
+  none is a human prompt, so the rule "a terminal continuation starts with a prompt"
+  would drop all of them after a mado run. A subagent file's span check must use its
+  parent's: covered when the parent's line that started it (the `Task`/`Agent`
+  tool_use) is covered, stored otherwise.
+* *The session model.* A child session (`sessions.parent_id`, origin `external`, kind
+  `subagent`), listed under its parent and hidden from the sidebar, opened from the
+  parent's Agent tool block; digests fold it into the parent's day.
+
+Proposed config: `[ingest] subagents = false` (default), later true. `workflows/**`
+belongs with it only if its files turn out to be transcripts of the same shape (their
+structure was not measured); until then they stay out.
 
 ### 34.13 M32 notes (2026-12-01)
 
@@ -6989,6 +7321,27 @@ whose `HOME`, state and Claude config dir were temporary directories filled by
 filters, an external session with previews, "Show full", a deep link, a line appended
 while the session was open appearing live, the machine page and the storage summary, and
 the phone layout.
+
+**Real-data round (2026-12-01).** The facts of §34.2 come from a structure-only look at one
+machine's transcripts; no content was read, and every test uses synthetic or realistic
+generated files. Tests added: `internal/transcripts` (the realistic corpus's shape against
+the measured shares, an unreadable file counted and rechecked, progress during a scan, a
+long line in pieces with and without the hub's feature), `internal/worker`
+(`TestLiveFramesBeatIngestion` and `TestFixedBatchesDelayLiveFrames` over a throttled
+connection, the `pace` key), `internal/hub` (title ranks, repeated uuids and the legacy
+key, a copy in another file, non-monotonic times against a mado span, the digest
+baseline, several cwds, the line types' blocks, NUL and unparsable counts, a realistic
+file resent, pieces reassembled and a gap refused, `TestRealisticStorage`,
+`TestReadPathCost`, `TestStorageMigrationFromOlderLayouts`). Compatibility was run end to
+end with binaries built from the release before this round and from this one, against a
+temporary config dir of 12 realistic transcripts (57 MB) and one unreadable file: the old
+hub with the new worker and the new hub with the old worker both stored the same 21,944
+events of 24,184 lines; the new hub then opened a copy of the old hub's database, read
+it at once, converted all sessions in the background while a new worker re-sent every
+file at a capped 150 KB/s, and every event of the old sessions hashed the same before
+(read by the old code) and after (read by the new). The machine page's progress bar and
+estimate, and a session with attachment lines, an AI title, a fallback block and hidden
+bookkeeping lines, were checked in headless Firefox.
 
 ### 34.14 Relation to knowledge provenance (§33.8)
 
@@ -7037,20 +7390,63 @@ same on every turn of a session and across sessions of the same owner (prompt ca
 holds). The lightweight runner's turns take their tools from it (`chatTurn`), as does the
 relay for Claude Code sessions, and the session panel lists the same names.
 
+**The hub tools (2026-12-07).** A few general verbs over the stores instead of a tool per
+store and operation, because models keep getting smarter and a general tool with clear
+parameters ages better than many narrow ones; each description says what the tool is for
+and when to prefer it over its neighbour, and grammar and examples are `guide` topics.
+
 | provider | kinds | tools | class | knowledge |
 |---|---|---|---|---|
 | web | chat, claude_chat, code | `web_search` (fast), `fetch_url` (normal; asks in a code session, like WebFetch), `generate_image` (slow; the runner only) | | no |
-| concierge | concierge | the concierge's tools (§20.2) | slow | no |
-| inbox | chat, concierge, claude_chat | the inbox tools (§23.7); not with scope restricted | fast | yes |
-| records | chat, claude_chat, code | `record_*`, `propose_record_type` (§29.4), under the access labels (§33.19) | fast; propose normal | yes |
+| concierge | concierge | `inspect` (machines, projects, dir, profiles in one), `propose` (its plan, §20.2) | slow | no |
+| hub | chat, claude_chat, code; concierge: `search` and `read` only | `search`, `read`, `record_write`, `record_query`, `page_write`, `map_write`, `propose`, `guide` | normal; `record_write`, `record_query`, `guide` fast | yes |
 | demo | chat, claude_chat | `demo_approval` when `[chat.tools.demo_approval] enabled` | normal | no |
 | vault | chat | `site_logins`, `site_login` (hidden without a browser, §32.6) | normal | no |
-| knowledge | chat, claude_chat, code | `knowledgeTools(c)`: the kb tools (§33.19) | normal | yes |
 | digest | job | the digest job's `propose_task` (§23.6) | fast | no |
 
-Code sessions had the web tools only (as since M8); since §33.19 they also get the records
-and knowledge tools, since project pages record the sessions that worked on them. Adding a hub tool is a hub-only
-change: a set and one provider entry.
+| tool | for | instead of |
+|---|---|---|
+| `search {q, store?, …}` | words across pages, records (work items and attempts included), the inbox and map items, or one store; handles with titles and snippets | `kb_search`, `search_inbox`, `kb_item op=find` |
+| `read {handle, cursor?, depth?, budget?}` | `outline`, `map:M[/ITEM]`, `page:P[#S]`, `record:N` (a work item with its attempts, an attempt in full), `inbox:N`, `session:ID`, `more:H` (the rest of a long result) | `kb_outline`, `kb_map`, `kb_read`, `kb_more`, `work_item`, `get_item`, `session_status` |
+| `record_write {op: add\|update\|delete, type, id, data, project, ts, date, tz}` | life-log records and work items; `type attempt` is the session's own attempt summary | `record_add/update/delete`, `work_save`, `attempt_update`, `create_task`, `update_task` |
+| `record_query {type(s), from, to, q, project, where, limit, aggregate}` | exact filters and aggregates; `type work` lists work items (default this session's project, `*` all) | `work_items`, `list_tasks` |
+| `page_write {op: create\|patch\|verify\|correct, page, …}` | pages: create from a skeleton, patch sections, re-verify and correct an Observed section | `kb_page_create`, `kb_patch`, `kb_verify`, `kb_correct` |
+| `map_write {op: create\|update\|link\|status, item, …}` | map items and a project map node's status | `kb_item`, `kb_status` |
+| `propose {kind: record_type\|map\|session, …}` | what always needs the owner's card | `propose_record_type`, `kb_propose`, `session_start` |
+| `guide {topic?}` | how to write pages, records and work items; the live record types and the time now | `kb_guide`, `record_types` |
+
+Every definition is constant: the same bytes for every session, scope and project, so the
+providers' prompt cache holds across sessions and a scope change refreshes nothing; what a
+session may reach (a restricted scope's types and maps, the inbox outside a restricted
+scope, records off, the work types under their labels) is decided per call, and the call
+says so. Schemas are flat objects with an `op`, `kind` or `store` and per field a "used
+when" note (`create: …`), because Anthropic's API and OpenAI-compatible function calling
+refuse `oneOf`/`anyOf` at the top level of an input schema; the operations decode
+strictly and their errors say what to give instead. Measured with
+`TestToolDefinitionBudget` (JSON of name, description and schema), everything on, before
+→ after: a chat 33 tools in 23 836 bytes → 12 in 12 933 (with `generate_image` and the
+demo; a Claude Code chat has 11); a code session 27 in 21 246 → 10 in 12 071; the
+concierge 11 in 6 086 → 4 in 5 383. The test holds a chat under 18 KiB and a code session
+under 12 KiB. (On the `muse` branch the browser and vault tools add to the chat's count;
+a browser provider can feed its results through `read`'s `more:` handles.)
+
+Code sessions get the hub tools too (since §33.19: project pages record the sessions that
+worked on them). Adding a hub tool is a hub-only change: a set and one provider entry.
+
+**Work in sessions without a project.** The definitions do not change with the primary
+project: work items are records of type `work`, described in `guide topic=work`, and a
+project-less chat sees them as one type among others. A session with a project gets the
+work context in its first message (§37.3, §39.4); `propose kind=session` needs only the
+item, whose project gives the defaults. So nothing is gated by tool list and no session
+pays a cache miss for setting its project.
+
+**Approvals stay computable from the call.** `read` and `search` of an `[ask]` page,
+branch or record type raise the §31 card under the called tool with the grant key
+`read:page:<id>`, `read:branch:<map>/<item>` or `read:type:<type>` (`record_query` keeps
+its own name and the same key); `never` content reads as absent. `propose` always raises
+a card: its requests carry no grant key, so no grant, rule or `auto_allow_all` covers
+them (tested for a session start and a map change). One handler takes `propose` requests
+and hands each to its kind's (record type, map, session start; Edit for a session start).
 
 ### 35.2 Frames and version skew
 
@@ -7088,6 +7484,21 @@ change: a set and one provider entry.
 | new | new worker, old shim | a shim from before M31 (a session started before the upgrade) ignores the `tools` frame and the card event; its list stays as it was |
 
 An unknown frame type is logged and skipped by both sides (as since M8).
+
+**The alias table (2026-12-07, kept for one release).** A session whose shim or worker
+still holds the list from before the consolidation calls the old names; so may a light
+chat whose history shows them. `toolAliases` (`internal/hub/tool_alias.go`) maps every
+old name plus its arguments to the new call (`kb_read {page, section}` → `read
+{handle: "page:P#S"}`, `kb_item {op: find}` → `search store=items`, `update_task {id}` →
+`record_write op=update` of the work item the task was copied to, the concierge's
+`list_machines` → `inspect what=machines`, …). The relay maps a name the session is not
+offered before the gate, the light runner does the same (`aliasSet`), a permission prompt
+for `mcp__mado__<old name>` is allowed when its new call is offered, and an approval
+stored under an old name resumes through the table. `web_search`, `fetch_url`,
+`propose_task` and the legacy code-tool path of old workers are unchanged names.
+`TestAliasEveryOldName` runs every name on a seeded store and compares the effect with
+the operation that served it. Each live session takes one cache miss when its list is
+refreshed (`session_tools` on the next reconnect, or a new session).
 
 ### 35.3 Timeouts
 
@@ -7268,6 +7679,11 @@ chat = true                              # run Claude Code chats here
   `image` blocks and a router model that cannot see them answers as it does.
 * Delivering a quiet note to claude later; the "Reply ready" push after a decision.
 * Per-tool timeouts in claude's own MCP config (one value per server).
+* **Deferred tool loading** (a short list first, definitions fetched on demand): not
+  adopted. The hub does not build Claude Code's request, so it cannot defer anything there,
+  and swapping a session's list mid-way costs a cache miss each time; eight constant
+  definitions within the budget make it unnecessary. Context gating is done by what a
+  call may reach, not by the list.
 
 ### 35.11 To check with the real CLI on a real machine
 
@@ -7313,3 +7729,811 @@ MCP server with a fake claude (`TestClaudeChatThroughWorker`). UI checked in hea
 Firefox against a scratch hub and worker with the fake CLI (1440 px light and dark, 390 px):
 the form, a restricted scope, the card and its note turn, an image upload, the unrecorded
 marks, the phone sheet; no horizontal scroll, no page errors.
+
+### 35.13 The hub tools consolidated (2026-12-07)
+
+Built: `internal/hub/hubtools_general.go` (the eight tools and their dispatch to the
+stores' operations, which keep their old names inside), `tool_alias.go` (the alias table,
+the grant migration), `approvals_propose.go`, `work_inbox.go` (§39.12),
+`internal/prompts/tools_hub.go` (descriptions and the guide topics work,
+define-record-type and map-changes), `render/toolop.go` (what a call did, for the chips),
+`tooleval.go` and `mado hub tooleval`.
+
+**Migration.** At start the hub moves grants of identical meaning: `kb_read` +
+`kb_read:<page>` → `read` + `read:page:<page>`, `kb_map` + `kb_read:branch:…` → `read` +
+`read:branch:…`, `record_query` + `kb_read:type:…` → `record_query` + `read:type:…`.
+Grants of `kb_propose` (`kb_structure:<map>`) lapse, because a map proposal now always
+raises the card; no other tool had grants. Pending requests stored under an old name
+keep their handlers and resume through the alias table. Read events keep their stored
+keys; the UI words old and new alike. Inbox tasks are copied to work items (§39.12).
+
+**Chips.** A transcript block of a hub tool call carries `op` (`read_section`,
+`page_correct`, `propose_session`, …) and the target as its text; the UI words it from
+`tool.op.*` in its locales ("Read section fpu#rounding", "Corrected section …", "Asked to
+start session …"), chunks count by it, and the old names map to the same ops. The card of a
+started session keeps its "Session started" link.
+
+**Evaluation.** `mado hub tooleval --profile P [--upstream U] | --chat-model M [--tasks
+a,b] [--repeat N] [--json]` runs seven tasks (find a page and quote a section, add a
+record, update a work item, correct an Observed section with evidence, ask to start a
+session, continue a long result, read `[ask]` content) on a throwaway hub in a temporary
+directory, with the model behind a router profile's upstream (or a chat model) called by
+the light runner, and prints per task the pass rate, the calls and the malformed ones
+(refused for their input). `TestToolEvalPlumbing` runs it in CI against a fake model.
+Not yet run against a real model.
+
+**Checked.** Tests: the registry per kind and scope with constant definitions, the budget,
+every old name through the alias, grants migrated and covering the old name, an ask read
+through `read`, `propose` asking under any grant (a session start, a map change), the
+inbox tasks' move, the archive round trip (`TestArchiveKeepsWorkAndCorrections`
+unchanged). End to end on the scratch hub with the fake model (`mado-scratch/tools`):
+a light chat searched, read and patched a page; the main line read an item, asked to
+start a session, the card was edited and approved, the started chat read and corrected a
+section and wrote its attempt, the main line read the summary with `read session:`; a chat
+calling `kb_read` and `work_items` got their new calls' results; the inbox's Tasks tab
+shows the work items without a project. Screenshots in
+`mado-map-mockups/shots/tools-impl/`.
+
+## 37. Navigation: home, explorer, projects and the UI's languages (M33, decided 2026-12-03)
+
+The approved mock-ups (home variant A, the three-column explorer, and on project pages the
+docked conversations panel together with recents grouped by project) became the app's
+navigation. `muse` uses §36 on another branch; this section is §37 so the two do not collide.
+
+### 37.1 The UI's languages
+
+`ui/i18n.js`: `t(key, params)` looks the key up in the chosen locale's table, then in
+English, then returns the key. `{name}` in a message is replaced by `params.name` (numbers
+through `Intl.NumberFormat`); a message may be an object of plural forms (`{one, other}`)
+chosen by `params.n` through `Intl.PluralRules`. `fmtNum`, `fmtDate`, `fmtAgo`
+(`Intl.RelativeTimeFormat`) and `fmtList` (`Intl.ListFormat`) format in the locale.
+`onLocale` tells the app, which renders again; translations are computed at render time,
+never kept in module constants (code→label tables are functions with literal keys).
+
+* Tables: `ui/locales/en.js` (the default and the fallback) and `ja.js`, each spreading its
+  parts `en_kb.js`/`ja_kb.js` (the knowledge views, `kb.*`, `scope.*`) and
+  `en_map.js`/`ja_map.js` (the map views, `map.*`). One key per line, so a Go test can read
+  them: `TestI18nKeys` checks that every literal `t("…")` key in the modules is in English,
+  that Japanese has exactly the English keys, and that no table repeats a key.
+* The locale: `users.locale` (`''` = English), set with `PATCH /api/me {"locale": "en"|"ja"}`
+  (400 otherwise), returned by `GET /api/me` and mirrored in `localStorage["mado.locale"]`
+  so an offline start (§33.22, the stored identity) and the first paint use it. Settings has
+  a Language card. There is no browser-language guess: the default is English.
+* Chrome and content. Chrome (labels, buttons, titles, notices, dates the UI formats, type
+  names and glyphs, the checker's problem texts) goes through `t`. Content never does: page
+  text, the page types' fixed section headings (概要, 要点, 目的 … from the TOML files),
+  page, item and map titles, the generated 関連 block, the outline syntax the map editor
+  parses, and header properties such as 状態. The checker's Japanese problem table
+  (`problems_ja.js`) shows only in Japanese; English shows the hub's English message.
+  Edit summaries the UI sends with a person's save follow the UI language.
+* Wording: English short and natural (Pages, Maps, Continue reading, Unread, Ask, Offline,
+  Model access). Sentence-long controls became one or two words with the longer text as
+  their title, in both languages (the pin is "Offline"/「オフライン」 with "Keep on this
+  device…" as its title; conflict and version buttons Reapply, Overwrite, Reload, Restore,
+  Recover; the map's split and edition choices). The Japanese table otherwise keeps the
+  wording the views had.
+* Converted: the knowledge views and modules, the map views, the sidebar, the boot screen,
+  Settings' language card and the new views. Still literal English (the rest of the app was
+  English already): the session view and panel, composer, transcript, new-chat and
+  new-session forms, records, location, usage, admin pages, approvals, inbox, toasts of those
+  views. They move to keys when a second language needs them; `t` falls back to the key, so
+  partial tables are safe.
+
+### 37.2 Routes
+
+| path | view |
+|---|---|
+| `/` | the home (§37.6) when the knowledge base is on and the hub reachable; else the new-chat screen as before |
+| `/new` | the new-chat and new-code-session screen (unchanged; it was also `/`'s fallback) |
+| `/kb`, `/kb?folder=<path>` | the explorer: the tree with the knowledge home (search, entries, maps, sessions) or a folder listing in the centre |
+| `/kb/pages/<id>` | a page in the explorer; a page of type `project` in the project frame instead (§37.5) |
+| `/kb/pages/<id>?s=<session>` | a project page with that session open in its panel |
+
+What moved: `/` used to show the new-chat form (the sidebar's New chat and New code session
+always linked `/new?kind=…`, which stays). An offline start still goes to `/kb`. The
+knowledge home's own folder tree is gone from `/kb` (the explorer's tree replaces it); its
+pins and "new page in this folder" moved to the folder listing's header.
+
+### 37.3 Projects and a session's primary project
+
+A project is a page of type `project`, wherever it lives: nothing assumes a `Projects/`
+folder. A session may name one primary project; it only groups (sidebar, project panel,
+home counts) and gives defaults. The page's provenance (§33.8, which sessions touched which
+pages) stays the many-to-many record.
+
+* Schema (hub store, `projects.go`): `session_opts` gains `project TEXT` (a page id of the
+  session's owner; sessions are per owner and pages per `user_id`, so the pair is
+  multi-user safe), `context TEXT` (JSON chips) and `context_sent INTEGER`; a partial index
+  on `project`. `project_settings(user_id, page_id, json, updated_at)` holds a project's
+  defaults `{machine, cwd, chat_backend: claude|light|"", chat_profile, chat_model}`. A
+  resumed code session or chat keeps its project.
+* API: `POST /api/sessions` takes `project` (400 unless it is a project page of the caller)
+  and `context` ([{kind: page|section|folder|map, id, title}], at most 10; without it a
+  project gets its default chips: the page, its folder, the map its item is placed on, a
+  project map first). `PATCH /api/sessions/{id}` takes `project` (`""` clears; audit
+  `session_project`) and `context`. Session views carry `project`, `project_title` and,
+  until the first message, `context`. `GET /api/kb/projects` → `{projects: [{id, title,
+  path, status, goal, updated_at, last_at, sessions, running, map_id, map_title}]}` in one
+  request, newest activity first (`status` is the header's 状態, `goal` the 目的 section's
+  text, else 概要, else the lead, at most 160 characters; `last_at` the later of the page's
+  change and its sessions' newest event). `GET /api/kb/projects/{id}` adds `sessions`
+  (session views with `last_at` and `changes: [{section, heading, kind}]`, the project
+  page's sections each session changed, from the knowledge events), `settings` and the
+  default `context`. `PUT /api/kb/projects/{id}/settings` stores the defaults (cwd absolute;
+  audit `project_settings`).
+* The context mechanism. The session is told once, with its first message, in mado's
+  context note: the page id with "read it with kb_read", the folder as the prefix for
+  kb_search, the map id for kb_map, or a section (`page#section`) for Ask. Nothing of the
+  page is pasted, so the prompt stays small and the cached prefix holds (§35.5). A Claude
+  Code chat gets it in the `<context>` block beside the date; a code session as a
+  `<context>` text block in `UserMessage.Content` with the plain text as `Echo` (the
+  transcript shows only what was typed; a worker that predates `Content` simply sends the
+  text); a light chat appends it once to the session's system prompt, so every later turn
+  keeps the same prefix. Nothing is sent when the scope offers no knowledge tools. The
+  chips show above the composer until the first message and each can be removed
+  (`PATCH … {context}`).
+
+### 37.4 The explorer
+
+`views/explorer.js` with the model in `kb/tree_model.js` (`buildTree`, `visibleRows`,
+`keyMove`; checked by `kb/tree_model_test.js` in a browser like the other `_test.js`
+modules). Three columns: the tree (284 px), the centre (a folder listing, the knowledge
+home at the root, or the page view), and the page view's own rail as the right column
+(outline with read and unread marks, mini-maps of the maps the page is on). The tree shows
+folders and pages with a type glyph, unread section counts on folders and a dot on unread
+pages, and has a filter (titles and folder names; a folder hit shows its pages whole),
+a Folders/Maps switch (maps list their pages in placement order, loaded when opened), and
+keys: ↑↓ move, → open or step in, ← close or go to the parent, Enter open, `/` focuses
+the filter, ↑ at the top returns to it. Open folders, the mode and open maps are kept in
+`localStorage["mado.explorer"]`; the open page's folders open by themselves. In the
+explorer the app sidebar is an overlay at every width (the tree header's ☰). Below 800 px
+the tree is a drawer (the page's menu button opens it) and the rail a bottom sheet behind
+an Outline button. Everything is read through the offline store (§33.22): with the hub
+gone, the tree, the folder listings and the kept pages draw from IndexedDB.
+
+### 37.5 Project pages and their conversations
+
+A page of type `project` opens in the project frame: the app sidebar, the page, and the
+conversations panel (`views/project_dock.js`, 400 px): New chat (the project's defaults,
+else Claude Code when a chat worker is up, else the default light model), New code
+session (the default machine and directory, else a small form that can remember them),
+Defaults, and the sessions (running first) with kind, machine, last activity, a running
+dot and chips for the sections each changed (a chip jumps to its section). Opening one
+shows the session view itself, docked (`SessionView` with `dock`: a compact header with
+back and full-screen, no side panel; the transcript, composer, SSE and approvals are the
+same code), while the page stays in view; the open session's changed sections get a dot
+beside their heading (a `data-dock-changed` attribute). The session id is in `?s=`. Below
+800 px the panel is a full-screen sheet behind a Chats button. The session panel (`/s/…`)
+has a Project select to set or clear the primary project.
+
+Ask: each section's tool row (read toggle, bookmark, source) has "Ask". It starts a chat
+told about the page and that section; on a project page the chat belongs to the project
+and opens in the panel, elsewhere it opens at `/s/…`. There is no per-heading hover button.
+
+The sidebar groups recents by primary project when any session has one: a heading per
+project (a link to its page, a + for a new chat in it, a caret to collapse; collapsed
+groups in `localStorage["mado.side.collapsed"]`) in the order of their newest session,
+then Other.
+
+### 37.6 The home
+
+`views/home.js` at `/`: a search over page, folder and project titles (↑↓ and Enter; the
+last row starts a chat with the text as its first message), project cards (title, status,
+goal, last activity, chats, running, Open and Chat), Continue reading (the newest reading
+positions with folder, section and a read-sections bar), and the folders in short (top
+folders with their subfolders and unread counts, or their first pages). Projects come
+from `GET /api/kb/projects`; the rest from the offline-capable lists.
+
+### 37.7 Left out
+
+* Per-session section chips in the sidebar (they are in the project panel); a right-column
+  toggle on desktop; related pages in the right column (they stay at the page's end).
+* Translation of the rest of the app (§37.1) and any language beyond English and Japanese.
+* The explorer's maps mode lists pages per map but not the map's own structure.
+* Checked on a scratch hub in headless Firefox at 1440 px and at 500 px (Firefox's least
+  window width; the phone layouts start below 800 px); not on a real iPhone, and Claude
+  Code chats and code sessions only through the hub tests (the context note in
+  `UserMessage.Content`), not with the real CLI.
+
+## 38. Project data: records of a project, record tables, archive and delete (M34, decided 2026-12-03)
+
+The owner keeps one record per tracked issue and wants to drop a finished project's data
+as a whole, to save server space. Records gain an optional project, a page can show a
+live table of them, and a project can be archived to one bundle file (and restored) or
+deleted for good. §37 is navigation; §36 is used on another branch, so this is §38.
+
+### 38.0 How the data is stored (the starting point)
+
+* **One database.** Everything is in the hub's one SQLite file (`hub.db`, WAL mode, one
+  connection). Records are rows of one `records` table for every type and user (§29.3):
+  the type is a column, the fields are a JSON column validated against the type, search
+  is `records_fts`, and every change is a `record_revisions` row. There was no per-project
+  or per-type separation; a type with live records cannot be deleted, a record is deleted
+  only softly (`deleted_at`), and `Purge` exists only for location data. Hanging off a
+  record: its revisions, its FTS row, upload ids its data names (housekeeping keeps those
+  files), and page embeds that name its id.
+* **Where the space goes.** Sessions, by far: `events` (lite rows), `event_cold`
+  (compressed deltas), `event_blobs` (shared long strings) and the uploads on disk (§34.6:
+  a realistic 66.5 MB of transcripts is 30.6 MB of database). Pages are HTML with every
+  version kept (`kb_page_versions`) plus the section index and its FTS; records are a few
+  hundred bytes each. Measure with SQLite's `dbstat` virtual table on a copy:
+  `SELECT name, SUM(pgsize) FROM dbstat GROUP BY name ORDER BY 2 DESC` (the hub test logs
+  it: in the seeded test database below `events` 1.99 MB, `event_blobs` 1.56 MB,
+  `event_cold` 1.11 MB, the events' key index 0.25 MB, every knowledge and records table
+  under 0.05 MB).
+* **Deleting a session** (`DeleteSession`, one transaction) removes its events, drops one
+  reference per elided string and deletes blobs that reach zero, deletes its cold chunks,
+  `session_cwds`, line keys (its ingested files become tombstones), approvals, rules,
+  files rows (the bytes go when no row names them), plans, tool approvals and grants, demo
+  lines, and clears `resumed_by` of the session it continued; the API also deletes its
+  `session_opts` and pending notes. It leaves usage rows (budgets), audit rows, the
+  `kb_sessions` registration and the provenance events that name it, and records that
+  name it as their source (chat digests). Records' FTS is kept by triggers. The file does
+  not shrink: `auto_vacuum` was off, so freed pages stay inside it for reuse.
+
+### 38.1 Records belong to a project
+
+* `records.project TEXT NOT NULL DEFAULT ''` (also on `record_revisions`, so a move shows
+  in the history) and a partial index `(user_id, project, type) WHERE project != ''`,
+  added by `records.Migrate`. The value is the id of one of the user's pages of type
+  `project` (`Store.CheckProject`, set by the hub); ids are per `user_id`, so the pair is
+  multi-user safe as everywhere else.
+* A type may declare `project_scoped = true`: its records must have a project (an add
+  without one is refused with a message naming the field; an update cannot remove it).
+* Tools: `record_add` takes `project` and, for a project-scoped type, defaults it to the
+  session's primary project; `record_query` filters by `project`; `record_update` moves a
+  record (`""` removes it). The descriptions are constants, so the definitions stay byte
+  stable for a session (prompt caching); results carry `project`, and the compact rows of
+  a project-scoped type get a `project` column. API: `GET /api/records?project=`, `POST`
+  and `PATCH /api/records` take `project`, `V` carries it.
+* Built-in type **`issue`** (`internal/records/builtin/issue.toml`, project-scoped): number
+  (local, integer), title, status (enum planned, active, waiting, done, merged, closed;
+  §29.2: enum values may only grow, so more can be added later), theme, upstream_issue,
+  upstream_prs and local_prs (lists of text), summary, blocker, bounty (bool),
+  bounty_amount (USD), links (list), updated (date). §29 has no add-on mechanism beyond
+  built-in TOML files and per-user types, so it is a built-in. A user type created
+  earlier under a name that later becomes a built-in now shadows the built-in for that
+  user (lookup, listing, editing), so its records stay readable.
+* **Which pages belong to a project.** A project's folder is the folder its page lies in
+  (`Projects/x/x` → `Projects/x`), unless another project page lies in the same folder or
+  the page is at the top: then it is the project page's own path. A page belongs to the
+  project whose folder is the longest prefix of its path (`project_scope.go`). The record
+  tables and the archive use the same rule.
+
+### 38.2 A records table inside a page
+
+The smallest extension of the vocabulary: the existing record embed
+(`<figure><div data-record="REF">`) takes a query after `?`
+(`docs/page-vocabulary.md`, "Record tables"; `kb.ParseRecordRef`):
+`type:issue?status=active,waiting&sort=-updated&cols=number,title,status&limit=100`,
+with `project=ID` or `project=*`, `KEY=v1,v2` and `KEY!=v1,v2`. Without `project` a
+project-scoped type shows the records of the page's own project (§38.1); other types show
+every record, so older embeds keep their meaning. The checker validates the query
+(attribute rule); the older plain forms stay valid.
+
+* `GET /api/kb/pages/{id}/records` resolves a query embed to `{columns (labels), keys,
+  rows, ids, total, project, query: true, more}`: filtered and sorted in the hub, at most
+  200 rows unless `limit` says otherwise.
+* The page view renders it as a table with a text filter over the cells and sortable
+  headers (numbers numerically, empty cells last), and "n of total".
+* The reader view (models) shows at most 30 rows as a Markdown table, then
+  `（N 件中 30 件。続きは record_query type=… project=…）`, subject to the type's access label
+  as other embeds.
+* Offline: the embed results are cached with the page by the existing offline store (the
+  `records` entry of the page, §33.22), so a kept project page shows its table offline.
+
+### 38.3 The bundle
+
+* **One database, no per-project SQLite files.** Search (FTS over pages, records and
+  sessions), the access rules, provenance and links cross projects; transactions (a page
+  save, a session delete) must stay atomic; and one file is one backup. A project file
+  per project would break every cross-project query and need `ATTACH` in every reader.
+* **Format** (`archive_bundle.go`): a SQLite file, gzip-compressed as one file
+  (`<project>-<UTC time>-<id8>.madoarc`). It holds the archived rows in the hub's own
+  table layout (each table created from the hub's `CREATE TABLE` text), `event_blobs` with
+  `refs` = the references the archive holds, `file_blobs(sha256, data)` with the upload
+  bytes, and `manifest` (`format = mado-project-archive`, `version = 1`, the archive id,
+  user, project, title, path, scope, dates, the sessions, pages and record ids, uploads
+  whose bytes were already gone, and per table the row count and a hash).
+* **Hashes.** A row's canonical bytes are its columns sorted by name, each a typed value
+  (integer, real, text, blob, null), without a surrogate key (`kb_sections.rid`,
+  `kb_events.id`, `session_notes_out.id`); `kb_event_sections.event_id` is replaced by the
+  hash of its event's content. A table's hash is the sum of its rows' SHA-256 modulo
+  2^256, so it does not depend on order and can be computed in batches. The tombstone
+  also keeps the SHA-256 of the whole file.
+* **What it holds.** Scope `sessions`: the project's sessions (primary project, §37.3) with
+  their `session_opts`, events, cold chunks, shared blobs, uploads (rows and bytes),
+  approvals, rules, plans, tool approvals and grants, demo lines, cwds, pending notes and
+  knowledge scopes. Scope `all` adds the project's pages (§38.1) with versions, sections,
+  item links, refs, attachments (rows and bytes; an upload another page still uses stays
+  in the hub and is carried as a copy), read marks, positions, bookmarks, provenance
+  events of those pages with their sections, the project's settings, and its records with
+  their revisions.
+
+### 38.4 Space
+
+New databases are created with `auto_vacuum = INCREMENTAL` (set through a `VACUUM` of the
+empty file, the only way in WAL mode). After an archive the hub runs
+`PRAGMA incremental_vacuum(2000)` until the free list is empty, then
+`wal_checkpoint(TRUNCATE)`; each step is short, so it is safe while the hub runs. A
+database made before this keeps `auto_vacuum = NONE`: an archive frees pages inside the
+file (reused by new rows; `free_inside` in the answer) but the file does not shrink until
+`mado hub compact` (hub stopped: `VACUUM` with incremental mode, needs the file's size
+free once). `VACUUM INTO` was not used: it writes a copy that the running hub could not
+switch to.
+
+Measured (`TestProjectArchiveRoundTrip`: three code sessions of 1,500 realistic
+transcript lines each, a chat with an upload, two pages with an attachment and 60
+issues): the database with its WAL went from 7,757,824 to 921,704 bytes; the bundle is
+about 3.2 MB (the transcripts' images and compressed chunks do not compress again). The
+dry run's estimate (the archived rows' `length()` sums, blobs that reach zero references,
+upload bytes) said 4.3 MB: it leaves out index entries and page slack, so it is a lower
+bound. On the scratch hub (small chats) 1.18 MB became 1.02 MB.
+
+### 38.5 Archive, restore, delete
+
+* **Dry run** `GET /api/kb/projects/{id}/archive?scope=all|sessions` → the sessions, pages,
+  record and upload counts, rows per table, estimated bytes, the database size now, the
+  date span, running sessions (they block it) and outside references: links from pages
+  that stay to archived pages, and maps that place an item an archived page describes.
+* **Archive** `POST …/archive {scope}` (`Archiver.Archive`): refused while a session is
+  running (a code session not exited or detached, a chat turn running). Under the store's
+  `bg` lock (the storage pass and the cold compactor wait), the rows are hashed, the bundle
+  is written beside its final name, compressed, synced, decompressed again and every
+  table verified against the manifest and against the hub's hashes, then renamed into
+  place. Only then one transaction hashes the rows again (a change since refuses: nothing
+  is removed and the message says to try again), deletes them (children first, sessions
+  through `DeleteSession`'s own steps), writes the tombstone and `archived_refs`, and
+  commits; upload bytes no row names are removed after the commit, then the space is
+  reclaimed. A crash before the commit leaves the hub as it was and a complete bundle with
+  no tombstone (restorable by file); a crash after it leaves at most spare upload bytes.
+* **Tombstone** `project_archives(id, user_id, project, title, path, scope, state archived|
+  restored|deleted, created_at, first_at, last_at, counts, bundle (a name in the archive
+  directory), size, sha256, freed, restored_at)` and `archived_refs(user_id, kind
+  page|session, ref, archive_id, title, path)`. The bundle is looked up by name in
+  `[archive] dir` (default `archive/` beside the database), so the directory can move;
+  a missing file shows "Bundle not found" and Restore is disabled.
+* **Records' ids** are kept. A new record would take `MAX(id)+1`, which could be an
+  archived id; when the archive holds the largest id, a high-water row (`user_id ''`,
+  type `''`, deleted) keeps it taken, and the restore removes it.
+* **Restore** `POST /api/kb/archives/{id}/restore` (or `mado hub project restore --file`):
+  checks the file's SHA-256 against the tombstone, decompresses it, checks format,
+  version and owner, verifies every table, writes the upload bytes, then in one
+  transaction refuses when a session id, a page id or path, a record id or the project's
+  settings exist again (409 with the list, e.g. "the path Projects/x/Notes is taken by page
+  y"), inserts the rows with their ids (fresh surrogate keys, provenance sections remapped),
+  adds the blob references, and marks the tombstone restored. A restored archive restores
+  again as a no-op. A table the bundle names that the hub lacks, or a column, refuses it.
+* **Delete for good** `POST …/delete {confirm: <title>, bundle}`: scope `all`, the typed
+  title must match; with `bundle` a bundle is written and verified first (restorable by
+  file, not listed), without it the rows just go. The tombstone stays as `deleted` (title,
+  dates, counts) and nothing points at it.
+* **Outside references.** Links from pages that stay are not rewritten: a link to an
+  archived page opens a notice "archived with the project … on …" (`GET
+  /api/kb/archived/page/{id}`) instead of "not found"; a map node whose page was archived
+  shows as having no page until the restore (the item and its placements are shared, so
+  they stay). The dry run lists both before anything happens. Provenance events of pages
+  that stay may name archived sessions; `archived_refs` resolves them.
+* **UI.** The project panel has "Archive or delete": the scope (Everything, Chats only),
+  the dry run, Archive, and Delete for good behind the typed title with "Write a bundle
+  first". The home lists Archived (title, archive date, span, counts, bundle size, Restore)
+  and its search finds archived projects by title. After an archive or a restore the
+  offline store's page lists are dropped so the views read them fresh.
+* **Model access.** None: these are owner actions in the browser and the CLI, never tools.
+  Audit rows `project_archive`, `project_restore`, `project_delete`.
+
+### 38.6 CLI
+
+`mado hub project list|plan|archive|restore|delete … --user <sub> [--config hub.toml]`
+(`--scope all|sessions`, `restore <archive-id> | --file <bundle>`, `delete --confirm
+<title> [--bundle]`, `list --all`) and `mado hub compact`. They open the database
+directly like the other hub subcommands; the CLI cannot see a chat turn in progress, so
+use it on an idle project or with the hub stopped.
+
+### 38.7 Not archived
+
+Usage rows (budgets and the usage page count them), audit rows, `kb_sessions`
+registrations, vault releases, inbox digests, chat digests (records without a project),
+items, maps and placements (shared across projects), provider rules naming a page, import
+bookkeeping (`kbimport_*`), and the ingest bookkeeping of external sessions: their files
+stay tombstones as on a delete (§34.7), so a restored external session does not continue
+from its file; later lines start a new session.
+
+### 38.8 Left out and not verified
+
+* No per-record or per-type purge beyond the project's; no partial restore; no merge of
+  a conflicting restore; no scheduled archiving.
+* The hashing, the final check and the delete take the database's single connection in
+  short batches and one transaction; the whole archive request of the seeded test (7.8 MB)
+  took 0.15 s. A multi-GB project was not measured.
+* Not run against a database in `auto_vacuum = NONE` at production size; `mado hub
+  compact` was run only on a test database.
+* Checked with the hub tests, the CLI test and headless Firefox on a scratch hub at 1440
+  px; not on a phone.
+
+## 39. Work items, attempts and the basis of statements (M35, decided 2026-12-04)
+
+The owner works on projects through many short sessions. Their state lives in records the
+sessions read and update, not in chats; a session is disposable. And what the knowledge
+base says carries its basis, so a later session can tell a measurement from a belief and a
+correction never erases what was believed. The design follows the premise at the top:
+facts stamped by the system, few rules, no thresholds. §36 is used on another branch, §37
+and §38 are here, so this is §39. The approved mock-ups are `work-items.html` and
+`basis.html` (variant 2, section level) in `mado-map-mockups`.
+
+### 39.0 The guide file
+
+Every text a model reads about this (tool descriptions, the one sentence on records, the
+attempt note, the brief template, the hint after a patch, the draft prompt) was in
+`internal/hub/guide.go`; since 2026-12-04 it is in `internal/prompts` (`work.go`,
+`digests.go`) with every other model-facing text, each rule with its reason. The sentence
+on records:
+
+> Records are notes from earlier sessions, each with its basis and the date it was last
+> checked. Code and fresh measurements outrank them. If they disagree, trust the code or
+> measurement, write a correction with a link to your evidence, and do not edit the record
+> silently.
+
+It goes with the context note of §37.3 (once, with the first message, turn-scoped) and in
+`guide topic=workflow` (until 2026-12-07 in `kb_correct`'s description); `guide topic=basis`
+has the vocabulary.
+
+### 39.1 Decisions
+
+* **One generic `work` type, `issue` as its alias** (`internal/records/builtin/work.toml`).
+  kind (issue, task, investigation, design; all treated alike), number, title, status (the
+  `issue` values: planned, active, waiting, done, merged, closed), summary, next_step,
+  blocker, links, updated, adopted (the adopted attempt), and the issue kind's optional
+  fields (theme, upstream_issue, upstream_prs, local_prs, bounty, bounty_amount).
+  Project-scoped. Two parallel types would split every list and table; one type with a
+  kind keeps them one.
+* **An attempt is a record** (`attempt.toml`, project-scoped, `managed`): item, session_id,
+  session_kind, approach, status (ongoing, adopted, dropped, inconclusive), brief (the exact
+  text the session was given), and the summary as fields: goal, outcome, verified
+  (statement and evidence each), inferred, changed (old, new, evidence, correction id),
+  dead_ends, next_step, artifacts; summary_by (session, hub, person), summary_at, model,
+  machine, cwd, started_by, decision_note. The record's time is the start; its
+  `source_session_id` is the working session, so the transcript stays linked and is never
+  replaced by the summary.
+* **Managed types.** A built-in may say `managed = true`: the generic record tools refuse to
+  add, change or delete its records; a session writes its own attempt with `record_write
+  type=attempt` (§39.3); the person's API and the hub write them. User types cannot be
+  managed.
+* **Corrections keep history; a plain patch is accepted.** A `page_write op=patch` that
+  changes an Observed section saves (page versions keep the old text, §33.3) and its result
+  points at `op=correct` for an overturned statement. Refusing would block wording fixes, and a
+  correction recorded from a diff cannot tell a typo from an overturned fact; the explicit
+  correction is the one that raises review flags.
+* **What the system knows is not page text.** The section's label and the facts the writer
+  knows (date of the observation, commit, environment, dependencies) are attributes; who
+  wrote it when (provenance, §33.8), re-verifications, corrections and flags are tables.
+
+### 39.2 `issue` → `work`
+
+`records.Migrate` moves records stored as `issue` to `work` with `kind: issue` and a
+revision by `job`, so the history shows the move; it runs again harmlessly. A user who has a
+type of their own named `issue` or `work` keeps their records as they are. The name `issue`
+stays an alias (`records.AliasOf`): `Store.Type` returns `work`, an add sets `kind: issue`
+unless given, a query or an embed of `type:issue` reads the work items of kind issue (and
+any record still stored under the name), and no new user type may take the name. Existing
+`type:issue?…` tables keep working.
+
+### 39.3 Tools (the hub tools, §35.1)
+
+Since 2026-12-07 work items and attempts go through the general tools (the earlier
+`work_*`, `attempt_update`, `session_start` and `session_status` are alias names, §35.2).
+Under the access labels of the two types; not with scope none or unrecorded, not in a
+restricted scope that leaves out `work`. `guide topic=work` describes them.
+
+| call | does |
+|---|---|
+| `record_query type=work {project?, where?, q?, limit?}` | the items (default: the session's primary project; `*` all), one line each: `record:N [kind] title \| status`, next step, blocker, due, attempts (n, ongoing), updated; `where` filters fields (`{"kind": "task", "status": ["planned","active"]}`) |
+| `read record:N` | an item with its attempts in time order, summaries only; for an attempt's id, that attempt in full with its brief |
+| `record_write op=add\|update type=work` | create (project defaults to the session's; `""` = the inbox) or change an item; the hub stamps `updated` and the session |
+| `record_write type=attempt` | the session's own attempt, found by the session: summary fields only (`data`); status only ongoing or inconclusive; `item` + `approach` opens one for a session that has none; an id of another session's attempt is refused; the hub stamps summary_by, summary_at and the model |
+| `propose kind=session` | asks the owner to start a session on an item (§39.4) |
+| `read session:ID` | a session's state and its attempt summary, not its transcript (the concierge's read of a session it started shows its own view, and `session:` lists them) |
+
+`page_write op=verify` and `op=correct` are the basis tools (§39.7).
+
+### 39.4 Starting a session from a session
+
+`propose {kind: "session", session_kind: chat|code, item, approach, brief, machine?, cwd?,
+profile?, model?}` (until 2026-12-07 `session_start` with `kind`).
+Machine and directory default to the project's settings (§37.3), a chat's backend, profile
+and model too. The result is always an approval card (§31): kind, item, approach,
+machine and directory (or backend), profile, model, and the full brief as its text (at
+most 4000 bytes, so the card shows it whole). The request has no grant key, so no grant,
+rule or `auto_allow_all` covers it (tested). The card has Approve, Edit and Reject: Edit
+opens the brief, machine and directory, and `POST /api/approvals/{id} {"decision":"approve",
+"edit":{…}}` replaces the request's continuation and card before it runs (a handler that
+implements `Edit`; audit `approval_edit`). On approval the hub creates the session with
+the item's project as its primary project, the attempt record (status ongoing, the brief,
+machine, cwd, model, started_by), adds the attempt to the context note ("This session is
+attempt N on item M …; before you stop, write your summary with attempt_update …"), and
+sends the brief as the first message the way a typed message goes (`sendText`: the context
+note of §37.3 included). The caller gets `session_id` and `attempt_id` only, in the outcome
+note. There is no waiting, no orchestration and no fan-out helper. `[work] starts_per_day`
+(default 5) caps the requests one session makes per day in the owner's zone (rejected and
+expired ones do not count; old `session_start` rows count too); over it the tool refuses
+and says so. Audit
+`work_session_start`.
+
+### 39.5 The hub's draft
+
+When an ongoing attempt has no summary (`summary_by` unset) and its session stopped (exited
+or detached, or quiet for `[records.digest] idle` and not running), the digester (§29.10)
+drafts one with its model from the transcript (`render.Blocks`, no tool payloads, secrets
+redacted), never from an earlier summary: `attemptDraftPrompt` asks for goal, outcome,
+verified (with the transcript's evidence), inferred, dead_ends, next_step; a verified entry
+without evidence moves to inferred. The record gets `summary_by: hub` ("Drafted by the
+hub"); a session's or a person's summary is never replaced. The owner pays (usage kind
+`chat_digest`), the budget is checked, a failure waits 10 minutes. Without
+`[records.digest] model` there are no drafts.
+
+### 39.6 API and UI
+
+```
+GET  /api/kb/projects/{id}/work      {items: [V + attempts, ongoing]}
+GET  /api/work/{id}                  {item: V, attempts: [V], sessions: {id: {title, state, kind, machine}}}
+GET  /api/work/{id}/brief            {brief, machine, cwd, chat_backend, chat_profile, chat_model}
+POST /api/work/{id}/start            {kind, approach, brief, machine?, cwd?, …} → 201 {session_id, attempt_id}
+POST /api/attempts/{id}/decide       {decision: adopt|drop|reopen, note?} → V  (adopt sets the item's adopted)
+```
+
+Items and summaries are edited through `PATCH /api/records/{id}` as the person's revisions
+(the editor sets `summary_by: person`). The owner's own start from the form runs at once:
+they are the one who would approve it. Audit `attempt_adopt|drop|reopen`.
+
+`views/work.js`: on a project page the Work block follows the summary: kind chips, a status
+filter (Not done, All, each), sortable headers (ID, Title, Kind, Status, Next step ·
+Blocker, Attempts with a dot for ongoing ones, Updated), "+ Work item". A row opens the
+item's side sheet (rendered on the body, beside the conversations panel): its fields, Start
+session, Edit item, Ask about this item, the compare table when two or more attempts are
+ongoing (approach, outcome, verified, next step, Adopt and Drop per column), and the
+attempts in time order with their fields, "Open session", the brief, the marker (Summary by
+the session, Drafted by the hub, Edited by you), Edit, Adopt, Drop or Reopen. The Start
+session form prefills the brief from the item and earlier attempts with the template, and
+"Use a new git worktree and branch for this attempt." as an editable note sent with the
+prompt; nothing about worktrees is automated. The `session_start` card has Edit and, once
+done, a chip linking the session it started. Strings are in `locales/*_work.js`.
+
+### 39.7 The basis of statements
+
+* **Vocabulary** (`docs/page-vocabulary.md`, "Basis of statements"): `data-basis` =
+  settled | observed | hypothesis on a section or the article (the page's default);
+  `data-observed` (a date), `data-commit`, `data-env`, `data-depends` (space-separated) on
+  an observed section. The checker validates them (code `basis`). A section's label is its
+  own, else its parent section's, the article's, then the nearest folder default
+  (`kb_folder_basis`, set in the folder listing; e.g. textbooks settled, projects observed).
+* **Facts the system stamps.** The observed date is the attribute, else the date the
+  section was last written; the session is the one that wrote it (provenance). No count,
+  no expiry, no colour by age.
+* **Re-verification**: `page_write {op: verify, page, section, evidence}` or `POST
+  /api/kb/pages/{id}/sections/{sid}/verify` stamps the time, the session (or the person)
+  and the evidence (`kb_verifications`). `last_verified` is the newest, apart from the
+  edit time.
+* **Correction**: `page_write {op: correct, page, section, was, now, evidence, html?,
+  version?}` replaces the section as `op=patch` would (when html is given) and records `kb_corrections` (was,
+  now, evidence, session, actor, the section's version, time); the person's form posts to
+  `…/corrections`. Every section of another page whose HTML links `page:ID#section` gets
+  a `kb_basis_flags` row (open). The session's attempt, when it has one, gets the change in
+  its `changed` list with the correction id. Only explicit corrections raise flags.
+* **Review**: `GET /api/kb/review[?project=&state=all]` lists the flags with the
+  correction; `POST /api/kb/review {page, section, correction, state: holds|open}` ("Still
+  holds"). `GET /api/kb/projects/{id}/corrections` lists a project's corrections.
+  `GET /api/kb/pages/{id}/basis` gives a page's labels, facts, re-verifications,
+  corrections and flags for the page view.
+* **Reader view** (`read page:…`, the person's Model's view): `ReaderOptions.Tags` appends
+  `[page default observed]` to the title and per section `[settled]`, `[hypothesis]`,
+  `[observed 2026-11-20 9f3c2e1 P300; re-verified 2026-11-28; depends sfpu_add.h]`,
+  `[corrected 2026-11-20: was "…"]`, `[basis changed: cites fpu#rounding, corrected
+  2026-12-03 (was "…")]`.
+* **UI** (`kb/page_basis.js`): the label chip and the ⚑ basis-changed chip by the heading;
+  under it the facts line (Re-verified and Correct on hover), the Corrected strip (Was, Now,
+  Evidence, session; earlier corrections behind History) and the flag with Open, Still
+  holds and Ask a chat to fix; the rail has Corrections (the project's) and Review.
+* **Tables** go with a page's delete and a project's archive (§38.3); folder defaults are
+  the user's and stay.
+
+### 39.8 Dates in prompts
+
+| session kind | how it learns today's date |
+|---|---|
+| code session | Claude Code's own system prompt (the hub adds nothing) |
+| Claude Code chat | `chat.DateLine` in the `<context>` block of a message when the owner's date changed (§35.5), turn-scoped |
+| light chat, concierge | `prompts.DateLine` in a `<context>` block before the first user message of each of the owner's days (the runner stores it on the user event as `mado_context` with `mado_date`, replays it with that message and never shows it), so the system prompt is the same bytes across midnight; `prompts.ContextNote` in the system prompt says what the block is |
+| chat digest | the day and zone in the user message (§29.10) |
+| inbox digest | "Today is …" in its prompt (§23) |
+| attempt draft | "Today is YYYY-MM-DD (Mon) (zone)" in the user message |
+| a started session's brief | none added: the started session is a code session or a chat, which have their own |
+
+Stored dates are absolute (`updated` and observed dates `YYYY-MM-DD`, times in ms or RFC
+3339); the day is taken in the owner's zone (`[records] timezone` or their setting).
+
+### 39.9 Archive and restore
+
+Work items and attempts are records of the project, so §38.3 carries them. The basis tables
+are added to the page tables of scope `all`; a restore brings corrections back with their
+ids, so flags and attempts' `changed` entries still point at them. Tested by
+`TestArchiveKeepsWorkAndCorrections`.
+
+### 39.10 Left out
+
+* **"The file changed in N commits since"**: a worker has file and git actions for the
+  concierge (§20) but no `git log` or command execution the hub could call; adding one is a
+  new frame and a worker change, not small, so the line is not built. The design when it is:
+  a worker frame `git_count {repo, since_commit, paths}` answering the number, shown as a
+  neutral fact beside `depends`.
+* **Stage 3 orchestration**: waiting for sessions, fan-out of parallel attempts, automatic
+  adopt. A smarter model does these with the tools above; a mechanism would fix today's
+  workflow in place.
+* **Time-based re-checks, counts of verifications, colours by age**: the date of the last
+  check is a fact the model weighs; a threshold would be a rule that ages badly.
+* **Recording corrections from a diff**: see §39.1.
+
+### 39.11 Checked (M35 notes, 2026-12-04)
+
+Tests: the migration and the alias (`internal/records/work_test.go`), managed attempts,
+a session writing only its own attempt, `session_start` always asking (with a grant and
+`auto_allow_all`), the edit before approval, the cap, the first message and the caller's
+ids, byte-stable definitions across sessions and a project change, the hub draft from the
+transcript, the API, the correction with history, flags, review and reader tags, and the
+archive round trip (`internal/hub/m39_test.go`). End to end on a scratch hub with a fake
+Messages API (tools in `mado-scratch/tools`: `start.sh`, `seed.py`, `flow.py`,
+`modcheck.py`): the main-line chat read an item and called `session_start`, the card was
+edited and approved in the browser, the started chat read the page, corrected a section
+and wrote its attempt summary, the main line read it with `session_status`; the citing
+pages were flagged and showed in Review. Headless Firefox at 1440 px and 500 px; not on a
+phone, not with the real CLI.
+
+### 39.12 One notion of task (2026-12-07)
+
+The inbox's tasks and the digest's proposed tasks were rows of `inbox_tasks`, a second
+notion of task next to the work items. They are work items of kind `task` now:
+
+* `work` is `project_optional`: an item may have no project (`Query.NoProject` lists them);
+  those are the inbox's. Defaults still take the session's or the page's project, so
+  `type:work` tables in project pages are unchanged. The status `proposed` is added (enums
+  only grow) for a task the owner has not accepted; `due` is a new date field.
+* The inbox digest's `propose_task` (name and definition unchanged, for old workers)
+  stores a work item: kind task, status proposed, the items as links `inbox:N`, source
+  `inbox_digest:<id>`, editor job.
+* At start the hub copies every `inbox_tasks` row without a work item (`source_ref
+  inbox_task:<id>`) to one, with a revision by `job`: proposed → proposed, open → planned,
+  done → done, dismissed → closed, body → summary, due, items → links. It copies nothing
+  twice; the rows stay as they were (nothing is deleted).
+* The inbox's Tasks tab is the Work view of the items without a project
+  (`GET /api/inbox/work`), with the status filter "Not done" including proposed; the old
+  task list and its accept and dismiss buttons are gone (the item sheet edits the status).
+  `GET/POST/PATCH /api/inbox/tasks` still answer for the old rows.
+* The chat digest's `tasks` stay strings in the digest (§29.10).
+* **Node status and work items.** `map_write op=status` sets a project map node's
+  verification or progress (§33.17): a fact about a concept on the map, shown on the map.
+  A work item is a unit of work with its own state and attempts; a node may be what an
+  item works on, but neither writes the other.
+
+## 40. Theme and the Files tab (decided 2026-12-07)
+
+### 40.1 Theme
+
+Colours only, modelled on Obsidian's default theme; fonts, sizes and the map's hue formulas
+are unchanged. The light page is pure white. The tokens are on `:root` (light) and
+`:root[data-theme="dark"]` in `app.css`; `kb/map.css`, `kb/page.css` and `kb/nav.css` key
+their dark values on the same attribute. Two tokens are new: `--faint` for line numbers and
+idle dots (2.3:1 on white, never for text that must be read) and `--selection` for
+`::selection`. The accent is violet, so the code-session kind and credentials (`--cred`)
+moved to blue, where they do not read as links. `--ok` and `--warn` are darker than the
+reference so the Running and Waiting chips reach 4.5:1 on their tints.
+
+`TestThemeContrast` reads `app.css` and requires 4.5:1 for every text token on every
+background and for the accent on the page, in both themes.
+
+**The setting.** Light, Dark or System (the default), on the Settings page next to the
+language. It is stored with the user (`users.theme`, `PATCH /api/me {theme}`, returned by
+`GET /api/me`) and mirrored in `localStorage` (`mado.theme`); the SPA copies the user's
+value to the device at start. `theme_boot.js` is a classic script in the `<head>` of the
+shell (also the offline shell, the same document) and the login page: it runs before the
+body is parsed, so the first paint has the right colours, and it sets `data-theme` on
+`<html>` to the resolved `light` or `dark`, follows the system while the setting is System,
+updates the `theme-color` meta and fires `mado-theme` on `window`. The CSS keys only on the
+attribute; a media-query copy of the dark tokens would serve only a browser that runs no
+script, where the SPA does not run either. Widget frames get the theme as CSS variables
+from their parent (§33.18) and are sent new ones on `mado-theme`; the location map reads
+the attribute. The manifest's colours are the light page's (a manifest cannot follow a
+setting).
+
+Colours left as literals on purpose: the search highlight (`mark`, yellow), the page-type
+glyphs in `kb/nav.css` (a fixed palette, dimmed in dark), the scrims behind drawers and
+dialogs (black at 30-35 %), the QR code's white ground, shadows, the movement colours of
+the location map (`locutil.js`) and the warning and refuted tones of the maps (OKLCH,
+§33.15).
+
+### 40.2 The Files tab of a code session
+
+A session with a machine (code sessions and digest jobs) gets two tabs under its title,
+Transcript and Files. Files shows the working directory as a tree on the left and the file
+viewer on the right; below 900 px one of them at a time (a file opens full width, "‹ Files"
+returns). Chats keep their attachments as they are. This is a person's UI: the model gets
+no new tool.
+
+**Tree.** Folders load when opened (`fs_list`, one directory per request), directories
+first, then names case-insensitively. `.git`, `node_modules`, `build`, `dist`, `target`,
+`out`, `vendor`, `__pycache__`, virtualenvs and caches are greyed with "ignored" and closed
+like every folder, still openable. A link shows with "→"; one that resolves outside the
+allowed directories (or not at all) says "outside" and cannot be opened. The filter matches
+the names already loaded, with their folders. A breadcrumb names the selected entry; arrows
+move, Right opens, Left closes or goes up, Enter opens. A path link in the transcript opens
+the Files tab with that file and opens its folders when it lies below the cwd. The viewer
+is §27's (Markdown rendered, text with line numbers in `--faint`, anything else a download)
+with Download and Copy path. "Changed in this session" marks are not built: the hub keeps
+tool calls only as raw stored events, and deriving written paths from them is not cheap.
+
+**Uploads.** An Upload button on the root and on each folder (always visible on a phone),
+and files dropped on a folder (highlighted while dragged over). Each upload shows a
+progress row; a refusal stays as a row until dismissed: the name exists, too large,
+outside the working directory, a folder was dropped, or the worker is too old (the tab
+then lists but offers no upload). The folder is listed again after an upload. Dropping a
+file on a code session's composer puts it into `.mado/inbox/` below the cwd and inserts
+`.mado/inbox/<name>` into the message.
+
+Owner's decisions: writes only below the session's cwd; an existing name is refused (no
+overwrite, rename or backup); one size cap, refusals above it; single-file downloads only.
+
+**Frames.** Capabilities `fs_list`, `fs_write` and `fs_range` in the hello; without them
+the hub answers 503 "too old", as the viewer does.
+
+* `fs_list {request_id, session_id, path, cwd}` → `FSListing {path, entries[{name, kind
+  dir|file|link|other, size, modified, target dir|file}], truncated}`. The scope is
+  `fs_read`'s (§27.2: roots, cwd, home, lexical check and again after `EvalSymlinks`, no
+  `.git/objects`); entries come from `ReadDir`, so links are not followed, and a link's
+  target is reported only when it resolves inside that scope. At most 2000 entries
+  (`proto.FSListMax`), then `truncated`.
+* `fs_write {request_id, upload, session_id, off, data, last, abort}`; the first piece
+  (`off` 0) also carries `cwd`, `dir` (absolute or relative to the cwd) or `inbox`, and
+  `name`. The worker refuses a session without a cwd and a name that is empty, `.` or
+  `..`, holds `/`, `\` or a control character, or exceeds 255 bytes. It opens the cwd as
+  an `os.Root`, resolves the folder and the cwd with `EvalSymlinks` and requires the
+  folder inside the cwd, then creates the file through the root with
+  `O_CREATE|O_EXCL|O_NOFOLLOW` and mode 0644: an existing file, folder or symlink (even
+  a dangling one) fails atomically with `exists`, and the root refuses any way out by a
+  symlink or `..`, also one made between the check and the open. Only `.mado` and
+  `.mado/inbox` are created, one level at a time through the root. Pieces must arrive in
+  order; a gap, an abort, an error or two minutes without a piece close the file and
+  remove it. The last piece's answer is `{path, size}`.
+* `fs_read` gains `offset` and `chunk`: a worker with `fs_range` returns that piece and
+  the whole file's size and time; the hub streams the pieces to the browser and ends the
+  response early (a failed download) if the size, time or path changes on the way.
+
+**How the bytes travel.** One WebSocket per worker carries the live session traffic too
+(§34.3). Uploads and ranged downloads go in pieces of 256 KiB (`proto.FSChunk`), each
+answered before the next is sent, so a live frame waits for at most one piece: about 3.5 s
+on the 100 KB/s link of §34.3, against minutes for a whole file in one frame, which would
+also exceed the worker's 16 MiB read limit and the writers' 15 s and 30 s write timeouts.
+The worker sends download pieces on the bulk path (`sendBulk`), so a waiting live frame
+goes first; the hub writes upload pieces under the worker connection's lock, between
+which live frames are written. The cap is 32 MiB for an upload (`proto.FSUploadMax`; the
+hub reads the body into memory and refuses a larger `Content-Length` before reading) and
+stays 16 MiB for a download.
+
+**API.** Owner only (404 otherwise), sessions with a machine (400 for a chat).
+
+* `GET /api/sessions/{id}/files/list?path=<p>` → `{path, entries, truncated, cwd,
+  upload_max, writable}`.
+* `POST /api/sessions/{id}/files/upload?dir=<p>&name=<n>` (or `?inbox=1&name=<n>`) with the
+  file as the body → 201 `{path, rel, size}`; 409 when the name exists, 413 above the cap,
+  403 outside the cwd, 404 for a missing folder or cwd.
+
+Audit rows: `file_upload` with `<session id> <path> <size> sha256:<hex>` (the hub hashes
+the bytes it relayed), `file_download` and `file_view` as in §27.3. Refusals write none.
+
+**Tests.** `internal/worker/fsfiles_test.go` on a real file system: traversal in the folder
+and the name, separators and control characters, an absolute folder outside, `~`, a
+symlinked parent leading out, a symlink (and a dangling one) at the name, an existing file
+and folder, a missing folder and cwd, no cwd, the size cap, a gap and an abort (partial
+file removed), 16 concurrent uploads of one name (exactly one wins), the inbox through a
+`.mado` symlink that leads out, a listing with a symlink loop and a self link, listings
+outside the scope, and the entry cap. `files_e2e_test.go` runs list, upload, refusal,
+inbox and a ranged download through the real hub and daemon. `internal/hub/m40_files_test.go`
+covers another user's session, a chat session, an old worker, the size cap before any
+frame, the pieces, the inbox reply and the audit rows.

@@ -1,12 +1,12 @@
 // Right panel (DESIGN §17.5). Code: machine, cwd, profile, model, permission mode,
 // the Models panel and pending approvals. Chat: model, tokens and cost this session
 // and this month, attachments. Session actions for both.
-import { html, useState, useEffect } from "../lib.js";
-import { get } from "../api.js";
+import { html } from "../lib.js";
 import { fmtTokens, fmtMoney, fmtBytes, shortModel, baseState, modeOptionLabel, fmtClock } from "../util.js";
-import { ApprovalCard, questionsOf, Markdown } from "./transcript.js";
+import { ApprovalCard, questionsOf } from "./transcript.js";
 import { ExternalPanel, isExternal } from "./sessionrecord.js";
 import { ScopeSection } from "./scope.js";
+import { ProjectSection } from "./projectpick.js";
 
 function Row({ k, children }) {
   return html`<div class="kv"><span class="k">${k}</span><span class="v">${children}</span></div>`;
@@ -154,9 +154,8 @@ function GrantsPanel({ grants, onRevoke }) {
   </section>`;
 }
 
-export function Panel({ s, detail, digest, models, pending, actions, onDecided, onClose, noise, currency, file, restart, grants, onRevoke, records, onScope }) {
+export function Panel({ s, detail, digest, models, pending, actions, onDecided, onClose, noise, currency, restart, grants, onRevoke, records, onScope }) {
   if (!s) return html`<aside class="panel"></aside>`;
-  if (file && file.path) return html`<${FilePanel} s=${s} file=${file} />`;
   if (isExternal(s)) { // recorded from a terminal (DESIGN §34.11)
     return html`<${ExternalPanel} s=${s} detail=${detail} digest=${digest} DigestPanel=${DigestPanel} actions=${actions} onClose=${onClose} noise=${noise} />`;
   }
@@ -206,6 +205,7 @@ export function Panel({ s, detail, digest, models, pending, actions, onDecided, 
             <${Row} k="tools">${tools}<//>
             ${s.system && html`<details class="more"><summary>system prompt</summary><pre>${s.system}</pre></details>`}`}
     </section>
+    ${!s.concierge && s.kind !== "digest" && html`<${ProjectSection} s=${s} onSaved=${(/** @type {any} */ v) => onScope && onScope(v)} />`}
     ${s.concierge && html`<section>
       <h3>Started sessions</h3>
       ${!(detail && detail.spawned && detail.spawned.length) ? html`<div class="muted">none yet</div>`
@@ -250,66 +250,5 @@ export function Panel({ s, detail, digest, models, pending, actions, onDecided, 
       <button type="button" class="deny" disabled=${!canDelete} onClick=${actions.remove}
         title=${canDelete ? "Delete the session, its events and files" : "Stop the session first"}>Delete</button>
     </section>
-  </aside>`;
-}
-
-/**
- * A path linked inside a Markdown file: absolute and "~" paths as they are, a relative
- * one next to the file (as a Markdown link would be), "." and ".." folded.
- */
-export function besideFile(/** @type {string} */ file, /** @type {string} */ p) {
-  if (p.startsWith("/") || p.startsWith("~")) return p;
-  const out = file.split("/").slice(0, -1);
-  for (const seg of p.split("/")) {
-    if (seg === "" || seg === ".") continue;
-    if (seg === "..") { if (out.length > 1) out.pop(); } else out.push(seg);
-  }
-  return out.join("/") || "/";
-}
-
-/**
- * The file viewer (DESIGN §27.3): the right panel in "File" mode. file.path is the path
- * as written in the transcript; file.back returns to the previous file or the normal
- * panel, file.close to the normal panel, file.open opens a path linked in a Markdown file.
- * @param {{s:any, file:{path:string, depth:number, back:()=>void, close:()=>void, open:(p:string)=>void}}} p
- */
-function FilePanel({ s, file }) {
-  const [st, setSt] = useState(/** @type {{loading:boolean, data?:any, err?:any}} */ ({ loading: true }));
-  useEffect(() => {
-    let live = true;
-    setSt({ loading: true });
-    get(`/api/sessions/${encodeURIComponent(s.id)}/file?path=${encodeURIComponent(file.path)}`).then(
-      (data) => { if (live) setSt({ loading: false, data }); },
-      (err) => { if (live) setSt({ loading: false, err }); });
-    return () => { live = false; };
-  }, [s.id, file.path]);
-  const dl = `/api/sessions/${encodeURIComponent(s.id)}/file/download?path=${encodeURIComponent(file.path)}`;
-  const d = st.data;
-  const relative = !file.path.startsWith("/") && !file.path.startsWith("~");
-  const download = html`<a class="button secondary" href=${dl} download>Download</a>`;
-  let body;
-  if (st.loading) body = html`<div class="muted">Loading…</div>`;
-  else if (st.err && st.err.status === 413) {
-    body = html`<div class="notice">${st.err.message}<div class="file-dl">${download}</div></div>`;
-  } else if (st.err) body = html`<div class="notice bad">${st.err.message}</div>`;
-  else if (d.kind === "markdown") body = html`<${Markdown} html=${d.html} onPath=${(p) => file.open(besideFile(d.path, p))} />`;
-  else if (d.kind === "text") body = html`<pre class="file-text">${d.text}</pre>`;
-  else body = html`<div class="notice">Not a text file${d.mime ? ` (${d.mime})` : ""}; it can only be downloaded.
-    <div class="file-dl">${download}</div></div>`;
-  return html`<aside class="panel file-panel" aria-label="file viewer">
-    <div class="file-head">
-      <div class="file-bar">
-        <button type="button" class="secondary" onClick=${file.back}
-          title=${file.depth > 1 ? "The previous file" : "Back to the session details"}>Back</button>
-        <strong>File</strong>
-        <span class="spacer"></span>
-        ${!st.err && html`<a href=${dl} download>Download</a>`}
-        <button type="button" class="icon-btn" aria-label="close the file" onClick=${file.close}>×</button>
-      </div>
-      <div class="file-path"><code>${d ? d.path : file.path}</code></div>
-      ${d && html`<div class="muted small">${fmtBytes(d.size)}${d.modified ? ` · modified ${new Date(d.modified).toLocaleString()}` : ""}</div>`}
-      ${relative && html`<div class="muted small">"${file.path}" is resolved on ${s.machine} relative to <code>${s.cwd}</code></div>`}
-    </div>
-    <div class="file-body" key=${file.path}>${body}</div>
   </aside>`;
 }

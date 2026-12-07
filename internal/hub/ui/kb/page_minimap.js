@@ -4,6 +4,7 @@
 import { html } from "../lib.js";
 import { hueClass, itemLabel, contextLabel } from "./page_util.js";
 import { mapHref } from "./pages_api.js";
+import { t } from "../i18n.js";
 
 // Pixels per width unit and per row, as the layouter's own metrics count them.
 const UNIT = 7, ROW = 22;
@@ -51,7 +52,7 @@ export function MiniMap({ view, ctx, item, others, items }) {
   const hues = (view.map && view.map.hues) || {};
   const label = (/** @type {string} */ id) => ((view.items || {})[id] || {}).ja || itemLabel(items, id);
   const placed = (view.placements || []).filter((/** @type {any} */ p) => p.row != null && p.col != null);
-  if (!placed.length) return html`<div class="pg-mini-empty muted">この地図はまだ配置されていない</div>`;
+  if (!placed.length) return html`<div class="pg-mini-empty muted">${t("kb.mini.empty")}</div>`;
   const by = new Map(placed.map((/** @type {any} */ p) => [p.item_id, p]));
   /** @type {Record<string, {x: number, y: number, w: number, h: number, depth: number, region: string, parent: string}>} */
   const box = {};
@@ -82,14 +83,14 @@ export function MiniMap({ view, ctx, item, others, items }) {
   const title = (view.map && (view.map.title_ja || view.map.id)) || "";
   return html`<div class="pg-mini-map">
     <div class="pg-mini-name">${title}</div>
-    <a class="pg-mini" href=${mapHref(view.map.id, item)} title="この地図で項目を開く">
-      <svg viewBox=${vb.join(" ")} role="img" aria-label=${title + " での位置"}>
+    <a class="pg-mini" href=${mapHref(view.map.id, item)} title=${t("kb.mini.open")}>
+      <svg viewBox=${vb.join(" ")} role="img" aria-label=${t("kb.mini.pos", { map: title })}>
         ${rects.map((r) => html`<rect class=${"mm-region " + (r.detached ? "mm-detached " : "") + hueClass(hues[r.region])} x=${r.x} y=${r.y} width=${r.w} height=${r.h} rx=${UNIT} />`)}
         ${edges}
         ${Object.keys(box).map((id) => { const b = box[id]; return html`<rect class=${"mm-node mm-d" + Math.min(3, b.depth) + " " + hue(id)} x=${b.x} y=${b.y} width=${b.w} height=${b.h} rx=${b.h / 2} />`; })}
         ${dots}${ring}
       </svg>
     </a>
-    <div class="pg-mini-cap">${crumbs.join(" › ")}${ctx ? `（${contextLabel(ctx)}）` : ""}</div>
+    <div class="pg-mini-cap">${crumbs.join(" › ")}${ctx ? t("kb.paren", { x: contextLabel(ctx) }) : ""}</div>
   </div>`;
 }

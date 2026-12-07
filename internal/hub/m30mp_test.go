@@ -6,6 +6,7 @@ import (
 
 	"github.com/kinginu/mado/internal/approval"
 	"github.com/kinginu/mado/internal/kb"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // M30 map integration: project maps with node statuses, and the pending structure
@@ -105,7 +106,7 @@ func TestKBMapProposalsRoute(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := x.h.requestApproval(ctx, sid, sub, kbProposeTool, res); err != nil {
+		if _, err := x.h.requestApproval(ctx, sid, sub, toolname.KBPropose, res); err != nil {
 			t.Fatal(err)
 		}
 		as, _ := x.store.toolApprovals(`session_id=? AND state=? ORDER BY created_at DESC`, sid, apPending)

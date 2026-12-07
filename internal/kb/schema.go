@@ -9,6 +9,10 @@ CREATE TABLE IF NOT EXISTS kb_items(user_id TEXT NOT NULL, id TEXT NOT NULL, ja 
   en TEXT NOT NULL DEFAULT '', gloss_ja TEXT NOT NULL DEFAULT '', gloss_en TEXT NOT NULL DEFAULT '',
   home_map TEXT NOT NULL DEFAULT '', meta TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, id));
+CREATE TABLE IF NOT EXISTS kb_item_edits(id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, item_id TEXT NOT NULL,
+  at INTEGER NOT NULL, actor_kind TEXT NOT NULL, model TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL DEFAULT '',
+  old TEXT NOT NULL, new TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS kb_item_edits_item ON kb_item_edits(user_id, item_id, at);
 
 CREATE TABLE IF NOT EXISTS kb_maps(user_id TEXT NOT NULL, id TEXT NOT NULL, title_ja TEXT NOT NULL DEFAULT '',
   title_en TEXT NOT NULL DEFAULT '', root_item TEXT NOT NULL DEFAULT '', arrangement TEXT NOT NULL DEFAULT 'hybrid',

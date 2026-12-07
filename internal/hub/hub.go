@@ -74,6 +74,7 @@ type Hub struct {
 	inbox         *inboxState        // nil: [inbox] off (DESIGN §23)
 	records       *records.Store     // nil: [records] off (DESIGN §29)
 	kb            *kbState           // the knowledge base (DESIGN §33)
+	archiver      *Archiver          // project archives (DESIGN §38)
 	loc           *locState          // nil: [location] off (DESIGN §30)
 	digests       *chatDigester      // nil: chat digests off (DESIGN §29.10)
 	jobs          jobState           // running digest jobs (DESIGN §23.6)
@@ -102,6 +103,9 @@ type workerConn struct {
 	jobDir      string // with capability jobs: the cwd of job sessions (DESIGN §23.6)
 	// From vault_status, guarded by Hub.mu: the mado users with an agent account there.
 	vaultUsers []proto.VaultUser
+	// A long transcript line arriving in pieces (DESIGN §34.4), guarded by pieceMu.
+	pieceMu sync.Mutex
+	piece   *ingestPiece
 }
 
 func (w *workerConn) send(ctx context.Context, f proto.Frame) error {
@@ -181,6 +185,12 @@ func New(cfg *Config, store *Store, secrets *Secrets, opt Options) (*Hub, error)
 	if err := h.store.setupSessionOpts(); err != nil { // DESIGN §35; the digester reads it
 		return nil, err
 	}
+	if err := h.store.setupProjects(); err != nil { // DESIGN §37.3
+		return nil, err
+	}
+	if err := h.setupArchiver(); err != nil { // DESIGN §38
+		return nil, err
+	}
 	if err := h.setupAuto(); err != nil {
 		return nil, err
 	}
@@ -203,6 +213,7 @@ func New(cfg *Config, store *Store, secrets *Secrets, opt Options) (*Hub, error)
 	if err := h.setupApprovals(); err != nil {
 		return nil, err
 	}
+	h.migrateInboxTasks()
 	if err := h.setupPush(); err != nil {
 		return nil, err
 	}
@@ -362,7 +373,7 @@ func (h *Hub) handleWorkerFrame(ctx context.Context, wc *workerConn, f proto.Fra
 		wc.caps, wc.roots, wc.jobDir, wc.vaultUsers = m.Capabilities, roots, jobDir, nil
 		h.mu.Unlock()
 		if slices.Contains(m.Capabilities, proto.CapIngest) && h.cfg.Ingest.on() {
-			_ = wc.send(ctx, &proto.IngestRescan{}) // DESIGN §34.3: the worker may send
+			_ = wc.send(ctx, ingestRescan()) // DESIGN §34.3: the worker may send
 		}
 		if slices.Contains(m.Capabilities, "history") {
 			if states, err := h.store.HistoryStates(wc.machineID); err == nil {
@@ -487,7 +498,7 @@ func (h *Hub) onApprovalRequest(ctx context.Context, wc *workerConn, m *proto.Ap
 	}
 	// A hub tool claude asks about (one a refresh added after its start): the hub's own
 	// gate decides it when it runs, so claude's prompt is answered at once (DESIGN §35).
-	if err == nil && h.hubToolAllowed(s, m.ToolName) {
+	if err == nil && h.hubToolAllowed(s, m.ToolName, m.Input) {
 		if ok, _ := h.store.DecideApproval(m.SessionID, m.RequestID, proto.DecisionAllow, "rule:hub-tool"); ok {
 			_ = wc.send(ctx, &proto.ApprovalResponse{SessionID: m.SessionID, RequestID: m.RequestID, Decision: proto.DecisionAllow})
 			return

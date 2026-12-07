@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/kinginu/mado/internal/kb"
 	"github.com/kinginu/mado/internal/kb/kbtest"
@@ -303,5 +304,68 @@ func TestFallbackShrinksRefusedBlocks(t *testing.T) {
 	}
 	if rep.ApproxByKind["fallback-code"] != 2 {
 		t.Errorf("report %v", rep.ApproxByKind)
+	}
+}
+
+func TestMappingTo(t *testing.T) {
+	m, err := ParseMapping(`
+[[rule]]
+path = "Knowledge/hardware"
+to = "Knowledge/Hardware"
+
+[[rule]]
+path = "Projects/Personal/映画.md"
+to = "Inbox/映画"
+label = "ask"
+
+[[rule]]
+path = "thoughts"
+to = "Thoughts"
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rel, want := range map[string]string{
+		"Knowledge/hardware/tensix-dst.md": "Knowledge/Hardware/tensix-dst.md",
+		"Projects/Personal/映画.md":          "Inbox/映画.md",
+		"thoughts/a/b.md":                  "Thoughts/a/b.md",
+		"Reading/x.md":                     "Reading/x.md",
+	} {
+		if got := m.rule(rel).target(rel); got != want {
+			t.Errorf("%s: target %q, want %q", rel, got, want)
+		}
+	}
+	fsys := fstest.MapFS{
+		"Projects/Personal/映画.md":          {Data: []byte("# 映画\n\n見たい映画の一覧．\n")},
+		"Knowledge/hardware/tensix-dst.md": {Data: []byte("# DST\n\nDST は結果を置くレジスタである．\n")},
+	}
+	rep := newReport("vault", "vault:test", true)
+	b, err := ConvertVault(fsys, VaultOptions{Source: "vault:test", Mapping: m}, rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, p := range b.Pages {
+		got[p.Key] = p.Path + " " + p.Label
+	}
+	if got["Projects/Personal/映画.md"] != "Inbox/映画 ask" || got["Knowledge/hardware/tensix-dst.md"] != "Knowledge/Hardware/tensix-dst normal" {
+		t.Errorf("paths and labels: %v", got)
+	}
+}
+
+func TestGlobNonASCII(t *testing.T) {
+	for _, c := range []struct {
+		pat, rel string
+		want     bool
+	}{
+		{"Projects/Personal/映画.md", "Projects/Personal/映画.md", true},
+		{"Projects/*/映画.md", "Projects/Personal/映画.md", true},
+		{"読書/**", "読書/a/b.md", true},
+		{"映画.md", "映像.md", false},
+		{"Notes/*.md", "Notes/x/y.md", false},
+	} {
+		if got := Glob(c.pat, c.rel); got != c.want {
+			t.Errorf("Glob(%q, %q) = %v", c.pat, c.rel, got)
+		}
 	}
 }

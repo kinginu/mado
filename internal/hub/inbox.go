@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -80,7 +79,7 @@ func (h *Hub) setupInbox() error {
 	ib.digest = &inbox.Digester{Store: st, Log: h.log, Executor: h.digestExecutor(),
 		Cfg: inbox.DigestConfig{Schedule: c.Digest.ScheduleTimes(), Location: loc, Language: c.Digest.Language,
 			MaxItems: c.Digest.MaxItems, MaxBytes: c.Digest.MaxBytes},
-		Audit: h.store.Audit}
+		Audit: h.store.Audit, SaveTask: h.saveInboxTask}
 	h.inbox = ib
 	ib.sched.Start()
 	go func() {
@@ -269,43 +268,15 @@ func (h *Hub) digestOutcome(sessionID string) (string, error) {
 
 // --- tools for chat and concierge turns (DESIGN §23.7)
 
-// toolSets offers several tool sets as one; a name is run by the set that defines it.
-type toolSets []chat.ToolSet
-
-func (ts toolSets) Defs() []messages.Tool {
-	var out []messages.Tool
-	for _, t := range ts {
-		out = append(out, t.Defs()...)
-	}
-	return out
-}
-
-// MaxToolRounds is the highest limit a member set asks for (DESIGN §31.7).
-func (ts toolSets) MaxToolRounds() int {
+// maxToolRounds is the highest limit a member set asks for (DESIGN §31.7).
+func maxToolRounds(sets []chat.ToolSet) int {
 	n := 0
-	for _, t := range ts {
+	for _, t := range sets {
 		if rl, ok := t.(chat.RoundLimiter); ok {
 			n = max(n, rl.MaxToolRounds())
 		}
 	}
 	return n
-}
-
-func (ts toolSets) Run(ctx context.Context, name string, input json.RawMessage) (tools.Result, error) {
-	for _, t := range ts {
-		if slices.ContainsFunc(t.Defs(), func(d messages.Tool) bool { return d.Name == name }) {
-			return t.Run(ctx, name, input)
-		}
-	}
-	return tools.Result{}, tools.Error("unknown tool " + name)
-}
-
-// inboxTools are the owner's inbox tools, nil when the inbox is off.
-func (h *Hub) inboxTools(owner string) chat.ToolSet {
-	if h.inbox == nil {
-		return nil
-	}
-	return inbox.ChatTools{Store: h.inbox.store, Owner: owner}
 }
 
 // --- ingest rate limit (DESIGN §23.4): 60 requests per minute per account

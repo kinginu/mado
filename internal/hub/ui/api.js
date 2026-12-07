@@ -2,6 +2,7 @@
 // The browser adds the Origin header to same-origin POST/PATCH/DELETE requests.
 
 import { problemText } from "./kb/problems_ja.js";
+import { t } from "./i18n.js";
 
 let csrf = "";
 
@@ -64,10 +65,10 @@ export async function api(method, path, body) {
   }
   if (!r.ok) {
     let msg = (data && data.error) || fallback[r.status] || `request failed (${r.status})`;
-    // a save refused by the page checker: its first problem in Japanese, like the editor
+    // a save refused by the page checker: its first problem, like the editor
     if (data && Array.isArray(data.problems) && data.problems.length) {
       const n = data.problems.length;
-      msg = "ページの検査で保存できない：" + problemText(data.problems[0]) + (n > 1 ? `（ほか ${n - 1} 件）` : "");
+      msg = t("kb.api.check_refused", { problem: problemText(data.problems[0]) }) + (n > 1 ? t("kb.api.more", { n: n - 1 }) : "");
     }
     throw new APIError(r.status, msg, data);
   }

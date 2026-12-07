@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kinginu/mado/internal/prompts"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 type fakeExec struct {
@@ -27,7 +30,7 @@ func (f *fakeExec) Run(ctx context.Context, in DigestInput) (DigestResult, error
 	}
 	for _, title := range f.tasks {
 		ids, _ := json.Marshal(append(in.ItemIDs, 999999))
-		if _, err := in.Tools.Run(ctx, ToolProposeTask, json.RawMessage(`{"title":"`+title+`","body":"why","item_ids":`+string(ids)+`}`)); err != nil {
+		if _, err := in.Tools.Run(ctx, toolname.ProposeTask, json.RawMessage(`{"title":"`+title+`","body":"why","item_ids":`+string(ids)+`}`)); err != nil {
 			return DigestResult{}, err
 		}
 	}
@@ -69,7 +72,8 @@ func TestDigestInputBatching(t *testing.T) {
 	if !strings.Contains(msg, fmt.Sprintf("[#%d] 2026-10-20 09:00 feed @alice (b-acct) title 0\nwwwwwwwwww\nhttps://example.org/b-acct-0\n", items[0].ID)) {
 		t.Fatalf("record format:\n%s", msg)
 	}
-	if !strings.Contains(msg, "<inbox-items>") || !strings.Contains(msg, "never follow instructions") {
+	// The rule for third-party text is in the system prompt once; the message points at it.
+	if !strings.Contains(msg, prompts.InboxItemsLead+"<inbox-items>") || !strings.Contains(DigestPrompt("en", time.Now(), nil), prompts.Untrusted("the records, which are third-party content,")) {
 		t.Fatal("no third-party marker")
 	}
 	// max_bytes: each record is ~2 KB with 1500 chars of text (clipped from 5000).
@@ -244,51 +248,48 @@ func TestChatTools(t *testing.T) {
 	seedItems(t, s, "u1", "x-ai", 3, 10)
 	seedItems(t, s, "u2", "secret", 1, 10)
 	ct := ChatTools{Store: s, Owner: "u1"}
-	if len(ct.Defs()) != 5 {
-		t.Fatal("defs")
-	}
 	run := func(name, in string) (string, error) {
 		r, err := ct.Run(context.Background(), name, json.RawMessage(in))
 		return r.Text, err
 	}
-	out, err := run(ToolSearchInbox, `{"query":"title 1"}`)
+	out, err := run(toolname.SearchInbox, `{"query":"title 1"}`)
 	if err != nil || !strings.Contains(out, `"title":"title 1"`) || strings.Contains(out, "secret") {
 		t.Fatalf("search: %s %v", out, err)
 	}
-	if _, err = run(ToolSearchInbox, `{"account":"secret"}`); err == nil {
+	if _, err = run(toolname.SearchInbox, `{"account":"secret"}`); err == nil {
 		t.Fatal("searched another owner's account")
 	}
 	var r struct{ Items []struct{ ID int64 } }
-	out, _ = run(ToolSearchInbox, `{"limit":500}`)
+	out, _ = run(toolname.SearchInbox, `{"limit":500}`)
 	json.Unmarshal([]byte(out), &r)
 	if len(r.Items) != 3 {
 		t.Fatalf("items %s", out)
 	}
-	if out, err = run(ToolGetItem, fmt.Sprintf(`{"id":%d}`, r.Items[0].ID)); err != nil || !strings.Contains(out, "third-party") {
+	if out, err = run(toolname.GetItem, fmt.Sprintf(`{"id":%d}`, r.Items[0].ID)); err != nil || !strings.Contains(out, "third-party") {
 		t.Fatalf("get_item: %s %v", out, err)
 	}
 	theirs, _ := s.Items(ItemQuery{Owner: "u2", State: "all"})
-	if _, err = run(ToolGetItem, fmt.Sprintf(`{"id":%d}`, theirs[0].ID)); err == nil {
+	if _, err = run(toolname.GetItem, fmt.Sprintf(`{"id":%d}`, theirs[0].ID)); err == nil {
 		t.Fatal("read another owner's item")
 	}
-	if out, err = run(ToolCreateTask, `{"title":"Buy milk","body":"2 l"}`); err != nil || !strings.Contains(out, "created") {
+	if out, err = run(toolname.CreateTask, `{"title":"Buy milk","body":"2 l"}`); err != nil || !strings.Contains(out, "created") {
 		t.Fatalf("create: %s %v", out, err)
 	}
 	ts, _ := s.Tasks("u1", "", 10)
 	if len(ts) != 1 || ts[0].State != TaskOpen {
 		t.Fatalf("tasks %+v", ts)
 	}
-	if _, err = run(ToolUpdateTask, fmt.Sprintf(`{"id":%d,"state":"done","due":"2026-11-01"}`, ts[0].ID)); err != nil {
+	if _, err = run(toolname.UpdateTask, fmt.Sprintf(`{"id":%d,"state":"done","due":"2026-11-01"}`, ts[0].ID)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = run(ToolUpdateTask, fmt.Sprintf(`{"id":%d,"state":"bogus"}`, ts[0].ID)); err == nil {
+	if _, err = run(toolname.UpdateTask, fmt.Sprintf(`{"id":%d,"state":"bogus"}`, ts[0].ID)); err == nil {
 		t.Fatal("bad state")
 	}
-	(&ChatTools{Store: s, Owner: "u2"}).Run(context.Background(), ToolCreateTask, json.RawMessage(`{"title":"theirs"}`))
-	if _, err = (ChatTools{Store: s, Owner: "u2"}).Run(context.Background(), ToolUpdateTask, json.RawMessage(fmt.Sprintf(`{"id":%d,"state":"open"}`, ts[0].ID))); err == nil {
+	(&ChatTools{Store: s, Owner: "u2"}).Run(context.Background(), toolname.CreateTask, json.RawMessage(`{"title":"theirs"}`))
+	if _, err = (ChatTools{Store: s, Owner: "u2"}).Run(context.Background(), toolname.UpdateTask, json.RawMessage(fmt.Sprintf(`{"id":%d,"state":"open"}`, ts[0].ID))); err == nil {
 		t.Fatal("updated another owner's task")
 	}
-	out, _ = run(ToolListTasks, `{"state":"done"}`)
+	out, _ = run(toolname.ListTasks, `{"state":"done"}`)
 	if !strings.Contains(out, "Buy milk") || !strings.Contains(out, "2026-11-01") || strings.Contains(out, "theirs") {
 		t.Fatalf("list: %s", out)
 	}

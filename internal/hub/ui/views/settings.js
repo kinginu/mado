@@ -6,7 +6,45 @@ import { browserZone } from "../recutil.js";
 import { toast } from "../components/toast.js";
 import { Page, Stat } from "./page.js";
 import { PushSettings } from "../components/pushsettings.js";
-import { fmtMoney, fmtTime } from "../util.js";
+import { fmtMoney, fmtTime, themePref, setThemePref } from "../util.js";
+import { t, locale, setLocale, LOCALES } from "../i18n.js";
+
+/** The UI language: stored with the user, mirrored on this device for an offline start. */
+function Language({ app }) {
+  const [cur, setCur] = useState(locale());
+  const pick = async (/** @type {string} */ id) => {
+    setCur(id);
+    setLocale(id);
+    try { await api("PATCH", "/api/me", { locale: id }); app.me.locale = id; } catch (e) { toast(/** @type {any} */ (e).message); }
+    toast(t("settings.language_set", { name: (LOCALES.find((l) => l.id === id) || { name: id }).name }), "info");
+  };
+  return html`<section class="card">
+    <h3 class="section-h first">${t("settings.language")}</h3>
+    <p class="small muted">${t("settings.language_note")}</p>
+    <div class="buttons lang-buttons" role="radiogroup" aria-label=${t("settings.language")}>
+      ${LOCALES.map((l) => html`<button type="button" role="radio" aria-checked=${cur === l.id ? "true" : "false"}
+        class=${cur === l.id ? "" : "secondary"} onClick=${() => pick(l.id)} lang=${l.id}>${l.name}</button>`)}
+    </div>
+  </section>`;
+}
+
+/** The colour theme (DESIGN §40): stored with the user, mirrored on this device for the first paint. */
+function Theme({ app }) {
+  const [cur, setCur] = useState(themePref());
+  const pick = async (/** @type {string} */ id) => {
+    setCur(id);
+    setThemePref(id);
+    try { await api("PATCH", "/api/me", { theme: id }); app.me.theme = id; } catch (e) { toast(/** @type {any} */ (e).message); }
+  };
+  return html`<section class="card">
+    <h3 class="section-h first">${t("settings.theme")}</h3>
+    <p class="small muted">${t("settings.theme_note")}</p>
+    <div class="buttons lang-buttons" role="radiogroup" aria-label=${t("settings.theme")}>
+      ${[["system", t("settings.theme_system")], ["light", t("settings.theme_light")], ["dark", t("settings.theme_dark")]].map(([id, name]) => html`<button type="button" role="radio" aria-checked=${cur === id ? "true" : "false"}
+        class=${cur === id ? "" : "secondary"} onClick=${() => pick(id)}>${name}</button>`)}
+    </div>
+  </section>`;
+}
 
 function Row({ k, children }) {
   return html`<div class="kv"><span class="k">${k}</span><span class="v">${children}</span></div>`;
@@ -72,7 +110,9 @@ export function SettingsView({ app }) {
   const b = me.budget || {};
   const money = (/** @type {number} */ x) => fmtMoney(x, me.currency);
   const left = b.budget === null || b.budget === undefined ? null : Math.max(0, b.budget - b.month_cost);
-  return html`<${Page} app=${app} title="Settings">
+  return html`<${Page} app=${app} title=${t("nav.settings")}>
+    <${Language} app=${app} />
+    <${Theme} app=${app} />
     <section class="card">
       <h3 class="section-h first">Account</h3>
       <${Row} k="name">${me.name || html`<span class="muted">not set</span>`}<//>

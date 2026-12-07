@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/kinginu/mado/internal/prompts"
 )
 
 // Decision is a policy outcome. None means no rule matched (the classifier, or the
@@ -68,7 +70,7 @@ func New(c Config) (*Policy, error) {
 
 // DenyMessage is what claude is told when a rule (or the classifier) denies a call.
 func DenyMessage(rule string) string {
-	return "mado policy denied this: " + rule + "; ask the user in your reply if it is needed"
+	return fmt.Sprintf(prompts.PolicyDenied, rule)
 }
 
 // Evaluate runs the deny rules, then the allow rules (DESIGN §18.2 steps 2 and 3). It

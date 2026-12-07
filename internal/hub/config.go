@@ -45,6 +45,27 @@ type Config struct {
 	Vault       VaultConfig     `toml:"vault"`
 	Ingest      IngestConfig    `toml:"ingest"`    // DESIGN §34
 	KBImport    KBImportConfig  `toml:"kb_import"` // DESIGN §33.20
+	Archive     ArchiveConfig   `toml:"archive"`   // DESIGN §38
+	Work        WorkConfig      `toml:"work"`      // DESIGN §39
+}
+
+// WorkConfig is [work]: work items and the sessions started on them (DESIGN §39).
+type WorkConfig struct {
+	// StartsPerDay caps the session_start requests of one chat per day (default 5).
+	StartsPerDay int `toml:"starts_per_day"`
+}
+
+func (c WorkConfig) startsPerDay() int {
+	if c.StartsPerDay <= 0 {
+		return 5
+	}
+	return c.StartsPerDay
+}
+
+// ArchiveConfig is [archive]: where project bundles are written (DESIGN §38.3).
+type ArchiveConfig struct {
+	// Dir defaults to "archive" beside the database.
+	Dir string `toml:"dir"`
 }
 
 // RecordsConfig is [records] (DESIGN §29): the life log. Optional.
@@ -334,6 +355,10 @@ func loadConfig(path string, defaults func(*Config) error) (*Config, error) {
 		c.DBPath = "~/.local/share/mado/hub.db"
 	}
 	c.DBPath = expandHome(c.DBPath)
+	if c.Archive.Dir == "" {
+		c.Archive.Dir = filepath.Join(filepath.Dir(c.DBPath), "archive")
+	}
+	c.Archive.Dir = expandHome(c.Archive.Dir)
 	c.SecretsFile = expandHome(c.SecretsFile)
 	c.OIDC.ClientSecretFile = expandHome(c.OIDC.ClientSecretFile)
 	if c.OIDC.RedirectURL == "" {

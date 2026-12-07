@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // M12: the concierge (DESIGN §20).
@@ -152,7 +153,7 @@ func TestConciergePlanFlow(t *testing.T) {
 		Tools   []string       `json:"tools"`
 	}
 	x.getJSON(t, "/api/sessions/"+sid, &d)
-	if !d.Session.Concierge || d.Session.Kind != KindChat || len(d.Tools) != 6 {
+	if !d.Session.Concierge || d.Session.Kind != KindChat || strings.Join(d.Tools, ",") != "inspect,propose,read,search" {
 		t.Fatalf("concierge view %+v %v", d.Session, d.Tools)
 	}
 
@@ -161,9 +162,9 @@ func TestConciergePlanFlow(t *testing.T) {
 		map[string]any{"machine": "box", "action": "git_init", "path": "/proj/new"}},
 		"sessions": []any{map[string]any{"machine": "box", "cwd": "/proj/new", "title": "new: design", "first_prompt": "Discuss the design first."}}}
 	x.script(
-		toolStream("m1", "t1", "list_machines", map[string]any{}),
-		toolStream("m2", "t2", "inspect_dir", map[string]any{"machine": "box", "path": "/proj/a"}),
-		toolStream("m3", "t3", "propose", map[string]any{"plan": plan}),
+		toolStream("m1", "t1", toolname.Inspect, map[string]any{"what": "machines"}),
+		toolStream("m2", "t2", toolname.InspectDir, map[string]any{"machine": "box", "path": "/proj/a"}), // an old name: the alias
+		toolStream("m3", "t3", toolname.Propose, map[string]any{"plan": plan}),
 		chatStream("m4", "Here is the plan."))
 	if st := x.do(t, "POST", "/api/sessions/"+sid+"/send", map[string]any{"text": "a new project on box"}, nil); st != 202 {
 		t.Fatalf("send %d", st)
@@ -183,7 +184,7 @@ func TestConciergePlanFlow(t *testing.T) {
 	for _, tl := range r0["tools"].([]any) {
 		names = append(names, tl.(map[string]any)["name"].(string))
 	}
-	if strings.Join(names, ",") != "inspect_dir,list_machines,list_profiles,list_projects,propose,session_status" { // sorted by the registry
+	if strings.Join(names, ",") != sortedTools(conciergeToolNames) {
 		t.Errorf("tools %v", names)
 	}
 	if u := lastUserText(x.llm.req(1)); !strings.Contains(u, `\"name\":\"box\"`) || !strings.Contains(u, "/proj") {
@@ -240,7 +241,7 @@ func TestConciergePlanFlow(t *testing.T) {
 
 	// A corrected plan runs to the end and starts the session.
 	plan["prepare"] = []any{map[string]any{"machine": "box", "action": "mkdir", "path": "/proj/new"}}
-	x.script(toolStream("m6", "t6", "propose", map[string]any{"plan": plan}), chatStream("m7", "Approve it."))
+	x.script(toolStream("m6", "t6", toolname.Propose, map[string]any{"plan": plan}), chatStream("m7", "Approve it."))
 	x.do(t, "POST", "/api/sessions/"+sid+"/send", map[string]any{"text": "try again without git"}, nil)
 	x.h.runner.Wait(sid)
 	pbs = x.planBlocks(t, sid)

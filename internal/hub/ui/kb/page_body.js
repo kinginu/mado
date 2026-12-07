@@ -8,6 +8,7 @@ import { Widget } from "./page_widget.js";
 import { RecordTable, Cite } from "./page_parts.js";
 import { attachmentURL, pageHref, mapHref, getItem } from "./pages_api.js";
 import { itemLabel, fmtMin } from "./page_util.js";
+import { t } from "../i18n.js";
 
 /**
  * Where items are described: page or section links from map views' nodes, the page's own
@@ -37,11 +38,11 @@ export async function itemTargets(/** @type {any[]} */ views, /** @type {any[]} 
   return t;
 }
 
-/** The read toggle of a section heading: ✓, or an unread dot (with 更新あり). */
+/** The read toggle of a section heading: ✓, or an unread dot (with "updated"). */
 export function ReadToggle({ page, sid, version }) {
   const state = marks.readState(page, sid, version || 1), rm = marks.readMark(page, sid);
   return html`<button type="button" class="pg-rd" onClick=${(/** @type {Event} */ e) => { e.stopPropagation(); marks.setRead(page, sid, version || 1, state === "read" ? "unread" : "read"); }}
-    title=${state === "read" ? `既読（${rm ? fmtMin(rm.at) : ""}）．押すと未読に戻す` : state === "changed" ? "未読：読んだ後に更新あり．押すと既読にする" : "未読．押すと既読にする"}>${state === "read" ? "✓" : state === "changed" ? html`<i></i><small>更新あり</small>` : html`<i></i>`}</button>`;
+    title=${state === "read" ? t("kb.read.read_title", { at: rm ? fmtMin(rm.at) : "" }) : state === "changed" ? t("kb.read.changed_title") : t("kb.read.unread_title")}>${state === "read" ? "✓" : state === "changed" ? html`<i></i><small>${t("kb.changed")}</small>` : html`<i></i>`}</button>`;
 }
 
 /**
@@ -53,12 +54,12 @@ export function contentContext(/** @type {{id: string, items: Map<string, any>, 
     link: (/** @type {string} */ href, /** @type {any[]} */ kids) => {
       let m;
       if ((m = /^item:([a-z0-9][a-z0-9-]*)$/.exec(href))) {
-        const t = o.targets.get(m[1]) || {};
-        if (t.page_id) {
-          const self = t.page_id === o.id;
-          return html`<a href=${self ? "#" + (t.section_id || "") : pageHref(t.page_id, t.section_id)} title=${itemLabel(o.items, m[1])}>${kids}</a>`;
+        const tg = o.targets.get(m[1]) || {};
+        if (tg.page_id) {
+          const self = tg.page_id === o.id;
+          return html`<a href=${self ? "#" + (tg.section_id || "") : pageHref(tg.page_id, tg.section_id)} title=${itemLabel(o.items, m[1])}>${kids}</a>`;
         }
-        return html`<a href=${t.map ? mapHref(t.map, m[1]) : "/kb/links"} class="pg-missing" title=${itemLabel(o.items, m[1]) + "：未作成（地図で位置を見る）"}>${kids}</a>`;
+        return html`<a href=${tg.map ? mapHref(tg.map, m[1]) : "/kb/links"} class="pg-missing" title=${t("kb.read.missing_title", { name: itemLabel(o.items, m[1]) })}>${kids}</a>`;
       }
       if ((m = /^page:([a-z0-9][a-z0-9-]*)(?:#([a-z][a-z0-9-]*))?$/.exec(href))) return html`<a href=${pageHref(m[1], m[2] || "")}>${kids}</a>`;
       if ((m = /^#([a-z][a-z0-9-]*)$/.exec(href))) return html`<a href=${href}>${kids}</a>`;

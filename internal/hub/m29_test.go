@@ -16,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/vault"
 	"github.com/kinginu/mado/internal/vault/vaulttest"
 )
@@ -244,18 +245,18 @@ func TestVaultToolsOnlyWithABrowser(t *testing.T) {
 	x := newChatHub(t)
 	sid := x.newChat(t, "glm-5.3", "")
 	x.send(t, sid, "hello")
-	if n := toolNames(x.llm.req(0)); slices.Contains(n, toolSiteLogin) || slices.Contains(n, toolSiteLogins) {
+	if n := toolNames(x.llm.req(0)); slices.Contains(n, toolname.SiteLogin) || slices.Contains(n, toolname.SiteLogins) {
 		t.Fatalf("vault tools without a vault worker: %v", n)
 	}
 	w := newVaultWorker(t, x, "local@localhost") // matched by the e-mail the hub knows
 	x.send(t, sid, "hello again")
-	if n := toolNames(x.llm.req(1)); slices.Contains(n, toolSiteLogin) {
+	if n := toolNames(x.llm.req(1)); slices.Contains(n, toolname.SiteLogin) {
 		t.Fatalf("vault tools without a browser: %v", n)
 	}
 	w.attach("local@localhost")
 	waitFor(t, func() bool { tg := x.h.vaultTargetFor("local"); return tg != nil && tg.filler })
 	x.send(t, sid, "and now")
-	if n := toolNames(x.llm.req(2)); !slices.Contains(n, toolSiteLogin) || !slices.Contains(n, toolSiteLogins) {
+	if n := toolNames(x.llm.req(2)); !slices.Contains(n, toolname.SiteLogin) || !slices.Contains(n, toolname.SiteLogins) {
 		t.Fatalf("vault tools missing with a browser: %v", n)
 	}
 	// Another user, with no account on the worker, never gets them.
@@ -280,8 +281,8 @@ func TestVaultSignInEndToEnd(t *testing.T) {
 	w.attach("local")
 	waitFor(t, func() bool { tg := x.h.vaultTargetFor("local"); return tg != nil && tg.filler })
 	x.script(
-		toolStream("m1", "t1", toolSiteLogins, map[string]any{"origin": "https://www.example.com"}),
-		toolStream("m2", "t2", toolSiteLogin, map[string]any{"ref": vItem}),
+		toolStream("m1", "t1", toolname.SiteLogins, map[string]any{"origin": "https://www.example.com"}),
+		toolStream("m2", "t2", toolname.SiteLogin, map[string]any{"ref": vItem}),
 		chatStream("m3", "Waiting for your approval."),
 		chatStream("m4", "Signed in."))
 	sid := x.newChat(t, "glm-5.3", "")
@@ -296,7 +297,7 @@ func TestVaultSignInEndToEnd(t *testing.T) {
 		t.Fatalf("not told to wait: %s", u)
 	}
 	ps := x.pending(t)
-	if len(ps) != 1 || ps[0].Tool != toolSiteLogin || ps[0].Risk != "credential" || strings.Join(ps[0].Scopes, ",") != "once" ||
+	if len(ps) != 1 || ps[0].Tool != toolname.SiteLogin || ps[0].Risk != "credential" || strings.Join(ps[0].Scopes, ",") != "once" ||
 		ps[0].Title != "Sign in to example.com with Example (agent)" {
 		t.Fatalf("card %+v", ps)
 	}
@@ -380,9 +381,9 @@ func TestVaultFillNeedsAnApprovedRequest(t *testing.T) {
 	w.attach("local")
 	waitFor(t, func() bool { tg := x.h.vaultTargetFor("local"); return tg != nil && tg.filler })
 	x.script(
-		toolStream("m1", "t1", toolSiteLogin, map[string]any{"ref": vItem}), chatStream("m2", "Waiting."),
-		toolStream("m3", "t2", toolSiteLogin, map[string]any{"ref": vItemB}), chatStream("m4", "Waiting."),
-		toolStream("m5", "t3", "demo_approval", map[string]any{"text": "x"}), chatStream("m6", "Waiting."))
+		toolStream("m1", "t1", toolname.SiteLogin, map[string]any{"ref": vItem}), chatStream("m2", "Waiting."),
+		toolStream("m3", "t2", toolname.SiteLogin, map[string]any{"ref": vItemB}), chatStream("m4", "Waiting."),
+		toolStream("m5", "t3", toolname.DemoApproval, map[string]any{"text": "x"}), chatStream("m6", "Waiting."))
 	sid := x.newChat(t, "glm-5.3", "")
 	w.filler.set("https://example.com/login", "")
 	x.send(t, sid, "one")
@@ -397,9 +398,9 @@ func TestVaultFillNeedsAnApprovedRequest(t *testing.T) {
 	for _, p := range ps {
 		byTool[p.Tool] = append(byTool[p.Tool], p)
 	}
-	pending := byTool[toolSiteLogin][0].ID
-	other := byTool[toolSiteLogin][1].ID
-	demo := byTool["demo_approval"][0].ID
+	pending := byTool[toolname.SiteLogin][0].ID
+	other := byTool[toolname.SiteLogin][1].ID
+	demo := byTool[toolname.DemoApproval][0].ID
 	// Pending, unknown, another tool's approved request: refused before anything is sent.
 	if st := x.do(t, "POST", "/api/approvals/"+demo, map[string]any{"decision": "approve"}, nil); st != 200 {
 		t.Fatal(st)
@@ -451,8 +452,8 @@ func TestVaultNavigationAndMismatch(t *testing.T) {
 	w.attach("local")
 	waitFor(t, func() bool { tg := x.h.vaultTargetFor("local"); return tg != nil && tg.filler })
 	x.script(
-		toolStream("m1", "t1", toolSiteLogin, map[string]any{"ref": vItem}), chatStream("m2", "That page is not example.com."),
-		toolStream("m3", "t2", toolSiteLogin, map[string]any{"ref": vItem}), chatStream("m4", "Waiting."),
+		toolStream("m1", "t1", toolname.SiteLogin, map[string]any{"ref": vItem}), chatStream("m2", "That page is not example.com."),
+		toolStream("m3", "t2", toolname.SiteLogin, map[string]any{"ref": vItem}), chatStream("m4", "Waiting."),
 		chatStream("m5", "The page moved."))
 	sid := x.newChat(t, "glm-5.3", "")
 	// The page is elsewhere: no card at all.
@@ -499,9 +500,9 @@ func TestVaultRateLimitAndOffline(t *testing.T) {
 	w.attach("local")
 	waitFor(t, func() bool { tg := x.h.vaultTargetFor("local"); return tg != nil && tg.filler })
 	x.script(
-		toolStream("m1", "t1", toolSiteLogin, map[string]any{"ref": vItem}), chatStream("m2", "Waiting."),
+		toolStream("m1", "t1", toolname.SiteLogin, map[string]any{"ref": vItem}), chatStream("m2", "Waiting."),
 		chatStream("m3", "Done."),
-		toolStream("m4", "t2", toolSiteLogin, map[string]any{"ref": vItem}), chatStream("m5", "Limited."))
+		toolStream("m4", "t2", toolname.SiteLogin, map[string]any{"ref": vItem}), chatStream("m5", "Limited."))
 	sid := x.newChat(t, "glm-5.3", "")
 	x.send(t, sid, "one")
 	ps := x.pending(t)
@@ -515,7 +516,7 @@ func TestVaultRateLimitAndOffline(t *testing.T) {
 	}
 	// The worker goes away between approval and fill.
 	x.h.cfg.Vault.ReleasesPerHour = 10
-	x.script(toolStream("m6", "t3", toolSiteLogin, map[string]any{"ref": vItem}), chatStream("m7", "Waiting."), chatStream("m8", "Offline."))
+	x.script(toolStream("m6", "t3", toolname.SiteLogin, map[string]any{"ref": vItem}), chatStream("m7", "Waiting."), chatStream("m8", "Offline."))
 	x.send(t, sid, "third")
 	var id string
 	for _, p := range x.pending(t) {

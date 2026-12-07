@@ -140,15 +140,17 @@ var svgClass = attrRule{values: setOf(SVGClasses...), class: true}
 var numAttr = attrRule{check: checkNum}
 
 var htmlAttrs = map[string]map[string]attrRule{
-	"img":      {"src": {check: checkImgSrc, code: "img-src"}, "alt": {}, "width": {check: checkPixels, code: "img-size"}, "height": {check: checkPixels, code: "img-size"}},
-	"code":     {"data-lang": {check: checkRe(codeLangRe, "a language name (letters, digits, + # -, at most 24)"), code: "code-lang"}},
-	"article":  {"data-type": {}, "data-item": {}},
-	"section":  {"id": {}, "data-role": {}, "data-item": {}},
+	"img":     {"src": {check: checkImgSrc, code: "img-src"}, "alt": {}, "width": {check: checkPixels, code: "img-size"}, "height": {check: checkPixels, code: "img-size"}},
+	"code":    {"data-lang": {check: checkRe(codeLangRe, "a language name (letters, digits, + # -, at most 24)"), code: "code-lang"}},
+	"article": {"data-type": {}, "data-item": {}, "data-basis": {check: checkBasis, code: "basis"}},
+	"section": {"id": {}, "data-role": {}, "data-item": {}, "data-basis": {check: checkBasis, code: "basis"},
+		"data-observed": {check: checkBasisDate, code: "basis"}, "data-commit": {check: checkBasisCommit, code: "basis"},
+		"data-env": {check: checkBasisEnv, code: "basis"}, "data-depends": {check: checkBasisDepends, code: "basis"}},
 	"figure":   {"id": {}},
 	"th":       {"scope": {values: setOf("col", "row")}},
 	"a":        {"href": {}},
 	"span":     {"class": {values: setOf("math"), class: true}},
-	"div":      {"class": {values: setOf("math"), class: true}, "data-record": {check: checkRe(recordRefRe, "a record reference")}},
+	"div":      {"class": {values: setOf("math"), class: true}, "data-record": {check: checkRecordRef}},
 	"p":        {"data-desc": {values: setOf("")}},
 	"aside":    {"data-kind": {values: setOf("caution", "tip", "note")}},
 	"template": {"data-widget": {values: setOf("")}, "data-height": {}},
@@ -576,7 +578,7 @@ func texBalanced(t string) bool {
 
 func (c *pageCheck) recordRef(n *html.Node) {
 	ref := attr(n, "data-record")
-	if !recordRefRe.MatchString(ref) {
+	if checkRecordRef(ref) != "" {
 		return // reported by the attribute rule
 	}
 	if nonBlank(rawText(n)) || len(elems(n)) > 0 {

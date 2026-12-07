@@ -38,6 +38,7 @@ type storedEnvelope struct {
 	BeforeSeq int64          `json:"before_seq"`
 	Message   *storedMessage `json:"message"`
 	Parent    *string        `json:"parent_tool_use_id"`
+	Context   string         `json:"mado_context"` // turn-scoped lines, sent as a <context> block
 }
 
 type storedMessage struct {
@@ -90,6 +91,9 @@ func (r *Runner) conversation(ctx context.Context, t *Turn, evs []StoredEvent) *
 		msg := messages.Message{Role: env.Type}
 		est := 0
 		startsTurn := false
+		if env.Type == "user" && env.Context != "" {
+			msg.Content = append(msg.Content, ContextBlock(env.Context))
+		}
 		for _, b := range blocks {
 			switch b.Type {
 			case "mado_file":

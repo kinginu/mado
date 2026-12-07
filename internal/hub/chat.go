@@ -139,6 +139,16 @@ func (h *Hub) chatSend(ws *WebSession, s *Session, text string, fileIDs []string
 	if err := h.checkBudget(s.OwnerSub); err != nil {
 		return 0, err
 	}
+	// The project note joins the session's system prompt once, so later turns keep the
+	// same prefix and its cache (DESIGN §37.3).
+	if note := h.pendingContextNote(s); note != "" && !s.Concierge {
+		sys := strings.TrimSpace(s.System + "\n\n" + note)
+		if err := h.store.SetSessionSystem(s.ID, sys); err != nil {
+			return 0, err
+		}
+		s.System = sys
+		h.store.markContextSent(s.ID)
+	}
 	seq, err := h.chatTurn(s, text, fileIDs, "")
 	if err != nil {
 		return 0, err
@@ -168,16 +178,18 @@ func (h *Hub) chatTurn(s *Session, text string, fileIDs []string, note string) (
 		key = h.secrets.Keys[m.KeyRef]
 	}
 	t := chat.Turn{SessionID: s.ID, Owner: s.OwnerSub, Model: *m, Key: key, System: s.System, Text: text, FileIDs: fileIDs, Note: note}
-	t.Zone = time.UTC // the date in the prompt is the user's (DESIGN §29.3)
+	t.Zone = time.UTC // the date in the turn's context is the user's (DESIGN §29.3, §39.8)
 	if loc, err := records.LoadZone(h.userTZ(s.OwnerSub)); err == nil {
 		t.Zone = loc
 	}
 	if s.Concierge {
-		t.Prompt = chat.ConciergeSystem(time.Now().In(t.Zone))
+		t.Prompt = chat.ConciergeSystem()
 	}
 	// The registry's tools for this session (DESIGN §35), every one through the
 	// approval gate (DESIGN §31).
-	t.Tools = approvalGate{h: h, sessionID: s.ID, owner: s.OwnerSub, inner: h.toolsFor(h.sessionToolCtx(s))}
+	tc := h.sessionToolCtx(s)
+	o := h.toolsFor(tc)
+	t.Tools = aliasSet{h: h, c: tc, offered: o, inner: approvalGate{h: h, sessionID: s.ID, owner: s.OwnerSub, inner: o}}
 	if s.Concierge {
 		t.MaxToolRounds = h.cfg.Concierge.MaxToolRounds
 	}

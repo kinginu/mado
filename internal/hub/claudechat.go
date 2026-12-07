@@ -239,8 +239,16 @@ func (h *Hub) claudeChatSend(ctx context.Context, ws *WebSession, s *Session, te
 	}
 	now := time.Now().In(zone)
 	today := now.Format("2006-01-02")
+	var ctxLines []string
 	if h.store.sessionOpt(s.ID, "last_date") != today {
-		content = append(content, chat.ContextBlock(chat.DateLine(now)))
+		ctxLines = append(ctxLines, chat.DateLine(now))
+	}
+	note := h.pendingContextNote(s) // the project the chat was started from (DESIGN §37.3)
+	if note != "" {
+		ctxLines = append(ctxLines, note)
+	}
+	if len(ctxLines) > 0 {
+		content = append(content, chat.ContextBlock(ctxLines...))
 	}
 	model := chat.Model{Vision: true, Documents: new(bool)} // PDFs as text: no document blocks through claude
 	seen := map[string]bool{}
@@ -275,6 +283,9 @@ func (h *Hub) claudeChatSend(ctx context.Context, ws *WebSession, s *Session, te
 		return userError(err.Error())
 	}
 	_ = h.store.setSessionOpt(s.ID, "last_date", today)
+	if note != "" {
+		h.store.markContextSent(s.ID)
+	}
 	if s.Title == "" && text != "" {
 		title := strings.Join(strings.Fields(text), " ")
 		if r := []rune(title); len(r) > 60 {
@@ -288,12 +299,18 @@ func (h *Hub) claudeChatSend(ctx context.Context, ws *WebSession, s *Session, te
 
 // hubToolAllowed: a permission prompt claude raised for one of the session's hub tools
 // that runs without claude's prompt (added by a refresh after claude started).
-func (h *Hub) hubToolAllowed(s *Session, toolName string) bool {
+func (h *Hub) hubToolAllowed(s *Session, toolName string, input json.RawMessage) bool {
 	name, ok := strings.CutPrefix(toolName, "mcp__mado__")
 	if !ok || s.IsChat() {
 		return false
 	}
-	o := h.toolsFor(h.sessionToolCtx(s))
+	tc := h.sessionToolCtx(s)
+	o := h.toolsFor(tc)
+	if !o.has(name) { // an old name the relay maps (tool_alias.go)
+		if n, _, ok, err := h.aliasCall(tc, name, input); ok && err == nil {
+			name = n
+		}
+	}
 	return o.has(name) && !o.ask[name]
 }
 

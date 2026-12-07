@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/kinginu/mado/internal/kb"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // A model's save names a hidden page or item exactly as it would name an absent one:
@@ -24,7 +25,7 @@ func TestKBModelSaveHidesHiddenTargets(t *testing.T) {
 	}
 	sid, _ := x.createChat(t, map[string]any{"kind": "chat", "backend": "claude", "profile": "subscription"})
 	create := func(id, body string) string {
-		return x.fails(t, sid, "kb_page_create", jsonArgs(map[string]any{"type": "note", "id": id, "path": "メモ/" + id, "title": id,
+		return x.fails(t, sid, toolname.KBPageCreate, jsonArgs(map[string]any{"type": "note", "id": id, "path": "メモ/" + id, "title": id,
 			"sections": []string{`<section id="body" data-role="part"><h2>本文</h2>` + body + `</section>`}}), "not saved")
 	}
 	same := func(name, hidden, absent string) {
@@ -45,7 +46,7 @@ func TestKBModelSaveHidesHiddenTargets(t *testing.T) {
 	// A patch adding a link to the hidden page is refused like one to an absent page.
 	v := x.sectionVersion(t, "tlb", "summary")
 	patch := func(target string) string {
-		return x.fails(t, sid, "kb_patch", jsonArgs(map[string]any{"page": "tlb", "summary": "s", "patches": []any{map[string]any{
+		return x.fails(t, sid, toolname.KBPatch, jsonArgs(map[string]any{"page": "tlb", "summary": "s", "patches": []any{map[string]any{
 			"op": "replace", "id": "summary", "version": v,
 			"html": `<section id="summary" data-role="summary"><h2>概要</h2><p>TLB は <a href="page:` + target + `">x</a> と違う．</p></section>`}}}), "not saved")
 	}
@@ -89,7 +90,7 @@ func TestKBScopeChangeDropsHandles(t *testing.T) {
 	if err := x.h.store.SetSessionScope(sid, Scope{Mode: ScopeRestricted, Maps: []string{"os"}}); err != nil {
 		t.Fatal(err)
 	}
-	x.fails(t, sid, "kb_more", jsonArgs(map[string]any{"handle": h, "cursor": 0}), "not found: no handle")
+	x.fails(t, sid, toolname.KBMore, jsonArgs(map[string]any{"handle": h, "cursor": 0}), "not found: no handle")
 }
 
 // A subtree removal proposed by a model counts the nodes it cannot see on the owner's
@@ -117,8 +118,8 @@ func TestKBProposeRemoveCountsHidden(t *testing.T) {
 		t.Fatal(err)
 	}
 	sid, _ := x.createChat(t, map[string]any{"kind": "chat", "backend": "claude", "profile": "subscription"})
-	x.fails(t, sid, "kb_propose", `{"map":"ca","reason":"r","changes":[{"op":"remove","item":"ms-raid","subtree":true}]}`, "not found")
-	r := x.call(t, sid, "kb_propose", `{"map":"ca","reason":"r","changes":[{"op":"remove","item":"ms","subtree":true}]}`)
+	x.fails(t, sid, toolname.KBPropose, `{"map":"ca","reason":"r","changes":[{"op":"remove","item":"ms-raid","subtree":true}]}`, "not found")
+	r := x.call(t, sid, toolname.KBPropose, `{"map":"ca","reason":"r","changes":[{"op":"remove","item":"ms","subtree":true}]}`)
 	if r.IsError {
 		t.Fatalf("propose %s", r.Content)
 	}

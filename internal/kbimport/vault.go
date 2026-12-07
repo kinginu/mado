@@ -31,12 +31,14 @@ type Mapping struct {
 	Rules []MapRule `toml:"rule" json:"rules"`
 }
 
-// MapRule sets the page type and access label of a folder or file, or skips it.
+// MapRule sets the page type and access label of a folder or file, or skips it. To
+// replaces the matched path in the target (a folder renamed, a file moved).
 type MapRule struct {
 	Path  string `toml:"path" json:"path"`
 	Type  string `toml:"type" json:"type,omitempty"`
 	Label string `toml:"label" json:"label,omitempty"`
 	Skip  bool   `toml:"skip" json:"skip,omitempty"`
+	To    string `toml:"to" json:"to,omitempty"`
 }
 
 // ParseMapping reads a mapping file.
@@ -77,17 +79,38 @@ func (m *Mapping) rule(rel string) MapRule {
 	return best
 }
 
+// target is the vault path the page's path is built from: To in place of Path. A To on
+// a file names the file itself (its extension may be left out).
+func (r MapRule) target(rel string) string {
+	if strings.TrimSpace(r.To) == "" {
+		return rel
+	}
+	to := strings.Trim(r.To, "/")
+	p := strings.Trim(r.Path, "/")
+	if p == "" {
+		return to + "/" + rel
+	}
+	if rel == p {
+		if ext := path.Ext(rel); !strings.HasSuffix(strings.ToLower(to), strings.ToLower(ext)) {
+			to += ext
+		}
+		return to
+	}
+	return to + strings.TrimPrefix(rel, p)
+}
+
 // Glob matches a vault-relative path: * within a segment, ** across segments.
 func Glob(pattern, rel string) bool {
 	var b strings.Builder
 	b.WriteString("^")
-	for i := 0; i < len(pattern); i++ {
-		c := pattern[i]
+	pat := []rune(pattern) // runes, so a non-ASCII name matches itself
+	for i := 0; i < len(pat); i++ {
+		c := pat[i]
 		switch {
-		case c == '*' && i+1 < len(pattern) && pattern[i+1] == '*':
+		case c == '*' && i+1 < len(pat) && pat[i+1] == '*':
 			b.WriteString(".*")
 			i++
-			if i+1 < len(pattern) && pattern[i+1] == '/' {
+			if i+1 < len(pat) && pat[i+1] == '/' {
 				i++
 				b.WriteString("/?")
 			}
@@ -693,7 +716,7 @@ func (v *vault) convert(rel, src string, r MapRule) (*Page, []string) {
 			checkpoints.Blocks = append(checkpoints.Blocks, &Block{Kind: "li", HTML: "<li>" + Esc(pt) + "</li>", Src: pt, File: rel})
 		}
 	}
-	p.Path = notePath(v.opt.Prefix, rel)
+	p.Path = notePath(v.opt.Prefix, r.target(rel))
 	p.ID = PageID(stem, rel)
 	return p, aliases
 }

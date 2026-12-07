@@ -8,6 +8,7 @@ import { parseArticle, renderBody, headerOf } from "./page_render.js";
 import { contentContext, itemTargets, ReadToggle } from "./page_body.js";
 import { UChip } from "./page_parts.js";
 import { itemLabel } from "./page_util.js";
+import { t } from "../i18n.js";
 
 /** @type {WeakMap<HTMLElement, HTMLElement>} the root rendered into each container */
 const roots = new WeakMap();
@@ -45,12 +46,12 @@ function SectionView({ pageId, sectionId, root, onReady, onError }) {
     (async () => {
       const [d, items] = await Promise.all([getPage(pageId), itemIndex().catch(() => new Map())]);
       const art = parseArticle(d.page.html);
-      if (!art) throw new Error("ページのソースに article がない");
+      if (!art) throw new Error(t("kb.page.no_article"));
       const refs = [...art.querySelectorAll("a[href^='item:']")].map((a) => (a.getAttribute("href") || "").slice(5));
       const [targets, records] = await Promise.all([itemTargets([], d.links, refs),
         /data-record=/.test(d.page.html) ? pageRecords(pageId).then((r) => r.records || {}, () => ({})) : Promise.resolve({})]);
       setSt({ d, items, targets, records, title: headerOf(art).title || d.page.title });
-    })().catch((e) => { setSt({ error: e.message || "ページを読み込めない" }); onError(e); });
+    })().catch((e) => { setSt({ error: e.message || t("kb.section.load_failed") }); onError(e); });
   }, [pageId]);
   useEffect(() => {
     if (!st || st.error) return;
@@ -64,7 +65,7 @@ function SectionView({ pageId, sectionId, root, onReady, onError }) {
       if (sc) sc.scrollTop += el.getBoundingClientRect().top - sc.getBoundingClientRect().top - 8;
     });
   }, [st]);
-  if (!st) return html`<div class="muted kb-loading">読み込み中…</div>`;
+  if (!st) return html`<div class="muted kb-loading">${t("kb.loading")}</div>`;
   if (st.error) return html`<div class="kb-error">${st.error}</div>`;
   const { d, items, targets, records } = st;
   const art = parseArticle(d.page.html);
@@ -96,7 +97,7 @@ function SectionView({ pageId, sectionId, root, onReady, onError }) {
     if (el) { setEarly(true); requestAnimationFrame(() => el.scrollIntoView({ block: "start" })); }
   };
   return html`<div class="kb-pg pg-compact" ref=${box} onClick=${onClick}>
-    ${before.size > 0 && html`<button type="button" class="link pg-unfold" onClick=${() => setEarly(true)}>この節より前を表示（${before.size} 節）</button>`}
+    ${before.size > 0 && html`<button type="button" class="link pg-unfold" onClick=${() => setEarly(true)}>${t("kb.section.earlier", { n: before.size })}</button>`}
     <article class="pg-article">${renderBody(art, ctx)}</article>
   </div>`;
 }

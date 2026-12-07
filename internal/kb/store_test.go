@@ -487,3 +487,28 @@ func TestImportAuthor(t *testing.T) {
 		t.Error("an unknown actor kind was accepted")
 	}
 }
+
+// TestSearchSnippetsByName: a page is found by its id, path or item label, ahead of
+// body hits and without a section; a prefix narrows both kinds.
+func TestSearchSnippetsByName(t *testing.T) {
+	st := kbtest.Open(t)
+	_ = must[*kb.Item](t)(st.CreateItem(ctx, u, kb.Item{ID: "tlb", Ja: "変換索引バッファ", En: "translation buffer"}))
+	model := kb.Author{Kind: kb.ActorModel, Model: "claude", SessionID: "s1"}
+	must[*kb.SaveResult](t)(st.CreatePage(ctx, u, kb.NewPage{ID: "tlb", Path: "講義/CS6290/TLB", HTML: pageHTML}, model))
+	must[*kb.SaveResult](t)(st.CreatePage(ctx, u, kb.NewPage{ID: "notes", Path: "メモ/本文", Title: "覚え書き",
+		HTML: strings.Replace(pageHTML, ` data-item="tlb"`, "", 1)}, model))
+	for _, q := range []string{"変換索引", "translation buffer", "cs6290"} {
+		hits := must[[]kb.SnippetHit](t)(st.SearchSnippets(ctx, u, q, "", 10))
+		if len(hits) == 0 || hits[0].PageID != "tlb" || hits[0].SectionID != "" || hits[0].Heading != "TLB" || hits[0].Snippet != "" {
+			t.Errorf("%q: %+v", q, hits)
+		}
+	}
+	// "本文" is the notes page's path and a section text of both pages: the name hit leads.
+	hits := must[[]kb.SnippetHit](t)(st.SearchSnippets(ctx, u, "本文", "", 10))
+	if len(hits) != 3 || hits[0].PageID != "notes" || hits[0].SectionID != "" || hits[1].SectionID != "mechanism" {
+		t.Errorf("ranking %+v", hits)
+	}
+	if hits := must[[]kb.SnippetHit](t)(st.SearchSnippets(ctx, u, "本文", "講義", 10)); len(hits) != 1 || hits[0].PageID != "tlb" {
+		t.Errorf("prefix %+v", hits)
+	}
+}

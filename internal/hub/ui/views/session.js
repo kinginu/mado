@@ -9,16 +9,18 @@ import { openStream } from "../sse.js";
 import { Transcript, PathContext } from "../components/transcript.js";
 import { Composer } from "../components/composer.js";
 import { Panel } from "../components/panel.js";
+import { FilesTab, droppedFolder } from "../components/files.js";
 import { mergeApproval } from "../components/toolapproval.js";
 import { toast } from "../components/toast.js";
 import { IconInfo, IconMenu, IconPanel } from "../components/icons.js";
 import { baseState, cx, fmtClock, fmtUntil, tzName, windowName } from "../util.js";
 import { BodyContext, ExpandContext, ExternalNotice, isExternal, replaceSeq } from "../components/sessionrecord.js";
-import { PinSession } from "../kb/offline_ui.js"; // the transcript kept for offline reading (DESIGN §33.22)
+import { PinSession } from "../kb/offline_ui.js";
+import { t } from "../i18n.js"; // the transcript kept for offline reading (DESIGN §33.22)
 
 const runningStates = new Set(["running", "waiting_approval"]);
 
-export function SessionView({ id, app }) {
+export function SessionView({ id, app, dock = null }) {
   const [s, setS] = useState(null);
   const [detail, setDetail] = useState(null);
   const [digest, setDigest] = useState(/** @type {any} */ (null));
@@ -50,7 +52,10 @@ export function SessionView({ id, app }) {
   const anchor = useRef(null);
   const busy = useRef(false);
   const gen = useRef(0); // bumps on every session switch; stale "Load earlier" answers are dropped
-  const fileView = useFileView(app);
+  const [tab, setTab] = useState("transcript"); // or "files" (DESIGN §40.2)
+  const [filesSeen, setFilesSeen] = useState(false);
+  const [filePath, setFilePath] = useState("");
+  const openFile = useCallback((/** @type {string} */ p) => { setFilePath(p); setTab("files"); setFilesSeen(true); }, []);
 
   const loadDetail = useCallback(async () => {
     try {
@@ -79,7 +84,7 @@ export function SessionView({ id, app }) {
     let close = () => {};
     let cancelled = false;
     setS(null); setDetail(null); setDigest(null); setModels(null); setBlocks([]); setApprovals([]); setDrafts({});
-    setLoaded(false); setMissing(false); setRenaming(false);
+    setLoaded(false); setMissing(false); setRenaming(false); setTab("transcript"); setFilesSeen(false); setFilePath("");
     setFirst(0); setMoreBefore(false); setEarlier(false); setPlans({}); setRestart(false); setToolApprovals({}); setGrants([]);
     focused.current = "";
     last.current = 0;
@@ -266,15 +271,17 @@ export function SessionView({ id, app }) {
   const interrupt = async () => {
     try { await api("POST", `/api/sessions/${id}/interrupt`); toast("interrupt sent", "info"); } catch (e) { toast(e.message); }
   };
+  // Docked in a project page (DESIGN §37.5) a session opens in the panel, not at /s/.
+  const openSession = (/** @type {string} */ sid) => (dock ? dock.onOpen(sid) : app.navigate("/s/" + sid));
   const resume = async () => {
     try {
       const r = await api("POST", `/api/sessions/${id}/resume`);
       app.refreshSessions();
       toast("resumed", "info");
-      app.navigate("/s/" + r.id);
+      openSession(r.id);
     } catch (e) {
       toast(e.message);
-      if (e.data && e.data.id) app.navigate("/s/" + e.data.id);
+      if (e.data && e.data.id) openSession(e.data.id);
     }
   };
   // Chat digests of this session (DESIGN §29.10), for the panel's "Summarise now".
@@ -347,7 +354,7 @@ export function SessionView({ id, app }) {
       try {
         await api("DELETE", `/api/sessions/${id}`);
         app.refreshSessions();
-        app.navigate("/");
+        if (dock) dock.onBack(); else app.navigate("/");
       } catch (e) { toast(e.message); }
     },
   };
@@ -368,7 +375,7 @@ export function SessionView({ id, app }) {
   };
   const onSent = (r) => {
     atBottom.current = true;
-    if (r.id && r.id !== id) app.navigate("/s/" + r.id); // `/new …` started a session
+    if (r.id && r.id !== id) openSession(r.id); // `/new …` started a session
     app.refreshSessions();
     if (s && s.kind === "chat") setS((x) => ({ ...x, running: true }));
   };
@@ -382,30 +389,40 @@ export function SessionView({ id, app }) {
         cur = d.session.resumed_by;
       }
     } catch (e) { /* open the furthest one reached */ }
-    if (cur) app.navigate("/s/" + cur);
+    if (cur) openSession(cur);
   };
   const pending = approvals.filter((a) => a.state === "pending");
   const noiseToggle = html`<label class="noise-toggle" title="Show hidden diagnostics such as [claude-code:unrecognized_model] and auto-allowed approvals">
     <input type="checkbox" checked=${showNoise} onChange=${(e) => setShowNoise(e.currentTarget.checked)} /> diagnostics</label>`;
   const isChat = s && (s.kind === "chat" || s.kind === "claude_chat"); // both take files (DESIGN §35)
   const unrecorded = s && s.scope && s.scope.mode === "unrecorded";
+  const hasFiles = !!(s && !isChat && s.machine_id); // the Files tab and file links (DESIGN §40.2)
+  const showTab = (/** @type {string} */ v) => { setTab(v); if (v === "files") setFilesSeen(true); };
 
-  const dragProps = isChat ? {
+  // Chats take dropped files as attachments; a code session's composer puts them into .mado/inbox/.
+  const dragProps = isChat || (hasFiles && s.kind === "code" && tab === "transcript") ? {
     onDragOver: (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); setDragging(true); } },
     onDragLeave: (e) => { if (e.currentTarget === e.target) setDragging(false); },
     onDrop: (e) => {
       e.preventDefault();
       setDragging(false);
-      if (e.dataTransfer && e.dataTransfer.files.length) setDrop([...e.dataTransfer.files]);
+      if (e.dataTransfer && !isChat && droppedFolder(e.dataTransfer)) toast(t("files.refused_folder"));
+      else if (e.dataTransfer && e.dataTransfer.files.length) setDrop([...e.dataTransfer.files]);
     },
   } : {};
 
   return html`
     <div class=${cx("main", dragging && "dragging")} ...${dragProps}>
-      <${TopBar} app=${app} title=${s ? s.title || "Untitled" : ""} renaming=${renaming} onRename=${saveTitle}
+      ${dock ? html`<${DockHead} s=${s} connected=${connected} onBack=${dock.onBack} full=${dock.full} />`
+        : html`<${TopBar} app=${app} title=${s ? s.title || "Untitled" : ""} renaming=${renaming} onRename=${saveTitle}
         onStartRename=${() => setRenaming(true)} state=${s && (isExternal(s) ? "recorded" : s.state)} connected=${connected}
-        extra=${html`${app.me && app.me.kb && s && html`<${PinSession} id=${s.id} />`}${noiseToggle}`} />
-      <div class="scroller" ref=${scroller} onScroll=${onScroll}>
+        extra=${html`${app.me && app.me.kb && s && html`<${PinSession} id=${s.id} />`}${noiseToggle}`} />`}
+      ${hasFiles && html`<div class="session-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected=${String(tab === "transcript")} onClick=${() => showTab("transcript")}>${t("files.transcript")}</button>
+        <button type="button" role="tab" aria-selected=${String(tab === "files")} onClick=${() => showTab("files")}>${t("files.tab")}</button>
+      </div>`}
+      ${hasFiles && filesSeen && html`<div class=${cx("files-host", tab !== "files" && "tab-off")}><${FilesTab} s=${s} path=${filePath} onPath=${setFilePath} /></div>`}
+      <div class=${cx("scroller", tab === "files" && "tab-off")} ref=${scroller} onScroll=${onScroll}>
         ${s && s.resumed_by && html`<div class="notice continued">
           This session continues in <a href=${"/s/" + s.resumed_by}>a newer session</a>.
           <button type="button" class="secondary" onClick=${openLatest}>Open latest</button></div>`}
@@ -419,7 +436,7 @@ export function SessionView({ id, app }) {
           ${s && s.concierge ? "Tell mado what you want to start: the machine, the project, the goal. It looks around, then proposes a plan for you to approve."
             : s && s.kind === "claude_chat" ? "Say something to start. This chat runs on Claude Code on " + s.machine + "."
             : isChat ? "Say something to start." : "The session is ready. Messages go to claude on " + (s ? s.machine : "the machine") + "."}</div>`}
-        <${PathContext.Provider} value=${s && !isChat && s.machine_id ? fileView.open : null}>
+        <${PathContext.Provider} value=${hasFiles ? openFile : null}>
         <${ExpandContext.Provider} value=${expand}>
         <${BodyContext.Provider} value=${id}>
         <${Transcript} sessionID=${id} blocks=${blocks} approvals=${shown} drafts=${drafts}
@@ -429,19 +446,46 @@ export function SessionView({ id, app }) {
         <//>
         <//>
       </div>
-      <div class="composer-wrap">
+      <div class=${cx("composer-wrap", tab === "files" && "tab-off")}>
         ${isExternal(s) ? html`<${ExternalNotice} s=${s} />`
           : s && s.kind === "digest" ? html`<div class="notice digest-note">An inbox digest run; it takes no messages.
             <a href="/inbox?tab=digests">Inbox → Digests</a>
             ${running && html`<button type="button" class="secondary" onClick=${interrupt}>Stop</button>`}</div>`
-          : s && html`<${Composer} s=${s} chatModels=${chatModels} running=${running} onSent=${onSent}
+          : s && html`${s.context && s.context.length > 0 && html`<${ContextChips} s=${s} onChange=${(/** @type {any[]} */ c) => setS((x) => x && { ...x, context: c })} />`}
+          <${Composer} s=${s} chatModels=${chatModels} running=${running} onSent=${onSent}
           onInterrupt=${interrupt} onModel=${onModel} dropFiles=${drop} clearDrop=${() => setDrop(null)} />`}
       </div>
     </div>
-    <${Panel} s=${s} detail=${detail} digest=${digest} models=${models} pending=${pending} actions=${actions} restart=${restart}
+    ${!dock && html`<${Panel} s=${s} detail=${detail} digest=${digest} models=${models} pending=${pending} actions=${actions} restart=${restart}
       onDecided=${onDecided} onClose=${() => app.setSheet(false)} noise=${noiseToggle} currency=${app.me.currency}
-      file=${fileView.file} grants=${grants} onRevoke=${revokeGrant} records=${app.me.records}
-      onScope=${(/** @type {any} */ v) => { setS((x) => x && { ...x, ...v }); app.refreshSessions(); loadDetail(); }} />`;
+      grants=${grants} onRevoke=${revokeGrant} records=${app.me.records}
+      onScope=${(/** @type {any} */ v) => { setS((x) => x && { ...x, ...v }); app.refreshSessions(); loadDetail(); }} />`}`;
+}
+
+/** The context a new session will be told about, as removable chips (DESIGN §37.3). */
+function ContextChips({ s, onChange }) {
+  const drop = async (/** @type {number} */ i) => {
+    const next = s.context.filter((/** @type {any} */ _, /** @type {number} */ k) => k !== i);
+    try { await api("PATCH", `/api/sessions/${s.id}`, { context: next }); onChange(next); } catch (e) { toast(/** @type {any} */ (e).message); }
+  };
+  const label = (/** @type {any} */ c) => (c.kind === "page" ? t("ctx.page") : c.kind === "folder" ? t("ctx.folder") : t("ctx.map"));
+  return html`<div class="ctx-chips" aria-label=${t("ctx.label")}><span class="muted">${t("ctx.label")}</span>
+    ${s.context.map((/** @type {any} */ c, /** @type {number} */ i) => html`<span class="ctx-chip" key=${c.kind + c.id} title=${c.id}>
+      <span class="muted">${label(c)}</span> ${c.title || c.id}
+      <button type="button" class="ctx-x" aria-label=${t("ctx.remove", { name: c.title || c.id })} onClick=${() => drop(i)}>×</button></span>`)}</div>`;
+}
+
+/** The docked session's header: back to the list, the title, kind, machine and state. */
+function DockHead({ s, connected, onBack, full }) {
+  return html`<header class="dock-head">
+    <button type="button" class="icon-btn" aria-label=${t("dock.back")} title=${t("dock.back")} onClick=${onBack}>←</button>
+    <b class="dock-title">${s ? s.title || t("nav.untitled") : ""}</b>
+    ${s && html`<span class=${"kind-chip k-" + (s.kind === "code" ? "code" : "chat")}>${s.kind === "code" ? t("dock.code") : t("dock.chat")}</span>`}
+    ${s && s.machine && html`<span class="muted small">${s.machine}</span>`}
+    ${s && html`<span class=${"state s-" + baseState(s.state)}>${s.state}</span>`}
+    ${!connected && html`<span class="state s-offline">${t("dock.reconnecting")}</span>`}
+    ${s && html`<a class="icon-btn" href=${"/s/" + s.id} title=${t("dock.full")} aria-label=${t("dock.full")} onClick=${full}>⤢</a>`}
+  </header>`;
 }
 
 /** The first rendered block at or after seq (a deep link's target). */
@@ -454,27 +498,6 @@ function seqElement(/** @type {number} */ seq) {
     if (n >= seq && n < bestSeq) { best = el; bestSeq = n; }
   });
   return /** @type {HTMLElement|null} */ (best);
-}
-
-/**
- * The file viewer's state (DESIGN §27.3): a back stack of up to 20 paths. Opening a
- * path shows the panel (the sheet on phones); Back pops, close clears the stack.
- */
-function useFileView(app) {
-  const [stack, setStack] = useState(/** @type {string[]} */ ([]));
-  const open = useCallback((/** @type {string} */ p) => {
-    if (!p) return;
-    setStack((xs) => (xs[xs.length - 1] === p ? xs : xs.concat(p).slice(-20)));
-    app.showPanel();
-  }, []);
-  const file = stack.length ? {
-    path: stack[stack.length - 1],
-    depth: stack.length,
-    open,
-    back: () => setStack((xs) => xs.slice(0, -1)),
-    close: () => { setStack([]); app.setSheet(false); },
-  } : null;
-  return { open, file };
 }
 
 /**

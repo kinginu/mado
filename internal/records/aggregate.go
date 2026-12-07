@@ -221,3 +221,7 @@ func (r *Record) DayParts(vals []float64) []DayPart {
 	}
 	return out
 }
+
+// AggFns and AggGroups are the aggregate functions and groupings a query takes.
+func AggFns() []string    { return slices.Clone(aggFns) }
+func AggGroups() []string { return slices.Clone(aggGroups) }

@@ -3,6 +3,7 @@
 // pasted outline, and the banner of pending model proposals. The client sends only the
 // structural intent; the server decides every position and answers what moved.
 import { html, useRef, useState } from "../lib.js";
+import { t, fmtList } from "../i18n.js";
 import { toast } from "../components/toast.js";
 import { patchItem } from "./api.js";
 import {
@@ -10,10 +11,17 @@ import {
   relayout, removeLink, removePlacement, reorderChildren, unfreezeMap,
 } from "./maps_api.js";
 
-export const GROUP_JA = { plain: "並列", alternatives: "択一", sequence: "手順", tradeoff: "トレードオフ", parts: "構成要素" };
+/** A child group's name in the current locale (unknown kinds as they are). */
+export const groupName = (/** @type {string} */ g) => /** @type {Record<string, string>} */ ({
+  plain: t("map.group.plain"), alternatives: t("map.group.alternatives"), sequence: t("map.group.sequence"),
+  tradeoff: t("map.group.tradeoff"), parts: t("map.group.parts"),
+})[g] || g;
 const GROUPS = /** @type {const} */ (["plain", "alternatives", "sequence", "tradeoff", "parts"]);
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
-export const ARR_JA = { hybrid: "ハブと領域", blocks: "新聞型" };
+/** A layout arrangement's name in the current locale. */
+export const arrName = (/** @type {string} */ a) => /** @type {Record<string, string>} */ ({
+  hybrid: t("map.arr.hybrid"), blocks: t("map.arr.blocks"),
+})[a] || a;
 
 /** An item id from an English label, unique among the known items. */
 export function slug(/** @type {string} */ en, /** @type {string} */ prefix, /** @type {Record<string, any>} */ taken) {
@@ -26,36 +34,36 @@ export function slug(/** @type {string} */ en, /** @type {string} */ prefix, /**
   return id;
 }
 
-/** The maps routes' common refusals in Japanese (the hub answers in English for logs and tools). */
-const REFUSALS = /** @type {[RegExp, string][]} */ ([
-  [/has children on map .*remove the subtree/, "子があるので外せない（子を先に移すか，子ごと外す）"],
-  [/cannot move \S+ under its own subtree/, "自分の下へは移せない"],
-  [/the root of a map cannot move/, "地図の中心は動かせない"],
-  [/is already on map/, "その項目はもうこの地図にある"],
-  [/^(item|map) \S+ already exists/, "その id はもう使われている"],
-  [/is not on map|^no item /, "その項目はこの地図にない"],
-  [/^no map /, "その地図はない"],
-  [/^no link /, "そのつながりはない"],
-  [/a cross-link needs two different items/, "つながりには別々の二つの項目が要る"],
-  [/a trade-off has exactly two sides|already has its two sides/, "対立は二つの側だけ"],
-  [/axis and shared trait are for tradeoff groups only/, "軸と共通の性質は対立だけに付く"],
-  [/a parent is required|already has the root/, "親を選ぶ"],
-  [/a label \(ja or en\) is required|a title is required/, "名前が要る"],
-  [/is a draft: .*freeze it first/, "下書きの地図は変更のたびに配置し直される：先に確定する"],
-  [/is already frozen/, "地図はもう確定している"],
-  [/is not frozen/, "地図は確定していない"],
-  [/the order must name each child/, "並べ替えはすべての子を一度ずつ"],
-  [/no free cells|has no lanes/, "領域に空きがない：地図を配置し直す"],
-  [/at most 200 changes at once/, "一度に 200 件まで"],
-  [/a page describes /, "ページがこの項目を説明しているので統合できない"],
-  [/both items are on the same map/, "二つの項目が同じ地図にある：先にどちらかを外す"],
-  [/the hub is unreachable/, "ハブに届かない"],
+/** The maps routes' common refusals in plain words (the hub's own text is for logs and tools). */
+const REFUSALS = /** @type {[RegExp, () => string][]} */ ([
+  [/has children on map .*remove the subtree/, () => t("map.err.has_children")],
+  [/cannot move \S+ under its own subtree/, () => t("map.err.own_subtree")],
+  [/the root of a map cannot move/, () => t("map.err.root_fixed")],
+  [/is already on map/, () => t("map.err.already_on_map")],
+  [/^(item|map) \S+ already exists/, () => t("map.err.id_taken")],
+  [/is not on map|^no item /, () => t("map.err.not_on_map")],
+  [/^no map /, () => t("map.err.no_map")],
+  [/^no link /, () => t("map.err.no_link")],
+  [/a cross-link needs two different items/, () => t("map.err.link_two_items")],
+  [/a trade-off has exactly two sides|already has its two sides/, () => t("map.err.tradeoff_two")],
+  [/axis and shared trait are for tradeoff groups only/, () => t("map.err.axis_tradeoff_only")],
+  [/a parent is required|already has the root/, () => t("map.err.parent_required")],
+  [/a label \(ja or en\) is required|a title is required/, () => t("map.err.name_required")],
+  [/is a draft: .*freeze it first/, () => t("map.err.draft_freeze_first")],
+  [/is already frozen/, () => t("map.err.already_frozen")],
+  [/is not frozen/, () => t("map.err.not_frozen")],
+  [/the order must name each child/, () => t("map.err.order_each_child")],
+  [/no free cells|has no lanes/, () => t("map.err.no_room")],
+  [/at most 200 changes at once/, () => t("map.err.too_many_changes")],
+  [/a page describes /, () => t("map.err.page_describes")],
+  [/both items are on the same map/, () => t("map.err.same_map")],
+  [/the hub is unreachable/, () => t("map.err.unreachable")],
 ]);
-/** A refusal for people: Japanese when known, else the hub's own text. */
+/** A refusal for people: the plain words when known, else the hub's own text. */
 export function refusalText(/** @type {any} */ e) {
   const m = (e && e.message) || String(e);
   const hit = REFUSALS.find(([re]) => re.test(m));
-  return hit ? hit[1] : m;
+  return hit ? hit[1]() : m;
 }
 
 async function run(/** @type {() => Promise<any>} */ f) {
@@ -137,7 +145,8 @@ export function useDrag(/** @type {any} */ o) {
   const preview = pv && html`<g class="kbm-dragpv">
     ${pv.drop && pv.drop.zone !== "into" && html`<line class="kbm-dropline" x1=${pv.drop.n.x - 10} x2=${pv.drop.n.x + Math.max(60, pv.drop.n.w)}
       y1=${pv.drop.zone === "before" ? pv.drop.n.y - pv.drop.n.fs - 2 : pv.drop.n.y + 6} y2=${pv.drop.zone === "before" ? pv.drop.n.y - pv.drop.n.fs - 2 : pv.drop.n.y + 6} />`}
-    <text class="kbm-dragtext" x=${pv.x + 16} y=${pv.y - 12}>${pv.label}${pv.drop ? " → 「" + pv.drop.n.main + "」" + (pv.drop.zone === "into" ? "の子に" : pv.drop.zone === "before" ? "の前に" : "の後に") : ""}</text>
+    <text class="kbm-dragtext" x=${pv.x + 16} y=${pv.y - 12}>${pv.label}${pv.drop ? " → " + (pv.drop.zone === "into" ? t("map.edit.drop_into", { label: pv.drop.n.main })
+      : pv.drop.zone === "before" ? t("map.edit.drop_before", { label: pv.drop.n.main }) : t("map.edit.drop_after", { label: pv.drop.n.main })) : ""}</text>
   </g>`;
   return { down, move, up, target, preview, justDropped: () => Date.now() - dropped.current < 300 };
 }
@@ -178,13 +187,13 @@ export function EditPanel(/** @type {any} */ p) {
     const given = cid.trim();
     const item = given || slug(ce, mapID, { ...p.known, ...items });
     act(async () => {
-      if (onMap.has(item)) throw new Error("この地図にもうあります");
+      if (onMap.has(item)) throw new Error(t("map.edit.err_on_map"));
       const spec = { parent: sel, at: -1, group: cgrp };
       let r;
       if (given && p.known[item]) r = await insertPlacement(mapID, { ...spec, item_id: item });
       else {
-        if (!cj.trim()) throw new Error("ラベルを入れてください");
-        if (!ID_RE.test(item)) throw new Error("id は英小文字・数字・- で");
+        if (!cj.trim()) throw new Error(t("map.edit.err_label"));
+        if (!ID_RE.test(item)) throw new Error(t("map.edit.err_id"));
         r = await insertPlacement(mapID, { ...spec, item_id: item, new: { ja: cj.trim(), en: ce.trim() } });
       }
       setCj(""); setCe(""); setCid(""); setCgrp("plain");
@@ -206,58 +215,58 @@ export function EditPanel(/** @type {any} */ p) {
     return reorderChildren(mapID, pl.parent, order);
   });
   const del = () => {
-    if (!confirm("「" + lab(sel) + "」を地図から外しますか？" + (kids.length ? (sub ? "（子もまとめて）" : "") : ""))) return;
+    if (!confirm(kids.length && sub ? t("map.edit.remove_confirm_sub", { label: lab(sel) }) : t("map.edit.remove_confirm", { label: lab(sel) }))) return;
     act(async () => { await removePlacement(mapID, sel, sub); return null; });
   };
   const link = p.linking;
   return html`<div class="kbm-edit">
-    ${err && html`<p class="kbm-err" role="alert">変更できません：${err}</p>`}
-    <details open><summary>名前</summary>
-      <div class="kbm-row"><input value=${ja} onInput=${(e) => setJa(e.currentTarget.value)} placeholder="日本語" aria-label="日本語のラベル" />
-        <input value=${en} onInput=${(e) => setEn(e.currentTarget.value)} placeholder="English" aria-label="英語のラベル" />
-        <button type="button" class="kbm-btn small" disabled=${busy} onClick=${rename}>保存</button></div>
-      <div class="kbm-note">id: ${sel}（変わりません）</div>
+    ${err && html`<p class="kbm-err" role="alert">${t("map.edit.cannot_change", { err })}</p>`}
+    <details open><summary>${t("map.edit.name")}</summary>
+      <div class="kbm-row"><input value=${ja} onInput=${(e) => setJa(e.currentTarget.value)} placeholder=${t("map.edit.ph_ja")} aria-label=${t("map.edit.label_ja")} />
+        <input value=${en} onInput=${(e) => setEn(e.currentTarget.value)} placeholder=${t("map.edit.ph_en")} aria-label=${t("map.edit.label_en")} />
+        <button type="button" class="kbm-btn small" disabled=${busy} onClick=${rename}>${t("map.edit.save")}</button></div>
+      <div class="kbm-note">${t("map.edit.id_fixed", { id: sel })}</div>
     </details>
-    <details open><summary>子を追加</summary>
-      <div class="kbm-row"><input value=${cj} onInput=${(e) => setCj(e.currentTarget.value)} placeholder="日本語" disabled=${!!existing} aria-label="新しい子の日本語" />
-        <input value=${ce} onInput=${(e) => setCe(e.currentTarget.value)} placeholder="English" disabled=${!!existing} aria-label="新しい子の英語" /></div>
-      <div class="kbm-row"><input list="kbm-items" value=${cid} onInput=${(e) => setCid(e.currentTarget.value)} placeholder="既存の項目 id（検索）" aria-label="既存の項目" />
-        <select value=${cgrp} onChange=${(e) => setCgrp(e.currentTarget.value)} aria-label="新しい子のまとまり">
-          ${GROUPS.map((x) => html`<option key=${x} value=${x}>${GROUP_JA[x]}</option>`)}</select>
-        <button type="button" class="kbm-btn small" disabled=${busy} onClick=${addChild}>追加</button></div>
-      ${existing && html`<div class="kbm-note">既存：${existing.ja} / ${existing.en}${onMap.has(cid) ? "（この地図にあります）" : ""}</div>`}
+    <details open><summary>${t("map.edit.add_child")}</summary>
+      <div class="kbm-row"><input value=${cj} onInput=${(e) => setCj(e.currentTarget.value)} placeholder=${t("map.edit.ph_ja")} disabled=${!!existing} aria-label=${t("map.edit.child_ja")} />
+        <input value=${ce} onInput=${(e) => setCe(e.currentTarget.value)} placeholder=${t("map.edit.ph_en")} disabled=${!!existing} aria-label=${t("map.edit.child_en")} /></div>
+      <div class="kbm-row"><input list="kbm-items" value=${cid} onInput=${(e) => setCid(e.currentTarget.value)} placeholder=${t("map.edit.ph_existing")} aria-label=${t("map.edit.existing_item")} />
+        <select value=${cgrp} onChange=${(e) => setCgrp(e.currentTarget.value)} aria-label=${t("map.edit.child_group")}>
+          ${GROUPS.map((x) => html`<option key=${x} value=${x}>${groupName(x)}</option>`)}</select>
+        <button type="button" class="kbm-btn small" disabled=${busy} onClick=${addChild}>${t("map.edit.add")}</button></div>
+      ${existing && html`<div class="kbm-note">${t("map.edit.existing", { ja: existing.ja, en: existing.en })}${onMap.has(cid) ? t("map.edit.existing_on_map") : ""}</div>`}
       <datalist id="kbm-items">${Object.values(p.known).filter((x) => !onMap.has(x.id)).slice(0, 400).map((x) => html`<option key=${x.id} value=${x.id}>${x.ja} / ${x.en}</option>`)}</datalist>
     </details>
-    <details open=${kids.length > 0}><summary>子のまとまり（${GROUP_JA[/** @type {"plain"} */ (pl.group)] || pl.group}）</summary>
-      <div class="kbm-row"><select value=${grp} onChange=${(e) => setGrp(e.currentTarget.value)} aria-label="まとまりの種類">
-        ${GROUPS.map((x) => html`<option key=${x} value=${x}>${GROUP_JA[x]}</option>`)}</select>
-        <label class="kbm-inline">予定の子孫数 <input type="number" min="0" max="999" class="num" value=${expect} onInput=${(e) => setExpect(e.currentTarget.value)} /></label></div>
-      ${grp === "tradeoff" && html`<div class="kbm-note">トレードオフの子は 2 つまで（両端を 1 行に並べます）</div>
-        <div class="kbm-row"><input value=${ax.axis_ja} onInput=${(e) => setAx({ ...ax, axis_ja: e.currentTarget.value })} placeholder="軸 A ⇄ B" aria-label="軸" />
-        <input value=${ax.axis_en} onInput=${(e) => setAx({ ...ax, axis_en: e.currentTarget.value })} placeholder="axis A ⇄ B" aria-label="軸（英語）" /></div>
-        <div class="kbm-row"><input value=${ax.trait_ja} onInput=${(e) => setAx({ ...ax, trait_ja: e.currentTarget.value })} placeholder="共通の性質（任意）" aria-label="共通の性質" />
-        <input value=${ax.trait_en} onInput=${(e) => setAx({ ...ax, trait_en: e.currentTarget.value })} placeholder="shared trait" aria-label="共通の性質（英語）" /></div>`}
-      <div class="kbm-row"><button type="button" class="kbm-btn small" disabled=${busy} onClick=${saveGroup}>保存</button></div>
+    <details open=${kids.length > 0}><summary>${t("map.edit.grouping", { group: groupName(pl.group) })}</summary>
+      <div class="kbm-row"><select value=${grp} onChange=${(e) => setGrp(e.currentTarget.value)} aria-label=${t("map.edit.group_kind")}>
+        ${GROUPS.map((x) => html`<option key=${x} value=${x}>${groupName(x)}</option>`)}</select>
+        <label class="kbm-inline">${t("map.edit.expect")} <input type="number" min="0" max="999" class="num" value=${expect} onInput=${(e) => setExpect(e.currentTarget.value)} /></label></div>
+      ${grp === "tradeoff" && html`<div class="kbm-note">${t("map.edit.tradeoff_note")}</div>
+        <div class="kbm-row"><input value=${ax.axis_ja} onInput=${(e) => setAx({ ...ax, axis_ja: e.currentTarget.value })} placeholder=${t("map.edit.ph_axis")} aria-label=${t("map.edit.axis")} />
+        <input value=${ax.axis_en} onInput=${(e) => setAx({ ...ax, axis_en: e.currentTarget.value })} placeholder="axis A ⇄ B" aria-label=${t("map.edit.axis_en")} /></div>
+        <div class="kbm-row"><input value=${ax.trait_ja} onInput=${(e) => setAx({ ...ax, trait_ja: e.currentTarget.value })} placeholder=${t("map.edit.ph_trait")} aria-label=${t("map.edit.trait")} />
+        <input value=${ax.trait_en} onInput=${(e) => setAx({ ...ax, trait_en: e.currentTarget.value })} placeholder="shared trait" aria-label=${t("map.edit.trait_en")} /></div>`}
+      <div class="kbm-row"><button type="button" class="kbm-btn small" disabled=${busy} onClick=${saveGroup}>${t("map.edit.save")}</button></div>
     </details>
-    ${pl.parent && html`<details open><summary>位置</summary>
-      <div class="kbm-row"><button type="button" class="kbm-btn small" disabled=${busy || pl.ord === 0} onClick=${() => shift(-1)}>↑ 前へ</button>
-        <button type="button" class="kbm-btn small" disabled=${busy || pl.ord === sibs.length - 1} onClick=${() => shift(1)}>↓ 後へ</button>
-        <span class="kbm-note">別の親へは地図上でドラッグ（項目の上：子に，上端・下端：前後に）</span></div>
+    ${pl.parent && html`<details open><summary>${t("map.edit.position")}</summary>
+      <div class="kbm-row"><button type="button" class="kbm-btn small" disabled=${busy || pl.ord === 0} onClick=${() => shift(-1)}>${t("map.edit.earlier")}</button>
+        <button type="button" class="kbm-btn small" disabled=${busy || pl.ord === sibs.length - 1} onClick=${() => shift(1)}>${t("map.edit.later")}</button>
+        <span class="kbm-note">${t("map.edit.drag_note")}</span></div>
     </details>`}
-    <details open=${links.length > 0 || !!link}><summary>相互リンク（${links.length}）</summary>
-      ${links.map((l) => html`<div class="kbm-row" key=${l.from + l.to}><span class="kbm-link-txt">${lab(l.from)} → ${lab(l.to)}：${l.ja}</span>
-        <button type="button" class="kbm-btn small" onClick=${() => act(async () => { await removeLink(mapID, l.from, l.to); return null; })} aria-label="リンクを外す">×</button></div>`)}
-      ${!link && html`<div class="kbm-row"><button type="button" class="kbm-btn small" onClick=${() => p.setLinking({ from: sel })}>リンクを張る…</button></div>`}
-      ${link && !link.to && html`<div class="kbm-note">地図でリンク先をクリック</div>`}
+    <details open=${links.length > 0 || !!link}><summary>${t("map.edit.links", { n: links.length })}</summary>
+      ${links.map((l) => html`<div class="kbm-row" key=${l.from + l.to}><span class="kbm-link-txt">${lab(l.from)} → ${lab(l.to)}${t("map.sep")}${l.ja}</span>
+        <button type="button" class="kbm-btn small" onClick=${() => act(async () => { await removeLink(mapID, l.from, l.to); return null; })} aria-label=${t("map.edit.unlink")}>×</button></div>`)}
+      ${!link && html`<div class="kbm-row"><button type="button" class="kbm-btn small" title=${t("map.edit.link_title")} onClick=${() => p.setLinking({ from: sel })}>${t("map.edit.link")}</button></div>`}
+      ${link && !link.to && html`<div class="kbm-note">${t("map.edit.link_pick")}</div>`}
       ${link && link.to && html`<div class="kbm-row"><span class="kbm-link-txt">${lab(link.from)} → ${lab(link.to)}</span></div>
-        <div class="kbm-row"><input value=${phrase.ja} onInput=${(e) => setPhrase({ ...phrase, ja: e.currentTarget.value })} placeholder="語句" aria-label="リンクの語句" />
-        <input value=${phrase.en} onInput=${(e) => setPhrase({ ...phrase, en: e.currentTarget.value })} placeholder="phrase" aria-label="リンクの語句（英語）" />
-        <button type="button" class="kbm-btn small" onClick=${() => act(async () => { await addLink(mapID, { from: link.from, to: link.to, ja: phrase.ja, en: phrase.en }); p.setLinking(null); setPhrase({ ja: "", en: "" }); return null; })}>作成</button>
-        <button type="button" class="kbm-btn small secondary" onClick=${() => p.setLinking(null)}>中止</button></div>`}
+        <div class="kbm-row"><input value=${phrase.ja} onInput=${(e) => setPhrase({ ...phrase, ja: e.currentTarget.value })} placeholder=${t("map.edit.ph_phrase")} aria-label=${t("map.edit.phrase")} />
+        <input value=${phrase.en} onInput=${(e) => setPhrase({ ...phrase, en: e.currentTarget.value })} placeholder="phrase" aria-label=${t("map.edit.phrase_en")} />
+        <button type="button" class="kbm-btn small" onClick=${() => act(async () => { await addLink(mapID, { from: link.from, to: link.to, ja: phrase.ja, en: phrase.en }); p.setLinking(null); setPhrase({ ja: "", en: "" }); return null; })}>${t("map.edit.create")}</button>
+        <button type="button" class="kbm-btn small secondary" onClick=${() => p.setLinking(null)}>${t("map.edit.cancel")}</button></div>`}
     </details>
-    ${pl.parent && html`<details><summary>外す</summary>
-      <div class="kbm-row">${kids.length > 0 && html`<label class="kbm-inline"><input type="checkbox" checked=${sub} onChange=${(e) => setSub(e.currentTarget.checked)} /> 子 ${kids.length} 件もまとめて</label>`}
-        <button type="button" class="kbm-btn small danger" disabled=${busy || (kids.length > 0 && !sub)} onClick=${del}>地図から外す</button></div>
+    ${pl.parent && html`<details><summary>${t("map.edit.remove_head")}</summary>
+      <div class="kbm-row">${kids.length > 0 && html`<label class="kbm-inline"><input type="checkbox" checked=${sub} onChange=${(e) => setSub(e.currentTarget.checked)} /> ${t("map.edit.with_children", { n: kids.length })}</label>`}
+        <button type="button" class="kbm-btn small danger" disabled=${busy || (kids.length > 0 && !sub)} onClick=${del}>${t("map.edit.remove")}</button></div>
     </details>`}
   </div>`;
 }
@@ -272,17 +281,17 @@ export function MapAdmin(/** @type {any} */ p) {
     try { await run(f); await p.onChanged(null); } catch (e) { /* toasted */ }
   };
   return html`<div class="kbm-admin">
-    <span class=${"kbm-state " + m.state}>${frozen ? "固定（版 " + m.edition + "）" : "下書き"}</span>
-    <span class="kbm-note">${frozen ? "編集で動くのは影響するブロックの中だけ．動いた項目を表示します．" : "下書きでは編集のたびに配置し直します．"}</span>
+    <span class=${"kbm-state " + m.state}>${frozen ? t("map.admin.frozen", { n: m.edition }) : t("map.admin.draft")}</span>
+    <span class="kbm-note">${frozen ? t("map.admin.frozen_note") : t("map.admin.draft_note")}</span>
     ${frozen
-      ? html`<button type="button" class="kbm-btn small" onClick=${() => act("固定を解除しますか？以後は編集のたびに全体を配置し直すので，覚えた位置が変わります．", () => unfreezeMap(m.id))}>固定を解除</button>
-        <button type="button" class="kbm-btn small" onClick=${p.onEdition}>新しい版…</button>`
-      : html`<button type="button" class="kbm-btn small" onClick=${() => act("この配置で固定しますか？以後は位置が保たれます．", () => freezeMap(m.id))}>固定する</button>
-        <button type="button" class="kbm-btn small" onClick=${() => act("", () => relayout(m.id))}>配置し直す</button>`}
-    <label class="kbm-inline">種類 <select value=${kind} aria-label="地図の種類"
-      onChange=${(e) => { const v = e.currentTarget.value; act(v === "project" ? "プロジェクトの地図にしますか？色は理解ではなく各項目の検証・進みを表します．" : "主題の地図に戻しますか？色は理解を表します（状態は残ります）．", () => patchMap(m.id, { kind: v })); }}>
-      <option value="subject">主題（理解）</option><option value="project">プロジェクト（検証・進み）</option></select></label>
-    <button type="button" class="kbm-btn small secondary" onClick=${() => act("領域の色を割り当て直しますか？覚えた色が変わります．", () => recolour(m.id))}>色を塗り直す</button>
+      ? html`<button type="button" class="kbm-btn small" onClick=${() => act(t("map.admin.unfreeze_confirm"), () => unfreezeMap(m.id))}>${t("map.admin.unfreeze")}</button>
+        <button type="button" class="kbm-btn small" onClick=${p.onEdition}>${t("map.admin.new_edition")}</button>`
+      : html`<button type="button" class="kbm-btn small" onClick=${() => act(t("map.admin.freeze_confirm"), () => freezeMap(m.id))}>${t("map.admin.freeze")}</button>
+        <button type="button" class="kbm-btn small" onClick=${() => act("", () => relayout(m.id))}>${t("map.admin.relayout")}</button>`}
+    <label class="kbm-inline">${t("map.admin.kind")} <select value=${kind} aria-label=${t("map.admin.kind_label")}
+      onChange=${(e) => { const v = e.currentTarget.value; act(v === "project" ? t("map.admin.to_project_confirm") : t("map.admin.to_subject_confirm"), () => patchMap(m.id, { kind: v })); }}>
+      <option value="subject">${t("map.admin.kind_subject")}</option><option value="project">${t("map.admin.kind_project")}</option></select></label>
+    <button type="button" class="kbm-btn small secondary" onClick=${() => act(t("map.admin.recolour_confirm"), () => recolour(m.id))}>${t("map.admin.recolour")}</button>
   </div>`;
 }
 
@@ -297,17 +306,17 @@ export function EditionDialog(/** @type {any} */ p) {
     setBusy(true);
     try { p.onProposed(await run(() => proposeEdition(p.tree.map.id, { arrangement: arr, kind: other ? "conservative" : kind }))); } catch (e) { setBusy(false); }
   };
-  return html`<div class="kbm-dialog" role="dialog" aria-label="新しい版"><div class="kbm-dialog-box">
-    <h2>新しい版</h2>
-    <p class="kbm-note">新しい版は今の配置の横に並べて比べ，採用するまで今の配置は変わりません．</p>
-    <label class="kbm-inline">配置 <select value=${arr} onChange=${(e) => setArr(e.currentTarget.value)}>
-      <option value="hybrid">${ARR_JA.hybrid}（hybrid）</option><option value="blocks">${ARR_JA.blocks}（blocks）</option></select></label>
+  return html`<div class="kbm-dialog" role="dialog" aria-label=${t("map.edition.new")}><div class="kbm-dialog-box">
+    <h2>${t("map.edition.new")}</h2>
+    <p class="kbm-note">${t("map.edition.dialog_note")}</p>
+    <label class="kbm-inline">${t("map.edition.arrangement")} <select value=${arr} onChange=${(e) => setArr(e.currentTarget.value)}>
+      ${["hybrid", "blocks"].map((x) => html`<option key=${x} value=${x}>${t("map.edition.arr_option", { name: arrName(x), id: x })}</option>`)}</select></label>
     ${other
-      ? html`<p class="kbm-warnbox">配置を変えると地図を一から並べ直します．ほとんどすべての項目の位置が変わり，覚えた場所は役に立たなくなります．比べる画面で動く数を確かめてから決めてください．</p>`
-      : html`<label class="kbm-radio"><input type="radio" name="kind" checked=${kind === "conservative"} onChange=${() => setKind("conservative")} /> 控えめに整理（領域の大きさを数に合わせ直す．各トピックは自分の列に残る）</label>
-        <label class="kbm-radio"><input type="radio" name="kind" checked=${kind === "grow-only"} onChange=${() => setKind("grow-only")} /> 広げるだけ（項目は動かさず，あふれた領域の外側の列を伸ばす）</label>`}
-    <div class="kbm-row end"><button type="button" class="kbm-btn secondary" onClick=${p.onClose}>やめる</button>
-      <button type="button" class="kbm-btn" disabled=${busy} onClick=${go}>比べる</button></div>
+      ? html`<p class="kbm-warnbox">${t("map.edition.rearrange_warn")}</p>`
+      : html`<label class="kbm-radio" title=${t("map.edition.conservative_title")}><input type="radio" name="kind" checked=${kind === "conservative"} onChange=${() => setKind("conservative")} /> ${t("map.edition.conservative")}</label>
+        <label class="kbm-radio" title=${t("map.edition.grow_title")}><input type="radio" name="kind" checked=${kind === "grow-only"} onChange=${() => setKind("grow-only")} /> ${t("map.edition.grow")}</label>`}
+    <div class="kbm-row end"><button type="button" class="kbm-btn secondary" onClick=${p.onClose}>${t("map.edit.close_dialog")}</button>
+      <button type="button" class="kbm-btn" disabled=${busy} onClick=${go}>${t("map.edition.compare")}</button></div>
   </div></div>`;
 }
 
@@ -318,19 +327,19 @@ export function ProposalBanner(/** @type {any} */ p) {
   const a = p.proposals[0];
   const pv = p.preview;
   const decide = async (/** @type {"approve"|"reject"} */ d) => {
-    try { await run(() => decideProposal(a.approval_id, d)); toast(d === "approve" ? "提案を承認しました" : "提案を却下しました", "info"); p.onDecided(d); } catch (e) { /* toasted */ }
+    try { await run(() => decideProposal(a.approval_id, d)); toast(d === "approve" ? t("map.proposal.approved") : t("map.proposal.rejected"), "info"); p.onDecided(d); } catch (e) { /* toasted */ }
   };
   const m = pv && pv.result && pv.result.metrics;
   const hidden = (a.hidden || []).reduce((n, /** @type {number} */ x) => n + (x || 0), 0);
   return html`<div class="kbm-banner proposal">
-    <span><b>AI の構造変更の提案${p.proposals.length > 1 ? "（" + p.proposals.length + " 件）" : ""}</b>：${a.title}${a.session_title ? "（" + a.session_title + "）" : ""}${a.reason ? "　" + a.reason : ""}</span>
-    <button type="button" class="kbm-btn small" aria-pressed=${pv ? "true" : "false"} onClick=${() => p.onPreview(pv ? null : a)}>プレビュー</button>
-    ${hidden > 0 && html`<span class="bad">他に ${hidden} 個の非表示の項目を含む（AI には見えない枝ごと外れる）</span>`}
-    ${pv && pv.error && html`<span class="bad">プレビューできません：${pv.error}</span>`}
-    ${m && html`<span class="kbm-metrics">追加 ${pv.added} ・動く項目 <b class=${m.moved ? "bad" : ""}>${m.moved}</b> / ${m.common}（最大 ${m.max_rows} 行）・順序の逆転 <b class=${m.order_violations ? "bad" : ""}>${m.order_violations}</b>${pv.result.overflow && pv.result.overflow.length ? html`・<b class="bad">あふれる領域 ${pv.result.overflow.map(p.label).join("，")}</b>` : ""}${p.draft ? "（下書き：全体を配置し直します）" : ""}</span>`}
-    <button type="button" class="kbm-btn small" onClick=${() => decide("approve")}>承認</button>
-    <button type="button" class="kbm-btn small danger" onClick=${() => decide("reject")}>却下</button>
-    <a href="/approvals">カードを開く</a>
+    <span><b>${p.proposals.length > 1 ? t("map.proposal.head_n", { n: p.proposals.length }) : t("map.proposal.head")}</b>${t("map.sep")}${a.title}${a.session_title ? t("map.paren", { x: a.session_title }) : ""}${a.reason ? t("map.space") + a.reason : ""}</span>
+    <button type="button" class="kbm-btn small" aria-pressed=${pv ? "true" : "false"} onClick=${() => p.onPreview(pv ? null : a)}>${t("map.proposal.preview")}</button>
+    ${hidden > 0 && html`<span class="bad">${t("map.proposal.hidden", { n: hidden })}</span>`}
+    ${pv && pv.error && html`<span class="bad">${t("map.proposal.preview_failed", { err: pv.error })}</span>`}
+    ${m && html`<span class="kbm-metrics">${t("map.proposal.added", { n: pv.added })}${t("map.dot")}${t("map.metrics.moving")} <b class=${m.moved ? "bad" : ""}>${m.moved}</b> / ${m.common}${t("map.metrics.max_rows", { n: m.max_rows })}${t("map.dot")}${t("map.metrics.order")} <b class=${m.order_violations ? "bad" : ""}>${m.order_violations}</b>${pv.result.overflow && pv.result.overflow.length ? html`${t("map.dot")}<b class="bad">${t("map.proposal.overflow", { list: fmtList(pv.result.overflow.map(p.label)) })}</b>` : ""}${p.draft ? t("map.proposal.draft") : ""}</span>`}
+    <button type="button" class="kbm-btn small" onClick=${() => decide("approve")}>${t("map.proposal.approve")}</button>
+    <button type="button" class="kbm-btn small danger" onClick=${() => decide("reject")}>${t("map.proposal.reject")}</button>
+    <a href="/approvals">${t("map.proposal.open_card")}</a>
   </div>`;
 }
 
@@ -359,25 +368,25 @@ export function parseOutline(/** @type {string} */ text) {
       const [name, ...rest] = k[1].split(/[:：]/);
       const nm = name.trim();
       group = /** @type {any} */ (kinds)[nm] || (GROUPS.includes(/** @type {any} */ (nm)) ? nm : "");
-      if (!group) { errors.push((ln + 1) + " 行目：知らない種類「" + nm + "」"); group = "plain"; }
+      if (!group) { errors.push(t("map.outline.unknown_kind", { line: ln + 1, kind: nm })); group = "plain"; }
       axis = rest.join(":").trim();
     }
     let id = "";
     const idm = /\{([^}]+)\}\s*$/.exec(s);
-    if (idm) { id = idm[1].trim(); s = s.slice(0, idm.index).trim(); if (!ID_RE.test(id)) errors.push((ln + 1) + " 行目：id「" + id + "」は使えません"); }
+    if (idm) { id = idm[1].trim(); s = s.slice(0, idm.index).trim(); if (!ID_RE.test(id)) errors.push(t("map.outline.bad_id", { line: ln + 1, id })); }
     const [ja, en] = s.split(/\s+\/\s+/);
     while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
     const parent = stack.length ? stack[stack.length - 1].node : null;
-    if (!parent && nodes.length) errors.push((ln + 1) + " 行目：根は 1 つだけです（字下げしてください）");
+    if (!parent && nodes.length) errors.push(t("map.outline.one_root", { line: ln + 1 }));
     const node = { ja: (ja || "").trim(), en: (en || "").trim(), id, group, axis_ja: group === "tradeoff" ? axis : "", parent: parent ? parent : null,
       depth: parent ? parent.depth + 1 : 0, children: /** @type {any[]} */ ([]), line: ln + 1 };
     if (parent) parent.children.push(node);
-    if (node.depth > 4) errors.push((ln + 1) + " 行目：根から 4 段までです");
-    if (group === "tradeoff" && !axis) errors.push((ln + 1) + " 行目：対立には軸（対立: A ⇄ B）が要ります");
+    if (node.depth > 4) errors.push(t("map.outline.too_deep", { line: ln + 1 }));
+    if (group === "tradeoff" && !axis) errors.push(t("map.outline.need_axis", { line: ln + 1 }));
     nodes.push(node);
     stack.push({ indent, node });
   });
-  for (const n of nodes) if (n.group === "tradeoff" && n.children.length > 2) errors.push(n.line + " 行目：対立の子は 2 つまでです");
+  for (const n of nodes) if (n.group === "tradeoff" && n.children.length > 2) errors.push(t("map.outline.tradeoff_two", { line: n.line }));
   return { nodes, errors };
 }
 
@@ -413,7 +422,7 @@ export function CreateMapDialog(/** @type {any} */ p) {
   const root = parsed.nodes[0];
   const ok = root && ID_RE.test(mid) && tj.trim() && !parsed.errors.length;
   const create = async () => {
-    setBusy("作成中…");
+    setBusy(t("map.create.busy"));
     try {
       await createMap({ id: mid, title_ja: tj.trim(), title_en: te.trim(), arrangement: arr, kind, outline: toOutline(root) });
       p.onCreated(mid);
@@ -423,26 +432,26 @@ export function CreateMapDialog(/** @type {any} */ p) {
     }
   };
   const row = (/** @type {any} */ n) => html`<li key=${n.line}><span class="kbm-pv-label">${n.ja}${n.en ? " / " + n.en : ""}</span>
-    <code>${n.use}</code>${n.existing ? html`<span class="kbm-tag">既存</span>` : null}
-    ${n.group !== "plain" ? html`<span class="kbm-tag">${GROUP_JA[/** @type {"plain"} */ (n.group)]}${n.axis_ja ? "：" + n.axis_ja : ""}</span>` : null}
+    <code>${n.use}</code>${n.existing ? html`<span class="kbm-tag">${t("map.create.existing")}</span>` : null}
+    ${n.group !== "plain" ? html`<span class="kbm-tag">${groupName(n.group)}${n.axis_ja ? t("map.sep") + n.axis_ja : ""}</span>` : null}
     ${n.children.length ? html`<ul>${n.children.map(row)}</ul>` : null}</li>`;
-  return html`<div class="kbm-dialog" role="dialog" aria-label="新しい地図"><div class="kbm-dialog-box wide">
-    <h2>新しい地図</h2>
-    <div class="kbm-row"><input value=${mid} onInput=${(e) => setMid(e.currentTarget.value.trim())} placeholder="地図の id（英小文字）" aria-label="地図の id" />
-      <input value=${tj} onInput=${(e) => setTj(e.currentTarget.value)} placeholder="題名" aria-label="題名" />
-      <input value=${te} onInput=${(e) => setTe(e.currentTarget.value)} placeholder="English title" aria-label="英語の題名" />
-      <select value=${arr} onChange=${(e) => setArr(e.currentTarget.value)} aria-label="配置"><option value="hybrid">${ARR_JA.hybrid}</option><option value="blocks">${ARR_JA.blocks}</option></select>
-      <select value=${kind} onChange=${(e) => setKind(e.currentTarget.value)} aria-label="種類"><option value="subject">主題</option><option value="project">プロジェクト</option></select></div>
+  return html`<div class="kbm-dialog" role="dialog" aria-label=${t("map.create.title")}><div class="kbm-dialog-box wide">
+    <h2>${t("map.create.title")}</h2>
+    <div class="kbm-row"><input value=${mid} onInput=${(e) => setMid(e.currentTarget.value.trim())} placeholder=${t("map.create.ph_id")} aria-label=${t("map.create.id")} />
+      <input value=${tj} onInput=${(e) => setTj(e.currentTarget.value)} placeholder=${t("map.create.ph_title")} aria-label=${t("map.create.ph_title")} />
+      <input value=${te} onInput=${(e) => setTe(e.currentTarget.value)} placeholder="English title" aria-label=${t("map.create.title_en")} />
+      <select value=${arr} onChange=${(e) => setArr(e.currentTarget.value)} aria-label=${t("map.edition.arrangement")}><option value="hybrid">${arrName("hybrid")}</option><option value="blocks">${arrName("blocks")}</option></select>
+      <select value=${kind} onChange=${(e) => setKind(e.currentTarget.value)} aria-label=${t("map.admin.kind")}><option value="subject">${t("map.create.subject")}</option><option value="project">${t("map.create.project")}</option></select></div>
     <div class="kbm-create">
-      <textarea value=${text} onInput=${(e) => setText(e.currentTarget.value)} rows="16" spellcheck="false" aria-label="アウトライン"
-        placeholder=${"字下げしたアウトラインを貼り付け\n例：\nオペレーティングシステム / Operating systems\n  プロセス / Processes [手順]\n    生成 / Creation\n    終了 / Exit\n  スケジューリング / Scheduling [対立: 公平 ⇄ 応答性]\n    ラウンドロビン / Round robin {os-rr}\n    優先度 / Priority"}></textarea>
-      <div class="kbm-preview">${root ? html`<ul class="kbm-tree">${row(root)}</ul>` : html`<p class="kbm-note">プレビューがここに出ます</p>`}
+      <textarea value=${text} onInput=${(e) => setText(e.currentTarget.value)} rows="16" spellcheck="false" aria-label=${t("map.create.outline")}
+        placeholder=${t("map.create.outline_ph")}></textarea>
+      <div class="kbm-preview">${root ? html`<ul class="kbm-tree">${row(root)}</ul>` : html`<p class="kbm-note">${t("map.create.preview_here")}</p>`}
         ${parsed.errors.map((e) => html`<p class="kbm-err" key=${e}>${e}</p>`)}
-        ${root && html`<p class="kbm-note">${parsed.nodes.length} 項目（新規 ${parsed.nodes.filter((n) => !n.existing).length}）．作成すると下書きとして配置されます．</p>`}</div>
+        ${root && html`<p class="kbm-note">${t("map.create.summary", { n: parsed.nodes.length, fresh: parsed.nodes.filter((n) => !n.existing).length })}</p>`}</div>
     </div>
     <div class="kbm-row end">${busy && html`<span class="kbm-note">${busy}</span>`}
-      <button type="button" class="kbm-btn secondary" onClick=${p.onClose}>やめる</button>
-      <button type="button" class="kbm-btn" disabled=${!ok || !!busy} onClick=${create}>作成</button></div>
+      <button type="button" class="kbm-btn secondary" onClick=${p.onClose}>${t("map.edit.close_dialog")}</button>
+      <button type="button" class="kbm-btn" disabled=${!ok || !!busy} onClick=${create}>${t("map.edit.create")}</button></div>
   </div></div>`;
 }
 
@@ -453,15 +462,15 @@ export function EmptyMap(/** @type {any} */ p) {
     const id = slug(en, p.mapID, p.known || {});
     setBusy(true);
     try {
-      if (!ID_RE.test(id)) throw new Error("id を作れません（英語のラベルを入れてください）");
+      if (!ID_RE.test(id)) throw new Error(t("map.empty.err_id"));
       await insertPlacement(p.mapID, { item_id: id, parent: "", new: { ja: ja.trim(), en: en.trim() } });
       p.onChanged(null);
     } catch (e) { toast(refusalText(e)); setBusy(false); }
   };
-  return html`<div class="kbm-empty"><p>この地図にはまだ項目がありません．まず根（地図全体の主題）を置きます．</p>
-    <div class="kbm-row"><input value=${ja} onInput=${(e) => setJa(e.currentTarget.value)} placeholder="日本語" aria-label="根の日本語" />
-      <input value=${en} onInput=${(e) => setEn(e.currentTarget.value)} placeholder="English" aria-label="根の英語" />
-      <button type="button" class="kbm-btn small" disabled=${busy || !ja.trim()} onClick=${place}>根を置く</button></div></div>`;
+  return html`<div class="kbm-empty"><p>${t("map.empty.note")}</p>
+    <div class="kbm-row"><input value=${ja} onInput=${(e) => setJa(e.currentTarget.value)} placeholder=${t("map.edit.ph_ja")} aria-label=${t("map.empty.root_ja")} />
+      <input value=${en} onInput=${(e) => setEn(e.currentTarget.value)} placeholder=${t("map.edit.ph_en")} aria-label=${t("map.empty.root_en")} />
+      <button type="button" class="kbm-btn small" disabled=${busy || !ja.trim()} onClick=${place}>${t("map.empty.place")}</button></div></div>`;
 }
 
 /* ----------------------------------------------------- split a region */
@@ -499,6 +508,6 @@ export async function splitRegion(/** @type {any} */ tree, /** @type {string} */
   try { for (const m of (await listMaps()).maps || []) taken.add(m.id); } catch (e) { /* the create answers 409 */ }
   for (let n = 2; taken.has(id); n++) id = (tree.map.id + "-" + root).slice(0, 56) + "-" + n;
   await createMap({ id, title_ja: title, arrangement: tree.map.arrangement, kind: tree.kind || "subject", root });
-  for (let i = 0; i < ops.length; i += 200) await applyStructure(id, ops.slice(i, i + 200), "「" + (tree.map.title_ja || tree.map.id) + "」の領域から");
+  for (let i = 0; i < ops.length; i += 200) await applyStructure(id, ops.slice(i, i + 200), t("map.split.reason", { title: tree.map.title_ja || tree.map.id }));
   return id;
 }

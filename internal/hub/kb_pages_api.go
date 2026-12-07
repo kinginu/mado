@@ -321,7 +321,8 @@ func (h *Hub) apiKBReader(w http.ResponseWriter, r *http.Request, ws *WebSession
 		kbError(w, err)
 		return
 	}
-	opt := h.kbPersonReader(sub)
+	opt := h.kbPersonReader(sub, id)
+	opt.Tags = h.basisTags(ctx, sub, p) // what a model reads (DESIGN §39.7)
 	if q.Get("versions") == "1" {
 		secs, err := h.kb.store.Sections(ctx, sub, id)
 		if err != nil {
@@ -445,7 +446,7 @@ func (h *Hub) apiKBPageRecords(w http.ResponseWriter, r *http.Request, ws *WebSe
 	}
 	out := map[string]RecordTable{}
 	for _, ref := range kb.CollectTargets(p.HTML).Records {
-		out[ref] = h.kbRecordTable(ws.User.Sub, ref)
+		out[ref] = h.kbRecordTable(ws.User.Sub, p.ID, ref)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"records": out})
 }

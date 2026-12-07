@@ -1,5 +1,6 @@
 // A small promise wrapper over IndexedDB for the offline store (DESIGN §33.22): one
 // database per user, three object stores, nothing else. No library.
+import { t } from "../i18n.js";
 
 /** @param {IDBRequest} r @returns {Promise<any>} */
 export function req(r) {
@@ -26,7 +27,7 @@ export function open(/** @type {string} */ name) {
     };
     r.onsuccess = () => ok(new DB(r.result));
     r.onerror = () => bad(r.error);
-    r.onblocked = () => bad(new Error("the offline store is open in another tab"));
+    r.onblocked = () => bad(new Error(t("kb.offline.db_blocked")));
   });
 }
 

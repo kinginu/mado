@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -75,6 +76,8 @@ type Block struct {
 	ProposalID string // KindRecordType
 
 	ApprovalID string // KindToolApproval
+
+	Op string // KindToolUse of a hub tool: what the call did (toolop.go)
 }
 
 // IsImage reports a file block the page can show inline.
@@ -245,7 +248,21 @@ func blocks(raw []byte, dc int) []Block {
 		}
 		_ = json.Unmarshal(raw, &l)
 		return []Block{{Kind: KindSystem, Label: "error", Text: l.Message, IsError: true}}
+	case "attachment":
+		return []Block{c.attachmentBlock(raw)}
+	case "mado_unparsable":
+		// A transcript line that is not JSON (crash residue): kept, hidden by default.
+		var l struct {
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(raw, &l)
+		b := Block{Kind: KindSystem, Label: "unparsable", Text: fmt.Sprintf("unparsable transcript line (%d bytes)", len(l.Text)), Noise: true}
+		c.detail(&b, l.Text)
+		return []Block{b}
 	default:
+		if TranscriptBookkeeping(e.Type) {
+			return []Block{c.bookkeepingBlock(e.Type, raw)}
+		}
 		return []Block{c.rawBlock(e.Type, raw)}
 	}
 	for i := range out {
@@ -397,6 +414,9 @@ func (c cut) messageBlocks(role string, content json.RawMessage, raw []byte) []B
 			out = append(out, Block{Kind: KindThinking, Label: "thinking", Text: "(redacted)"})
 		case "tool_use", "server_tool_use":
 			b := Block{Kind: KindToolUse, Label: cb.Name, Text: ToolInputSummary(cb.Name, cb.Input), ToolID: cb.ID}
+			if op, target, ok := hubToolOp(cb.Name, cb.Input); ok {
+				b.Op, b.Text = op, Abbrev(target, maxInput)
+			}
 			c.detail(&b, prettyJSON(cb.Input))
 			if cb.Name == "Agent" || cb.Name == "Task" {
 				var in struct {
@@ -417,6 +437,16 @@ func (c cut) messageBlocks(role string, content json.RawMessage, raw []byte) []B
 			out = append(out, b)
 		case "image":
 			out = append(out, Block{Kind: KindSystem, Label: role, Text: "(image)"})
+		case "fallback":
+			// A block Claude Code writes when it fell back (seen in real transcripts); a neutral notice.
+			var m map[string]any
+			b, _ := json.Marshal(cb)
+			_ = json.Unmarshal(b, &m)
+			fb := Block{Kind: KindSystem, Label: "fallback", Text: "fallback"}
+			if s := scalarSummary(m, map[string]bool{"type": true, "is_error": true}); s != "" {
+				fb.Text += " · " + s
+			}
+			out = append(out, fb)
 		case "mado_file":
 			out = append(out, Block{Kind: KindFile, Label: cb.Name, Text: cb.Name, Detail: cb.Mime, FileID: cb.FileID, Mime: cb.Mime,
 				Origin: cb.Origin})
@@ -457,6 +487,83 @@ func (c cut) resultBlock(e envelope) Block {
 	}
 	b := Block{Kind: KindResult, Label: "result", Text: strings.Join(parts, " · "), IsError: e.IsError}
 	c.detailIfLonger(&b, e.Result, 0)
+	return b
+}
+
+// TranscriptBookkeeping reports a transcript line type that is not conversation
+// (DESIGN §34.2): Claude Code's own types are kebab-case, stream-json's snake_case.
+func TranscriptBookkeeping(typ string) bool {
+	switch typ {
+	case "mode", "summary", "tag":
+		return true
+	}
+	return strings.Contains(typ, "-")
+}
+
+// scalarSummary lists an object's short scalar fields, for a one-line notice.
+func scalarSummary(m map[string]any, skip map[string]bool) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		if !skip[k] {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var parts []string
+	for _, k := range keys {
+		switch v := m[k].(type) {
+		case string:
+			if v != "" {
+				parts = append(parts, k+": "+Abbrev(strings.Join(strings.Fields(v), " "), 80))
+			}
+		case bool, float64, json.Number:
+			parts = append(parts, fmt.Sprintf("%s: %v", k, v))
+		}
+	}
+	return Abbrev(strings.Join(parts, " · "), 240)
+}
+
+var transcriptEnvelope = map[string]bool{"type": true, "uuid": true, "parentUuid": true, "logicalParentUuid": true, "sessionId": true,
+	"timestamp": true, "cwd": true, "version": true, "gitBranch": true, "userType": true, "isSidechain": true, "entrypoint": true,
+	"slug": true, "promptId": true}
+
+// bookkeepingBlock is a hidden one-line notice for a non-conversational line.
+func (c cut) bookkeepingBlock(typ string, raw []byte) Block {
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	b := Block{Kind: KindSystem, Label: typ, Text: typ, Noise: true}
+	if s := scalarSummary(m, transcriptEnvelope); s != "" {
+		b.Text = typ + " · " + s
+	}
+	c.detail(&b, prettyJSON(raw))
+	return b
+}
+
+// attachmentBlock is the compact form of a transcript attachment line: its kind and
+// the names it carries; the content is the collapsed detail.
+func (c cut) attachmentBlock(raw []byte) Block {
+	var l struct {
+		Attachment json.RawMessage `json:"attachment"`
+	}
+	_ = json.Unmarshal(raw, &l)
+	var m map[string]any
+	_ = json.Unmarshal(l.Attachment, &m)
+	kind, _ := m["type"].(string)
+	b := Block{Kind: KindSystem, Label: "attachment", Text: "attachment"}
+	if kind != "" {
+		b.Text += ": " + kind
+	}
+	for _, k := range []string{"filename", "path", "file_path", "displayPath", "name", "hookName"} {
+		if v, ok := m[k].(string); ok && v != "" {
+			b.Text += " · " + Abbrev(v, 120)
+			break
+		}
+	}
+	if len(l.Attachment) > 0 {
+		c.detail(&b, prettyJSON(l.Attachment))
+	} else {
+		c.detail(&b, prettyJSON(raw))
+	}
 	return b
 }
 

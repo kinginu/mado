@@ -92,7 +92,14 @@ type Type struct {
 	Fields      []Field `json:"fields" toml:"fields"`
 	Views       Views   `json:"views" toml:"views"`
 	Summary     string  `json:"summary" toml:"summary"`
-	Builtin     bool    `json:"-" toml:"-"`
+	// ProjectScoped: every record of the type belongs to a project.
+	ProjectScoped bool `json:"project_scoped,omitempty" toml:"project_scoped"`
+	// ProjectOptional: a project-scoped type whose records may also stand without one
+	// (work items from the inbox); defaults still take the project. Built-ins only.
+	ProjectOptional bool `json:"project_optional,omitempty" toml:"project_optional"`
+	// Managed: written by the hub and its own tools only (attempts); built-ins only.
+	Managed bool `json:"managed,omitempty" toml:"managed"`
+	Builtin bool `json:"-" toml:"-"`
 }
 
 var (

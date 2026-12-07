@@ -4,13 +4,15 @@
 // a budget with LRU eviction, the hub's reachability and the last known identity.
 import { get } from "../api.js";
 import * as idb from "./offline_db.js";
+import { t } from "../i18n.js";
 
 const LS_ME = "mado.offline.me";
 const LS_STORE = "mado.offline.store";
 const LS_LOGOUT = "mado.offline.logout";
 const PREFIX = "mado-offline-";
 export const TIMEOUT_MS = 5000;
-export const NOT_HERE = "オフライン：この端末には保存されていない．オンラインのときに開くか，地図・フォルダ・ページを「この端末に保存」にしておくと読める．";
+/** The notice for something this device does not keep (in the current locale). */
+export const notHereText = () => t("kb.offline.not_here");
 /** Small lists the home, the reading list and the map need; never evicted. */
 const INFRA = new Set(["pages", "folders", "maps", "unread", "items", "counts", "shared"]);
 export const DEFAULT_BUDGET = 100 * 1024 * 1024;
@@ -146,7 +148,7 @@ async function db() {
   return d;
 }
 
-/** Logout and 「この端末のデータを消す」: every offline database of this origin, the identity, the per-user caches. */
+/** Logout and "Delete this device's data": every offline database of this origin, the identity, the per-user caches. */
 export async function wipe() {
   const d = dbp ? await dbp.catch(() => null) : null;
   if (d) d.close();
@@ -177,8 +179,8 @@ export function logoutPending() { try { return localStorage.getItem(LS_LOGOUT) =
 
 export function withTimeout(/** @type {Promise<any>} */ p, /** @type {number} */ ms) {
   return new Promise((ok, bad) => {
-    const t = setTimeout(() => bad(Object.assign(new Error("the hub did not answer in time"), { status: 0, timeout: true })), ms);
-    p.then((v) => { clearTimeout(t); ok(v); }, (e) => { clearTimeout(t); bad(e); });
+    const tm = setTimeout(() => bad(Object.assign(new Error(t("kb.offline.timeout")), { status: 0, timeout: true })), ms);
+    p.then((v) => { clearTimeout(tm); ok(v); }, (e) => { clearTimeout(tm); bad(e); });
   });
 }
 
@@ -207,7 +209,7 @@ function probe() {
   };
   setTimeout(step, 3000);
 }
-/** Asks the hub now (the 「再接続」 button, `online`); resolves to whether it answered. */
+/** Asks the hub now (the "Reconnect" button, `online`); resolves to whether it answered. */
 export async function retryNow() {
   try { const m = await withTimeout(get("/api/me"), TIMEOUT_MS); rememberMe(m); setReachable(true); return true; } catch (e) { setReachable(false); return false; }
 }
@@ -285,7 +287,7 @@ export async function entriesOf(/** @type {string} */ kind) {
 // --- reading through
 
 /** An error for something the views cannot have while offline. */
-export function notHere() { return Object.assign(new Error(NOT_HERE), { status: 0, notHere: true }); }
+export function notHere() { return Object.assign(new Error(notHereText()), { status: 0, notHere: true }); }
 
 /**
  * GET through the store. Online: the network with TIMEOUT_MS when a stored copy exists

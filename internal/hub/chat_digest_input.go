@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/render"
 )
 
@@ -250,15 +251,24 @@ type digestOutput struct {
 	Tasks     []string `json:"tasks"`
 	People    []string `json:"people"`
 	Projects  []string `json:"projects"`
+	// Verified are facts the conversation checked, each with what checked it; optional,
+	// so answers and records from before it stay valid.
+	Verified []digestVerified `json:"verified,omitempty"`
 }
 
-var digestKeys = []string{"title", "summary", "decisions", "facts", "tasks", "people", "projects"}
+type digestVerified struct {
+	Statement string `json:"statement"`
+	Evidence  string `json:"evidence"`
+}
 
+var digestKeys = prompts.ChatDigestKeys
+
+// The limits the prompt quotes (prompts.ChatDigest).
 const (
-	digestMaxTitle   = 120
-	digestMaxSummary = 2000
-	digestMaxItems   = 30
-	digestMaxItem    = 500
+	digestMaxTitle   = prompts.ChatDigestTitleMax
+	digestMaxSummary = prompts.ChatDigestSummaryMax
+	digestMaxItems   = prompts.ChatDigestItemsMax
+	digestMaxItem    = prompts.ChatDigestItemMax
 )
 
 // parseDigestOutput reads the answer strictly: one JSON object (a code fence or text
@@ -333,6 +343,33 @@ func parseDigestOutput(text string) (*digestOutput, error) {
 	list("tasks", &out.Tasks)
 	list("people", &out.People)
 	list("projects", &out.Projects)
+	if raw, ok := m["verified"]; ok && string(raw) != "null" {
+		var v []digestVerified
+		if json.Unmarshal(raw, &v) != nil {
+			errs = append(errs, `verified: expected a list of {"statement", "evidence"} objects (use [] for none)`)
+		} else {
+			seen := map[string]bool{}
+			for _, e := range v {
+				e.Statement, e.Evidence = strings.TrimSpace(e.Statement), strings.TrimSpace(e.Evidence)
+				if e.Statement == "" || seen[e.Statement] {
+					continue
+				}
+				if e.Evidence == "" {
+					errs = append(errs, "verified: each item needs its evidence; put a fact without evidence under facts")
+					break
+				}
+				if utf8.RuneCountInString(e.Statement) > digestMaxItem || utf8.RuneCountInString(e.Evidence) > digestMaxItem {
+					errs = append(errs, fmt.Sprintf("verified: statement and evidence at most %d characters each", digestMaxItem))
+					break
+				}
+				seen[e.Statement] = true
+				out.Verified = append(out.Verified, e)
+			}
+			if len(out.Verified) > digestMaxItems {
+				errs = append(errs, fmt.Sprintf("verified: at most %d items, got %d", digestMaxItems, len(out.Verified)))
+			}
+		}
+	}
 	if len(errs) > 0 {
 		slices.Sort(errs)
 		return nil, errors.New(strings.Join(errs, "; "))
@@ -342,7 +379,11 @@ func parseDigestOutput(text string) (*digestOutput, error) {
 
 // recordData is the chat_digest record of an answer.
 func (o *digestOutput) recordData(sessionID string) json.RawMessage {
-	b, _ := json.Marshal(map[string]any{"session_id": sessionID, "title": o.Title, "summary": o.Summary,
-		"decisions": o.Decisions, "facts": o.Facts, "tasks": o.Tasks, "people": o.People, "projects": o.Projects})
+	d := map[string]any{"session_id": sessionID, "title": o.Title, "summary": o.Summary,
+		"decisions": o.Decisions, "facts": o.Facts, "tasks": o.Tasks, "people": o.People, "projects": o.Projects}
+	if len(o.Verified) > 0 { // absent otherwise, so a re-run of an older day writes the same data
+		d["verified"] = o.Verified
+	}
+	b, _ := json.Marshal(d)
 	return b
 }

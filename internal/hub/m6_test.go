@@ -279,7 +279,6 @@ func TestChatSessionEndToEnd(t *testing.T) {
 			}
 		}
 	}()
-	time.Sleep(100 * time.Millisecond)
 
 	// Upload a text file; the client's content type is ignored.
 	st, f := x.upload(t, sid, "notes.md", []byte("# Notes\nremember the milk"))
@@ -299,7 +298,8 @@ func TestChatSessionEndToEnd(t *testing.T) {
 		t.Fatalf("request %v", req)
 	}
 	content := req["messages"].([]any)[0].(map[string]any)["content"].([]any)
-	if !strings.Contains(content[0].(map[string]any)["text"].(string), `<document name="notes.md">`) {
+	if !strings.HasPrefix(content[0].(map[string]any)["text"].(string), "<context>\nToday's date is ") ||
+		!strings.Contains(content[1].(map[string]any)["text"].(string), `<document name="notes.md">`) {
 		t.Fatalf("content %v", content)
 	}
 
@@ -445,6 +445,8 @@ func TestChatBusyInterruptAndImages(t *testing.T) {
 	x.llm.hold = make(chan struct{})
 	x.llm.mu.Unlock()
 	defer close(x.llm.hold)
+	deltas := x.h.broker.subscribe(sid)
+	defer x.h.broker.unsubscribe(sid, deltas)
 	if st := x.do(t, "POST", "/api/sessions/"+sid+"/send", map[string]any{"text": "hi"}, nil); st != 202 {
 		t.Fatalf("send %d", st)
 	}
@@ -459,7 +461,14 @@ func TestChatBusyInterruptAndImages(t *testing.T) {
 	if !sv.Session.Running || sv.Session.State != "running" {
 		t.Errorf("not running: %+v", sv.Session)
 	}
-	time.Sleep(100 * time.Millisecond) // let the first delta arrive
+	for first := false; !first; { // wait until the first delta has reached the runner
+		select {
+		case m := <-deltas:
+			first = m.event == "delta"
+		case <-time.After(10 * time.Second):
+			t.Fatal("no delta")
+		}
+	}
 	var ir struct{ Interrupted bool }
 	if st := x.do(t, "POST", "/api/sessions/"+sid+"/interrupt", nil, &ir); st != 200 || !ir.Interrupted {
 		t.Fatalf("interrupt %d %+v", st, ir)
@@ -573,10 +582,7 @@ func TestCodeUsageRowsDedupAndCost(t *testing.T) {
 	ev(1, "m1", 0)
 	ev(2, "m1", 1000000) // same response, the final output count
 	ev(3, "m2", 5)
-	for deadline := time.Now().Add(5 * time.Second); x.th.store.MaxSeq(sid) < 3 && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
-	}
-	time.Sleep(50 * time.Millisecond)
+	x.settle(t)
 	rows, _ := x.th.store.UsageRows(sid)
 	if len(rows) != 2 || rows[0].MessageID != "m1" || rows[0].Output != 1000000 || rows[0].Cost != 2 || rows[0].Kind != "code" {
 		t.Fatalf("rows %+v", rows)
@@ -584,10 +590,7 @@ func TestCodeUsageRowsDedupAndCost(t *testing.T) {
 	// A subscription session costs 0 whatever the prices say.
 	sub := x.session(t, "subscription", proto.StateIdle, "")
 	x.fw.send(&proto.Event{SessionID: sub, Seq: 1, Raw: json.RawMessage(`{"type":"assistant","message":{"id":"s1","model":"zai-org/glm-5.3","content":[],"usage":{"input_tokens":1000000,"output_tokens":1}}}`)})
-	for deadline := time.Now().Add(5 * time.Second); x.th.store.MaxSeq(sub) < 1 && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
-	}
-	time.Sleep(50 * time.Millisecond)
+	x.settle(t)
 	if rows, _ := x.th.store.UsageRows(sub); len(rows) != 1 || rows[0].Cost != 0 {
 		t.Fatalf("subscription rows %+v", rows)
 	}
@@ -758,10 +761,7 @@ func TestCodeUsageResultReplacesProvisional(t *testing.T) {
 	send := func(raw string) {
 		seq++
 		x.fw.send(&proto.Event{SessionID: sid, Seq: seq, Raw: json.RawMessage(raw)})
-		for deadline := time.Now().Add(5 * time.Second); x.th.store.MaxSeq(sid) < seq && time.Now().Before(deadline); {
-			time.Sleep(5 * time.Millisecond)
-		}
-		time.Sleep(20 * time.Millisecond)
+		x.settle(t)
 	}
 	spawn := func() { send(`{"type":"mado_spawn","pid":"1"}`) }
 	assistant := func(id string) {
