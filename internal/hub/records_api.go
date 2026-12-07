@@ -496,6 +496,10 @@ func (h *Hub) apiPatchMe(w http.ResponseWriter, r *http.Request, ws *WebSession)
 		Timezone *string `json:"timezone"`
 		Locale   *string `json:"locale"` // the UI language (DESIGN §37.1)
 		Theme    *string `json:"theme"`  // the colour theme (DESIGN §40)
+		// Mounts (DESIGN §41.3): view → folder path, "" hides the view.
+		Mounts map[string]string `json:"mounts"`
+		// FolderOrder (DESIGN §41.3): top-level folder names, first to last; [] is the default.
+		FolderOrder *[]string `json:"folder_order"`
 	}
 	if !decodeBody(w, r, &in) {
 		return
@@ -535,6 +539,19 @@ func (h *Hub) apiPatchMe(w http.ResponseWriter, r *http.Request, ws *WebSession)
 			return
 		}
 	}
+	if in.Mounts != nil {
+		if err := h.setMounts(ws.User.Sub, in.Mounts); err != nil {
+			apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "internal error"))
+			return
+		}
+	}
+	if in.FolderOrder != nil {
+		if err := h.setFolderOrder(ws.User.Sub, *in.FolderOrder); err != nil {
+			apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "internal error"))
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"timezone": h.userTZ(ws.User.Sub), "timezone_default": h.cfg.Records.Timezone,
-		"locale": h.store.UserLocale(ws.User.Sub), "theme": h.store.UserTheme(ws.User.Sub)})
+		"locale": h.store.UserLocale(ws.User.Sub), "theme": h.store.UserTheme(ws.User.Sub), "mounts": h.mounts(ws.User.Sub),
+		"folder_order": h.folderOrder(ws.User.Sub)})
 }

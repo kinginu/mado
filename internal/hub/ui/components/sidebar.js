@@ -1,6 +1,7 @@
-// Left sidebar (DESIGN §17.5): new chat / new code session, the inbox, search, recents
-// with kind icon (chat, code, concierge, digest) and live state dot, admin links, user
-// menu with logout. Digest sessions (DESIGN §23.5) are hidden unless the filter is on.
+// Left sidebar (DESIGN §17.5, §41.5): new chat / new code session, Today, approvals, search,
+// recents grouped by home folder with kind icon and live state dot, Home and Pages, and a
+// user menu with the settings and admin pages. Content lives in the tree, not here.
+// Digest sessions (DESIGN §23.5) are hidden unless the filter is on.
 import { html, useState } from "../lib.js";
 import { getCSRF } from "../api.js";
 import { IconChat, IconCode, IconDigest, IconInbox, IconPlan, IconPlus, IconSearch } from "./icons.js";
@@ -30,25 +31,26 @@ function readCollapsed() {
 }
 
 /**
- * Recents grouped by primary project (DESIGN §37.5), groups in the order of their newest
- * session, "Other" last; null when no session has a project.
+ * Recents grouped by home folder (DESIGN §41.2): projects first, then other folders, each in
+ * the order of its newest session, "Unfiled" last; null when no session has a home.
  */
 export function groupRecents(/** @type {any[]} */ list) {
-  if (!list.some((s) => s.project)) return null;
-  /** @type {Map<string, {id: string, title: string, sessions: any[]}>} */
+  if (!list.some((s) => s.home)) return null;
+  /** @type {Map<string, {id: string, project: string, title: string, sessions: any[]}>} */
   const by = new Map();
   for (const s of list) {
-    const k = s.project || "";
+    const k = s.home || "";
     let g = by.get(k);
-    if (!g) { g = { id: k, title: s.project_title || s.project || "", sessions: [] }; by.set(k, g); }
+    if (!g) { g = { id: k, project: s.project || "", title: s.project ? s.project_title || s.project : k.split("/").pop() || "", sessions: [] }; by.set(k, g); }
     g.sessions.push(s);
   }
   const other = by.get("");
   by.delete("");
-  return [...by.values(), ...(other ? [other] : [])];
+  const gs = [...by.values()];
+  return [...gs.filter((g) => g.project), ...gs.filter((g) => !g.project), ...(other ? [other] : [])];
 }
 
-export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInProject = null }) {
+export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInProject = null, onNewInFolder = null }) {
   const [q, setQ] = useState("");
   const [menu, setMenu] = useState(false);
   const [digests, setDigests] = useState(readDigestPref);
@@ -82,7 +84,7 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
       ${s.scope && s.scope.mode === "unrecorded" && html`<span class="r-unrec" title=${t("nav.off_record_title")}>${t("nav.off_record")}</span>`}
       ${s.origin === "external" ? html`<${OriginMark} s=${s} /><span class="r-machine muted">${s.machine}</span>` : html`<${StateDot} s=${s} />`}
     </a>`;
-  const kbOwn = path === "/kb/reading" || path === "/kb/access"; // their own entries, not Pages'
+  const kbOwn = path === "/kb/reading" || path === "/kb/access"; // not Pages'
   const link = (href, label, title = "") => html`<a class=${cx("nav", (path === href || (path.startsWith(href + "/") && !(href === "/kb" && kbOwn))) && "active")}
     href=${href} title=${title || undefined}>${label}</a>`;
   return html`<aside class="sidebar" aria-label="sessions">
@@ -90,7 +92,7 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
     <div class="side-new">
       ${me.chat_enabled && html`<a class="new-btn" href="/new?kind=chat"><${IconPlus} /> ${t("nav.new_chat")}</a>`}
       <a class=${cx("new-btn", me.chat_enabled && "secondary")} href="/new?kind=code"><${IconCode} /> ${t("nav.new_code")}</a>
-      ${me.inbox && html`<a class=${cx("new-btn", "secondary", path === "/inbox" && "active")} href="/inbox"><${IconInbox} /> ${t("nav.inbox")}</a>`}
+      ${me.inbox && !me.kb && html`<a class=${cx("new-btn", "secondary", path === "/inbox" && "active")} href="/inbox"><${IconInbox} /> ${t("nav.inbox")}</a>`}
       ${me.records && html`<a class=${cx("new-btn", "secondary", path.startsWith("/day") && "active")} href="/day"><${IconDay} /> ${t("nav.today")}</a>`}
       ${approvals > 0 && html`<a class=${cx("new-btn", "secondary", "approvals-btn", path === "/approvals" && "active")} href="/approvals">
         <${IconCheck} /> ${t("nav.approvals")} <span class="count-badge" aria-label=${t("nav.approvals_waiting", { n: approvals })}>${approvals}</span></a>`}
@@ -110,15 +112,17 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
         if (!groups) return shown.map(row);
         return groups.map((g) => {
           const shut = collapsed.has(g.id || "-") && !g.sessions.some((s) => s.id === current);
-          const here = path === "/kb/pages/" + encodeURIComponent(g.id);
+          const href = g.project ? "/kb/pages/" + encodeURIComponent(g.project) : "/kb?folder=" + encodeURIComponent(g.id) + "&view=sessions";
+          const here = path + location.search === href || path === href;
+          const plus = g.project ? onNewInProject && (() => onNewInProject(g.project)) : onNewInFolder && (() => onNewInFolder(g.id));
           return html`<div key=${"g:" + g.id} class=${cx("r-group", here && "here")}>
             <div class="r-ghead">
               <button type="button" class="r-caret" aria-expanded=${shut ? "false" : "true"} title=${shut ? t("nav.expand") : t("nav.collapse")}
                 onClick=${() => toggleGroup(g.id || "-")}>${shut ? "▸" : "▾"}</button>
-              ${g.id ? html`<a class="r-gtitle" href=${"/kb/pages/" + encodeURIComponent(g.id)}>${g.title}</a>`
-                : html`<span class="r-gtitle muted">${t("nav.other")}</span>`}
-              ${g.id && onNewInProject && html`<button type="button" class="icon-btn r-plus" title=${t("nav.new_in_project", { name: g.title })}
-                aria-label=${t("nav.new_in_project", { name: g.title })} onClick=${() => onNewInProject(g.id)}><${IconPlus} /></button>`}
+              ${g.id ? html`<a class="r-gtitle" href=${href} title=${g.id}>${g.title}</a>`
+                : html`<span class="r-gtitle muted">${t("nav.unfiled")}</span>`}
+              ${g.id && plus && html`<button type="button" class="icon-btn r-plus" title=${t("nav.new_in_project", { name: g.title })}
+                aria-label=${t("nav.new_in_project", { name: g.title })} onClick=${plus}><${IconPlus} /></button>`}
             </div>
             ${!shut && g.sessions.map(row)}</div>`;
         });
@@ -126,18 +130,9 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
     </nav>
     <div class="side-links">
       ${link("/", t("nav.home"))}
-      ${link("/approvals", t("nav.approvals"))}
-      ${link("/sessions", t("nav.all_sessions"))}
-      ${me.records && link("/records", t("nav.records"))}
       ${me.kb && link("/kb", t("nav.pages"), t("nav.pages_title"))}
-      ${me.kb && link("/kb/reading", t("nav.reading"), t("nav.reading_title"))}
-      ${me.kb && link("/kb/access", t("nav.model_access"), t("nav.model_access_title"))}
-      ${link("/usage", t("nav.usage"))}
-      ${me.is_admin && html`${link("/admin/users", t("nav.users"))}
-        ${link("/profiles", t("nav.profiles"))}
-        ${link("/history", t("nav.history"))}
-        ${link("/admin/machines", t("nav.machines"))}`}
-      ${link("/audit", t("nav.audit"))}
+      ${link("/approvals", t("nav.approvals"))}
+      ${!me.kb && html`${link("/sessions", t("nav.all_sessions"))}${me.records && link("/records", t("nav.records"))}`}
     </div>
     <div class="user">
       <button type="button" class="user-btn" aria-expanded=${menu} onClick=${() => setMenu(!menu)}>
@@ -148,6 +143,14 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
       ${menu && html`<div class="user-menu">
         <div class="muted u-email">${me.email}</div>
         ${link("/settings", t("nav.settings"))}
+        ${me.kb && link("/kb/access", t("nav.model_access"), t("nav.model_access_title"))}
+        ${link("/usage", t("nav.usage"))}
+        ${link("/audit", t("nav.audit"))}
+        ${me.is_admin && html`<div class="u-sub muted">${t("nav.admin")}</div>
+          ${link("/admin/users", t("nav.users"))}
+          ${link("/profiles", t("nav.profiles"))}
+          ${link("/history", t("nav.history"))}
+          ${link("/admin/machines", t("nav.machines"))}`}
         <form method="post" action="/logout">
           <input type="hidden" name="csrf" value=${getCSRF()} />
           <button type="submit" class="link">${t("nav.logout")}</button>

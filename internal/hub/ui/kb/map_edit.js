@@ -2,13 +2,13 @@
 // the side view, drag to move with a drop preview, freeze, editions, map creation from a
 // pasted outline, and the banner of pending model proposals. The client sends only the
 // structural intent; the server decides every position and answers what moved.
-import { html, useRef, useState } from "../lib.js";
+import { html, useRef, useState, useEffect } from "../lib.js";
 import { t, fmtList } from "../i18n.js";
 import { toast } from "../components/toast.js";
 import { patchItem } from "./api.js";
 import {
   addLink, applyStructure, createMap, listMaps, decideProposal, freezeMap, insertPlacement, patchMap, patchPlacement, proposeEdition, recolour,
-  relayout, removeLink, removePlacement, reorderChildren, unfreezeMap,
+  relayout, removeLink, removePlacement, reorderChildren, unfreezeMap, setMapFolder,
 } from "./maps_api.js";
 
 /** A child group's name in the current locale (unknown kinds as they are). */
@@ -292,7 +292,19 @@ export function MapAdmin(/** @type {any} */ p) {
       onChange=${(e) => { const v = e.currentTarget.value; act(v === "project" ? t("map.admin.to_project_confirm") : t("map.admin.to_subject_confirm"), () => patchMap(m.id, { kind: v })); }}>
       <option value="subject">${t("map.admin.kind_subject")}</option><option value="project">${t("map.admin.kind_project")}</option></select></label>
     <button type="button" class="kbm-btn small secondary" onClick=${() => act(t("map.admin.recolour_confirm"), () => recolour(m.id))}>${t("map.admin.recolour")}</button>
+    <${MapFolder} id=${m.id} />
   </div>`;
+}
+
+/** The folder the map shows in, in the tree (DESIGN §41.3): set here, else its pages' folder. */
+function MapFolder({ id }) {
+  const [pl, setPl] = useState(/** @type {any} */ (null));
+  const [v, setV] = useState("");
+  useEffect(() => { listMaps().then((r) => { const m = (r.maps || []).find((/** @type {any} */ x) => x.id === id) || {}; setPl(m); setV(m.folder_set || ""); }, () => {}); }, [id]);
+  if (!pl) return null;
+  const save = async () => { try { const r = await setMapFolder(id, v.trim()); setPl({ ...pl, ...r }); } catch (e) { toast(/** @type {any} */ (e).message); } };
+  return html`<label class="kbm-inline">${t("map.folder")} <input class="kbm-folder" value=${v} placeholder=${t("map.folder_auto", { name: pl.folder && !pl.folder_set ? pl.folder : t("map.folder_none") })}
+    onInput=${(/** @type {any} */ e) => setV(e.currentTarget.value)} onBlur=${save} onKeyDown=${(/** @type {KeyboardEvent} */ e) => { if (e.key === "Enter") save(); }} /></label>`;
 }
 
 /* ------------------------------------------------------------ editions */

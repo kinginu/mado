@@ -82,6 +82,9 @@ func NewArchiver(st *Store, filesDir, dir string) (*Archiver, error) {
 	if err := st.setupProjects(); err != nil {
 		return nil, err
 	}
+	if err := st.setupHomes(); err != nil {
+		return nil, err
+	}
 	if err := st.setupArchives(); err != nil {
 		return nil, err
 	}

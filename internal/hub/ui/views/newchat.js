@@ -7,7 +7,7 @@ import { api, get } from "../api.js";
 import { toast } from "../components/toast.js";
 import { ScopeFields } from "../components/scope.js";
 
-export function ChatForm({ app }) {
+export function ChatForm({ app, home = "" }) {
   const [cc, setCC] = useState(/** @type {any} */ (app.me.claude_chat || {}));
   const [backend, setBackend] = useState(cc.default_backend || "light");
   const [models, setModels] = useState(/** @type {any[]|null} */ (null));
@@ -52,8 +52,8 @@ export function ChatForm({ app }) {
     e.preventDefault();
     setBusy(true);
     try {
-      const body = claude ? { kind: "chat", backend: "claude", profile, main_model: main, scope }
-        : { kind: "chat", backend: "light", model, system, scope };
+      const body = claude ? { kind: "chat", backend: "claude", profile, main_model: main, scope, home }
+        : { kind: "chat", backend: "light", model, system, scope, home };
       const r = await api("POST", "/api/sessions", body);
       if (first.trim()) {
         try { await api("POST", `/api/sessions/${r.id}/send`, { text: first }); } catch (err) { toast(err.message); }

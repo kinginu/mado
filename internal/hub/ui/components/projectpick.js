@@ -1,21 +1,26 @@
-// The session panel's project: the primary project a session is grouped under, changeable
-// at any time (DESIGN §37.3). Shown only when the knowledge base answers.
+// The session panel's folder: the home a session belongs to (DESIGN §41.2), changeable at
+// any time. A project's folder makes it the project's session. Shown only when the
+// knowledge base answers.
 import { html, useState, useEffect } from "../lib.js";
-import { listProjects, setSessionProject } from "../kb/projects_api.js";
+import { setSessionHome } from "../kb/projects_api.js";
+import { listFolders } from "../kb/pages_api.js";
+import { orderTop, folderOrder } from "../kb/tree_model.js";
 import { toast } from "./toast.js";
 import { t } from "../i18n.js";
 
 export function ProjectSection({ s, onSaved }) {
-  const [projects, setProjects] = useState(/** @type {any[]|null} */ (null));
-  useEffect(() => { listProjects().then((r) => setProjects(r.projects || []), () => setProjects(null)); }, []);
-  if (!projects || (!projects.length && !s.project)) return null;
+  const [folders, setFolders] = useState(/** @type {string[]|null} */ (null));
+  useEffect(() => { listFolders().then((r) => setFolders(orderTop((r.folders || []).map((/** @type {any} */ f) => f.path), folderOrder(), (p) => p)), () => setFolders(null)); }, []);
+  if (!folders) return null;
   const pick = async (/** @type {string} */ v) => {
-    try { const r = await setSessionProject(s.id, v); onSaved(r.session); } catch (e) { toast(/** @type {any} */ (e).message); }
+    try { const r = await setSessionHome(s.id, v); onSaved(r.session); } catch (e) { toast(/** @type {any} */ (e).message); }
   };
-  return html`<section class="project-pick"><label class="kv"><span class="k">${t("dock.project")}</span>
-    <select value=${s.project || ""} onChange=${(/** @type {any} */ e) => pick(e.currentTarget.value)}>
-      <option value="">${t("dock.no_project")}</option>
-      ${projects.map((p) => html`<option key=${p.id} value=${p.id}>${p.title}</option>`)}
+  const all = s.home && !folders.includes(s.home) ? [s.home, ...folders] : folders;
+  const href = s.project ? "/kb/pages/" + encodeURIComponent(s.project) : "/kb?folder=" + encodeURIComponent(s.home || "");
+  return html`<section class="project-pick"><label class="kv"><span class="k">${t("dock.folder")}</span>
+    <select value=${s.home || ""} onChange=${(/** @type {any} */ e) => pick(e.currentTarget.value)}>
+      <option value="">${t("nav.unfiled")}</option>
+      ${all.map((p) => html`<option key=${p} value=${p}>${p}</option>`)}
     </select></label>
-    ${s.project && html`<a class="small" href=${"/kb/pages/" + encodeURIComponent(s.project)}>${s.project_title || s.project}</a>`}</section>`;
+    ${s.home && html`<a class="small" href=${href}>${s.project ? s.project_title || s.project : s.home.split("/").pop()}</a>`}</section>`;
 }

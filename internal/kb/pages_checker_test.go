@@ -477,7 +477,7 @@ func TestPageTypes(t *testing.T) {
 	for _, pt := range PageTypes() {
 		names = append(names, pt.Name)
 	}
-	if !slices.Equal(names, []string{"comparison", "concept", "note", "procedure", "project"}) {
+	if !slices.Equal(names, []string{"comparison", "concept", "meeting", "note", "procedure", "project"}) {
 		t.Fatalf("types %v", names)
 	}
 	for _, pt := range PageTypes() {

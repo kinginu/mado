@@ -212,7 +212,7 @@ func (s *Store) CreatePageWith(ctx context.Context, user string, np NewPage, a A
 		}
 		p := &Page{ID: np.ID, Path: np.Path, Title: np.Title, Type: np.Type, HTML: np.HTML, Version: 1, Label: np.Label,
 			Lead: parsed.Lead, Item: parsed.Item, CreatedAt: now, UpdatedAt: now}
-		if res, err = s.commit(ctx, tx, user, p, nil, parsed, a, EventCreated, now); err != nil {
+		if res, err = s.commit(ctx, tx, user, p, nil, "", parsed, a, EventCreated, now); err != nil {
 			return err
 		}
 		if opt.MarkRead {
@@ -238,7 +238,7 @@ func (s *Store) saveChecked(ctx context.Context, tx *sql.Tx, user string, p *Pag
 	if np.Title == "" {
 		np.Title = p.Title
 	}
-	res, err := s.commit(ctx, tx, user, &np, old, parsed, a, EventEdited, now)
+	res, err := s.commit(ctx, tx, user, &np, old, p.HTML, parsed, a, EventEdited, now)
 	if err != nil {
 		return nil, err
 	}

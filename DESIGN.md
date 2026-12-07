@@ -7841,6 +7841,8 @@ folder. A session may name one primary project; it only groups (sidebar, project
 home counts) and gives defaults. The page's provenance (§33.8, which sessions touched which
 pages) stays the many-to-many record.
 
+* Since §41.2 the primary project is a special case of a session's home folder: the
+  project's folder is the home, and the sidebar groups by home.
 * Schema (hub store, `projects.go`): `session_opts` gains `project TEXT` (a page id of the
   session's owner; sessions are per owner and pages per `user_id`, so the pair is
   multi-user safe), `context TEXT` (JSON chips) and `context_sent INTEGER`; a partial index
@@ -7884,7 +7886,8 @@ folders and pages with a type glyph, unread section counts on folders and a dot 
 pages, and has a filter (titles and folder names; a folder hit shows its pages whole),
 a Folders/Maps switch (maps list their pages in placement order, loaded when opened), and
 keys: ↑↓ move, → open or step in, ← close or go to the parent, Enter open, `/` focuses
-the filter, ↑ at the top returns to it. Open folders, the mode and open maps are kept in
+the filter, ↑ at the top returns to it. (Since §41.3 the Folders/Maps switch is gone: maps
+and other views are view nodes in the tree.) Open folders are kept in
 `localStorage["mado.explorer"]`; the open page's folders open by themselves. In the
 explorer the app sidebar is an overlay at every width (the tree header's ☰). Below 800 px
 the tree is a drawer (the page's menu button opens it) and the rail a bottom sheet behind
@@ -7904,16 +7907,16 @@ back and full-screen, no side panel; the transcript, composer, SSE and approvals
 same code), while the page stays in view; the open session's changed sections get a dot
 beside their heading (a `data-dock-changed` attribute). The session id is in `?s=`. Below
 800 px the panel is a full-screen sheet behind a Chats button. The session panel (`/s/…`)
-has a Project select to set or clear the primary project.
+has a Folder select (§41.2; a project's folder sets the project).
 
 Ask: each section's tool row (read toggle, bookmark, source) has "Ask". It starts a chat
 told about the page and that section; on a project page the chat belongs to the project
 and opens in the panel, elsewhere it opens at `/s/…`. There is no per-heading hover button.
 
-The sidebar groups recents by primary project when any session has one: a heading per
-project (a link to its page, a + for a new chat in it, a caret to collapse; collapsed
-groups in `localStorage["mado.side.collapsed"]`) in the order of their newest session,
-then Other.
+The sidebar groups recents by home folder (§41.2; before, by primary project): a heading
+per project or folder (a link to its page or Sessions node, a + for a new chat in it, a
+caret to collapse; collapsed groups in `localStorage["mado.side.collapsed"]`), projects
+first, then the other folders, then Unfiled.
 
 ### 37.6 The home
 
@@ -8537,3 +8540,145 @@ outside the scope, and the entry cap. `files_e2e_test.go` runs list, upload, ref
 inbox and a ranged download through the real hub and daemon. `internal/hub/m40_files_test.go`
 covers another user's session, a chat session, an old worker, the size cap before any
 frame, the pieces, the inbox reply and the audit rows.
+
+## 41. Everything through the folders: homes, view nodes, mounts, people (decided 2026-12-07)
+
+The owner: everything should be reachable through the folders. The top-level folders are
+data, not code (the owner's will be Projects, Knowledge, Courses, Reading, Thoughts,
+People, Life, Inbox, and Archive for archived projects); the only names in code are the
+mounts' defaults below, and the user can move or hide each of them.
+
+### 41.1 The rule
+
+**Content lives in the tree; settings stay outside it.** A page, a session, a work item, a
+map, a person, a meeting, the day's records: each is reachable by walking the folders.
+What configures the app (Settings, Usage, Model access, Audit, the admin pages) is not
+content and sits in the user menu. The sidebar keeps what is an action or a queue: New
+chat, New code session, Today (one tap for the daily log), the recents, Home, Pages
+(the tree) and Approvals with its badge. Without the knowledge base there is no tree, so
+the sidebar then still links All sessions, Records and Inbox. The reading order (`/kb/reading`,
+now titled Unread) is reached from Home's Continue reading ("All unread"), not from the tree,
+because the owner's `Reading` folder is content about other people's writing.
+
+### 41.2 A session's home
+
+A session belongs to at most one folder, its home (`session_opts.home`, a folder path; ""
+is unfiled). It generalises §37.3's primary project:
+
+* A project session's home is its project's folder (§38.1), followed live: a moved
+  project page takes its sessions along. The column is still written, so the backfill at
+  start (`backfillHomes`: project sessions without a home get their project's folder) and
+  later filters see it.
+* Filing a session under a project's folder makes it the project's session; any other
+  folder clears the project. Work items, attempts and the archive stay project-only and
+  read `session_opts.project` as before.
+* API: `POST /api/sessions` takes `home` (ignored when `project` is given; the new-session
+  forms pass `?home=`); `PATCH /api/sessions/{id}` takes `home` (audit `session_home`);
+  `project` keeps working and sets the home too. Session views carry `home`. A resumed
+  session keeps project and home.
+* **The context note** for a folder home (no project) names the folder as the search prefix
+  and, when the folder has an index page, that page (read it, nothing pasted). The index
+  page is the simplest existing notion: the project page of a project folder, else the page
+  named like the folder inside it (`Courses/cs6290/cs6290`, the same shape as
+  `Projects/x/x`). `ContextFolder` now reads "Folder: … (use it as the prefix for search)",
+  which serves both the project and the folder case.
+* UI: the session panel's Project select became a Folder select (Unfiled and every
+  folder). The sidebar's recents group by home: projects first, then the other folders, each
+  in the order of its newest session, Unfiled last; a group's heading links to the project
+  page or the folder's Sessions node, its + starts a chat there; collapsing works as in §37.5.
+  A folder listing has "Chat here".
+
+### 41.3 View nodes and mounts
+
+The explorer's tree shows, besides folders and pages, view nodes: rows with their own glyph
+that open an existing view in the centre (`views/tree_nodes.js`; the model is
+`viewNodes` in `kb/tree_model.js`, checked by `tree_model_test.js`). They are not pages: not
+counted, not filtered, not searched.
+
+| node | where | opens |
+|---|---|---|
+| All sessions | the root | the sessions view (§34.11) |
+| Sessions | every folder some session calls home, and every project folder | the folder's sessions with New chat and New code session for it |
+| Work | a project folder | the Work block (§39.6) |
+| a map | its folder (below); a project's map in its folder | the map view |
+| Today, Records, Location | the Life mount | `/day`, `/records`, `/location` |
+| Inbox items, Work without a project, Unfiled sessions | the Inbox mount | the inbox, the work items without a project, sessions without a home |
+
+Folders without sessions show no Sessions node (their listing has Chat here). A mounted or
+session-only folder appears in the tree even when it holds no page. A folder listing shows
+its view nodes as links above its pages.
+
+**Routes.** `/kb?folder=<path>&view=<v>[&id=<x>]` (`view` sessions, work, map, today,
+records, location, inbox, unfiled; `id` a map or project, or the day or inbox tab, whose
+moves stay in the tree). The tree highlights the node; back, forward and reload work
+because the state is the URL. The old routes (`/sessions`, `/records`, `/day`, `/inbox`,
+`/approvals`, `/kb/reading` …) are unchanged.
+
+**The folder of a map.** A map belongs to the folder set in its settings (the map admin's
+Folder field; `kb_map_folders(user_id, map_id, folder)`, `PUT /api/kb/maps/{id}/folder`,
+"" returns to the derived one), else to the deepest folder that holds every page describing
+an item placed on it, else to none. A map with no folder is listed under the Maps mount.
+`GET /api/kb/maps` adds `folder`, `folder_set` and `nodes`. The Folders/Maps switch above
+the tree is gone: maps are nodes in their folders, and the Maps mount lists every map with
+its folder, node count and understanding tally.
+
+**Mounts.** A mount shows a view at a folder path; the folder can still hold ordinary pages
+and subfolders (`People/Meetings/…`, `Life/Health`, unsorted pages in `Inbox`), each with
+their own Sessions nodes. Per user, in `users.mounts` (JSON view → path, "" hides), with
+these defaults; `GET /api/me` returns the effective list, `PATCH /api/me {mounts}` changes
+it, and Settings has a Folders card. A mount whose feature is off is not returned.
+
+| view | default | shows | needs |
+|---|---|---|---|
+| people | People | the person records with their last meeting | records |
+| life | Life | Today, Records, Location nodes | records |
+| inbox | Inbox | Inbox items, Work without a project, Unfiled sessions | the inbox |
+| archive | Archive | the archived projects (§38.5) with Restore | |
+| maps | Maps | every map; maps without a folder as nodes | |
+
+**The order of the top-level folders.** Per user, in `users.folder_order` (a JSON list of
+top-level folder names, '' for the default); `GET /api/me` returns the effective list as
+`folder_order`, `PATCH /api/me {folder_order}` sets it (names without `/`, no duplicates, at
+most 200; `[]` returns to the default). The default is `folderOrderDefault` in `hub/nav.go`;
+its mount names stand for the top folder of the mount's path, so a moved mount keeps its
+place. Folders in the list come first in that order, names that do not exist are skipped,
+the rest follow in name order (`orderTop` in `kb/tree_model.js`). It applies to the
+explorer's tree, the home's compact tree and the folder pickers (a session's folder, the
+search scope); sub-folders keep their name order, and the sidebar's recents stay grouped by
+recency. Settings' Folders card lists the top-level folders with up and down buttons (the
+moved folder's button keeps the focus). The SPA mirrors the list in localStorage
+(`mado.folder_order`), like the theme, so the tree keeps its order offline.
+
+**Offline.** The tree, folder listings and kept pages draw from the offline store as before
+(§37.4); map nodes open the stored map. Every other view node, and a mount's list, needs the
+hub: shown disabled (and the centre says so) while offline.
+
+### 41.4 People and meetings
+
+* **`person`**, a built-in record type (`internal/records/builtin/person.toml`): name,
+  reading, organisation, title, contacts (kind, value), met, tags, notes. Default access
+  label `ask` (`kb.DefaultTypeLabels`), like the health and location types.
+* **`meeting`**, a page type (`internal/kb/pagetypes/meeting.toml`): 概要, 話した内容,
+  次にやること, optional 出典; header properties 日付, 場所, 参加者. People are linked with
+  `<a href="record:N">` in the header (the page vocabulary gains `record:N` links anywhere).
+* **The index.** Record links are collected into `kb_refs` with kind `record` (the header's
+  under section ""), filled at save like the other refs, so "pages that link person N" is
+  one indexed query (`kb_refs_ref`); a meeting's date is its header's 日付, read from the
+  page's HTML for those pages only. Cost: one row per link per page, no new table.
+  `GET /api/kb/records/{id}/pages` lists them (meetings by date, newest first) and the record
+  editor shows them as "Pages that link here"; `GET /api/kb/people` returns the people with
+  their meeting count and last meeting date for the People mount.
+* **A header-only edit now saves.** Before, a save that changed no section was dropped as
+  "no change" even when the title or a header property changed; a changed header now counts.
+* **Labels.** There is no folder-level label, so a page created under the People mount
+  without a label gets `ask` at creation (`mountLabel`); a page moved there keeps its label.
+* **Models** use `record_write`, `page_write`, `search` and `read`; `guide topic=people`
+  (`prompts.GuidePeople`) says how. The tool definitions are unchanged.
+
+### 41.5 Left out and not verified
+
+* No per-type record nodes under Life (Records links to them); no drag and drop of sessions
+  onto folders; no folder rename that moves stored homes of non-project sessions.
+* Checked with the hub tests, the tree model checks in Firefox and on the scratch hub in
+  headless Firefox at 1440 px and 500 px, English and Japanese; offline behaviour of the view
+  nodes was not exercised, nor a real phone.

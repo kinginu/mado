@@ -1,0 +1,65 @@
+name = "person"
+title = "Person"
+icon = "👤"
+description = "Someone the user knows: who they are, how to reach them, how the user met them. Meetings with them are pages of type meeting that link record:N in their header."
+summary = '{name}[ ({reading})][ · {organisation}][ · {title}]'
+
+[[fields]]
+key = "name"
+label = "Name"
+type = "text"
+required = true
+
+[[fields]]
+key = "reading"
+label = "Reading"
+type = "text"
+description = "How the name is read (furigana)."
+
+[[fields]]
+key = "organisation"
+label = "Organisation"
+type = "text"
+
+[[fields]]
+key = "title"
+label = "Title"
+type = "text"
+description = "Their role or job title."
+
+[[fields]]
+key = "contacts"
+label = "Contacts"
+type = "list"
+
+  [[fields.fields]]
+  key = "kind"
+  label = "Kind"
+  type = "text"
+  description = "e.g. mail, phone, slack, x."
+
+  [[fields.fields]]
+  key = "value"
+  label = "Value"
+  type = "text"
+  required = true
+
+[[fields]]
+key = "met"
+label = "Met"
+type = "text"
+description = "How and where the user first met them."
+
+[[fields]]
+key = "tags"
+label = "Tags"
+type = "list"
+of = "text"
+
+[[fields]]
+key = "notes"
+label = "Notes"
+type = "text"
+
+[views]
+columns = ["name", "organisation", "title", "tags"]

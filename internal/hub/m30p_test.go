@@ -131,8 +131,8 @@ func TestKBPageCreate(t *testing.T) {
 		}
 	}
 	x.getJSON(t, "/api/kb/page-types", &types)
-	if len(types.Types) != 5 || types.Types[1].Name != "concept" || types.Types[1].Roles["definition"] != "定義" ||
-		!strings.Contains(types.Types[1].HTML, `<section id="summary" data-role="summary">`) || len(types.Types[4].Skeleton) != 10 {
+	if len(types.Types) != 6 || types.Types[1].Name != "concept" || types.Types[1].Roles["definition"] != "定義" ||
+		!strings.Contains(types.Types[1].HTML, `<section id="summary" data-role="summary">`) || len(types.Types[5].Skeleton) != 10 {
 		t.Errorf("types %+v", types.Types)
 	}
 }

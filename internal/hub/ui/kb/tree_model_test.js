@@ -1,6 +1,6 @@
 // Checks of the explorer's tree model (tree_model.js). Run in a browser by importing this
 // module from the hub's /ui/<version>/kb/ path and calling run() → [{name, ok, detail}].
-import { buildTree, visibleRows, keyMove, findFolder, pagesUnder, ancestors } from "./tree_model.js";
+import { buildTree, visibleRows, keyMove, findFolder, pagesUnder, ancestors, viewNodes, projectFolders, orderTop } from "./tree_model.js";
 
 const FOLDERS = [
   { path: "Knowledge", parent: "" }, { path: "Knowledge/Hardware", parent: "Knowledge" },
@@ -20,7 +20,7 @@ export function run() {
   /** @type {{name: string, ok: boolean, detail?: string}[]} */
   const out = [];
   const check = (/** @type {string} */ name, /** @type {boolean} */ ok, detail = "") => out.push({ name, ok, detail });
-  const root = buildTree(FOLDERS, PAGES, UNREAD);
+  const root = buildTree(FOLDERS, PAGES, UNREAD, [], []);
   check("root pages", root.pages.length === 1 && root.pages[0].id === "loose");
   check("totals", root.total === 5 && (findFolder(root, "Knowledge") || { total: 0 }).total === 3);
   check("unread sums upwards", (findFolder(root, "Knowledge") || { unread: 0 }).unread === 4 && root.unread === 6);
@@ -58,5 +58,34 @@ export function run() {
   check("up at the top", m.top === true);
   m = keyMove(rows, "p:loose", "Enter");
   check("enter activates", !!m.activate && m.activate.id === "loose");
+
+  // view nodes (DESIGN §41.3)
+  check("project folder", projectFolders(PAGES).fc === "Projects/flash-comm");
+  const mounts = [{ view: "people", path: "People" }, { view: "inbox", path: "Inbox" }, { view: "maps", path: "Maps" }];
+  const nv = viewNodes({ pages: PAGES, sessions: [{ id: "s1", home: "Knowledge/Hardware" }, { id: "s2", home: "" }],
+    maps: [{ id: "m1", folder: "Knowledge" }, { id: "m2", folder: "" }], mounts, feats: { inbox: false, records: true } });
+  const names = (/** @type {string} */ p) => (nv.views.get(p) || []).map((v) => v.view + (v.id ? ":" + v.id : "")).join();
+  check("root has all sessions", names("") === "sessions");
+  check("project: work and sessions", names("Projects/flash-comm") === "work:fc,sessions");
+  check("a folder with sessions", names("Knowledge/Hardware") === "sessions");
+  check("a map in its folder, one without under Maps", names("Knowledge") === "map:m1" && names("Maps") === "map:m2");
+  check("inbox without the inbox feature", names("Inbox") === "work,unfiled", names("Inbox"));
+  const t2 = buildTree(FOLDERS, PAGES, UNREAD, ["People", "Maps"], []);
+  check("mount folders in name order", t2.folders.map((f) => f.name).join() === "Knowledge,Projects,Inbox,Maps,People" ||
+    t2.folders.map((f) => f.name).join() === "Inbox,Knowledge,Maps,People,Projects", t2.folders.map((f) => f.name).join());
+  rows = visibleRows(t2, new Set(["Projects", "Projects/flash-comm"]), "", UNREAD, nv.views, nv.mounts);
+  check("view rows lead their folder", rows.some((r) => r.key === "v:Projects/flash-comm:work:fc") && rows[0].key === "v::sessions");
+  check("mount mark", (rows.find((r) => r.key === "f:People") || {}).mount === "people");
+  check("filter hides view rows", !visibleRows(t2, new Set(), "tlb", UNREAD, nv.views, nv.mounts).some((r) => r.kind === "v"));
+
+  // the user's order of top-level folders; names that do not exist are skipped
+  const order = ["Inbox", "Projects", "Nowhere", "Knowledge", "People"];
+  const t3 = buildTree(FOLDERS, PAGES, UNREAD, ["People", "Maps"], order);
+  check("ordered top level", t3.folders.map((f) => f.name).join() === "Inbox,Projects,Knowledge,People,Maps", t3.folders.map((f) => f.name).join());
+  check("sub-folders keep their order", (findFolder(t3, "Knowledge") || { folders: [] }).folders.map((f) => f.name).join() === "Hardware,Computer Architecture");
+  const paths = ["Knowledge", "Knowledge/Hardware", "Life", "Projects", "Projects/flash-comm", "Zeta"];
+  check("orderTop on paths", orderTop(paths, ["Projects", "Knowledge"], (p) => p).join() === "Projects,Projects/flash-comm,Knowledge,Knowledge/Hardware,Life,Zeta",
+    orderTop(paths, ["Projects", "Knowledge"], (p) => p).join());
+  check("orderTop without an order", orderTop(paths, [], (p) => p).join() === paths.join());
   return out;
 }

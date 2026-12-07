@@ -4,7 +4,7 @@ import { t, fmtDate } from "../i18n.js";
 
 /** Page type names (the hub's type ids). */
 export const typeName = (/** @type {string} */ k) => ({ concept: t("kb.type.concept"), comparison: t("kb.type.comparison"), procedure: t("kb.type.procedure"),
-  project: t("kb.type.project"), note: t("kb.type.note") })[k] || k;
+  project: t("kb.type.project"), note: t("kb.type.note"), meeting: t("kb.type.meeting") })[k] || k;
 /** Model-access label names. */
 export const labelName = (/** @type {string} */ k) => ({ normal: t("kb.label.normal"), ask: t("kb.label.ask"), never: t("kb.label.never") })[k] || k;
 /** Sibling group kinds. */

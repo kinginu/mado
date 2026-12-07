@@ -95,7 +95,7 @@ function showArchived(/** @type {string} */ id) {
 }
 
 /** An archived project (DESIGN §38.5): dates, what it holds, the bundle, Restore. */
-function ArchivedRow({ a, onRestored }) {
+export function ArchivedRow({ a, onRestored }) {
   const [busy, setBusy] = useState(false);
   const c = a.counts || {};
   const restore = async () => {
@@ -176,8 +176,8 @@ export function HomeView({ app }) {
         : !projects.length ? html`<p class="muted">${t("home.no_projects")}</p>`
         : html`<div class="hm-grid">${projects.map((p) => html`<${ProjectCard} key=${p.id} app=${app} p=${p} />`)}</div>`}
 
-      ${resume.length > 0 && html`<h2 class="hm-h">${t("home.continue")}</h2>
-        <div class="hm-cont">${resume.map((r) => {
+      <h2 class="hm-h">${t("home.continue")} <a class="hm-more" href="/kb/reading">${t("home.all_unread")}</a></h2>
+      ${resume.length > 0 && html`<div class="hm-cont">${resume.map((r) => {
           const p = byID[r.page_id], h = heading(r.page_id, r.section_id);
           return html`<a key=${r.page_id} href=${"/kb/pages/" + encodeURIComponent(r.page_id) + "?resume=1"}>
             <span class="hm-ct"><${TypeGlyph} type=${p.type} />${p.title}</span>

@@ -39,6 +39,7 @@ import { OfflineBar, finishPendingLogout } from "./kb/offline_ui.js";
 import { bindUser as bindMarks } from "./kb/marks.js";
 import { MachineView } from "./views/machine.js";
 import { cx, themePref, setThemePref } from "./util.js";
+import { setFolderOrder } from "./kb/tree_model.js";
 import { t, initLocale, setLocale, onLocale } from "./i18n.js";
 
 initLocale();
@@ -131,6 +132,7 @@ function App() {
       bindMarks(m.sub);
       if (m.locale) setLocale(m.locale);
       if (m.theme && m.theme !== themePref()) setThemePref(m.theme);
+      setFolderOrder(m.folder_order);
       setMe(m);
       startSync();
       if (m.kb) listPages().then((r) => setPageTypes(Object.fromEntries((r.pages || []).map((/** @type {any} */ p) => [p.id, p.type]))), () => setPageTypes({}));
@@ -144,7 +146,7 @@ function App() {
       if (now === was) return;
       was = now;
       setNet((n) => n + 1);
-      if (!now) { get("/api/me").then((m) => { setCSRF(m.csrf); setMe(m); }, () => {}); refreshSessions(); }
+      if (!now) { get("/api/me").then((m) => { setCSRF(m.csrf); setFolderOrder(m.folder_order); setMe(m); }, () => {}); refreshSessions(); }
     });
     refreshSessions();
     const t = setInterval(refreshSessions, 15000);
@@ -195,7 +197,7 @@ function App() {
     try { localStorage.setItem("mado.panel", v ? "open" : "closed"); } catch (e) { /* private mode */ }
   };
   // Opens the right panel (the sheet on phones) without changing the saved preference.
-  const app = { me, navigate, refreshSessions, refreshApprovals, setDrawer, setSheet, togglePanel };
+  const app = { me, navigate, refreshSessions, refreshApprovals, setDrawer, setSheet, togglePanel, sessions };
   // "+" beside a project in the recents: a chat with the project's defaults, opened in its panel
   const newInProject = async (/** @type {string} */ pid) => {
     try {
@@ -203,6 +205,14 @@ function App() {
       const sid = await startProjectChat(me, pid, d.settings || {});
       refreshSessions();
       navigate(projectHref(pid, sid));
+    } catch (e) { toast(/** @type {any} */ (e).message); }
+  };
+  // "+" beside a folder: a chat that belongs to it (DESIGN §41.2)
+  const newInFolder = async (/** @type {string} */ home) => {
+    try {
+      const sid = await startProjectChat(me, "", {}, null, home);
+      refreshSessions();
+      navigate("/s/" + sid);
     } catch (e) { toast(/** @type {any} */ (e).message); }
   };
   const m = /^\/s\/([^/]+)$/.exec(loc.path);
@@ -234,7 +244,7 @@ function App() {
     // the explorer: the folder tree beside a folder listing or a page (DESIGN §37.4)
     explorer = true;
     const pid = kb[1] ? decodeURIComponent(kb[2] || "") : "", folder = params.get("folder") || "";
-    view = html`<${Explorer} app=${app} pageID=${pid} folder=${folder}>${(/** @type {any} */ a) => (pid ? kbView("pages", pid, a)
+    view = html`<${Explorer} app=${app} pageID=${pid} folder=${folder} view=${pid ? "" : params.get("view") || ""} viewID=${params.get("id") || ""}>${(/** @type {any} */ a) => (pid ? kbView("pages", pid, a)
       : folder ? html`<${FolderView} key=${folder} app=${a} path=${folder} />` : kbView("", "", a))}<//>`;
   } else if (kb && me.kb) view = kbView(kb[1] || "", decodeURIComponent(kb[2] || ""), app);
   else if (loc.path === "/" && me.kb && !isOff) view = html`<${HomeView} app=${app} />`;
@@ -247,10 +257,11 @@ function App() {
   else if (loc.path === "/usage") view = html`<${UsageView} app=${app} search=${loc.search} />`;
   else if (loc.path === "/settings") view = html`<${SettingsView} app=${app} />`;
   else view = html`<${NewView} app=${app} kind=${params.get("kind") || ""}
-    preset=${{ machine: params.get("machine") || "", cwd: params.get("cwd") || "" }} />`;
+    preset=${{ machine: params.get("machine") || "", cwd: params.get("cwd") || "", home: params.get("home") || "" }} />`;
 
   return html`<div class=${cx("app", m && !isOff ? "has-panel" : "no-panel", m && !isOff && !panel && "panel-closed", drawer && "drawer-open", sheet && "sheet-open", explorer && "explorer")}>
-    <${Sidebar} me=${me} sessions=${sessions} current=${m ? m[1] : ""} path=${loc.path} approvals=${approvals.length} onNewInProject=${me.kb ? newInProject : null} />
+    <${Sidebar} me=${me} sessions=${sessions} current=${m ? m[1] : ""} path=${loc.path} approvals=${approvals.length} onNewInProject=${me.kb ? newInProject : null}
+      onNewInFolder=${me.kb && me.chat_enabled ? newInFolder : null} />
     ${view}
     ${((kb && me.kb) || isOff) && html`<${OfflineBar} />`}
     <div class="scrim" onClick=${() => { setDrawer(false); setSheet(false); }}></div>

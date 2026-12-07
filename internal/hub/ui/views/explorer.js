@@ -1,13 +1,16 @@
-// The explorer (DESIGN §37.4): the folder tree (or the maps) stays on the left while a
-// folder listing or a page is read in the centre; the page's own rail is the right column.
+// The explorer (DESIGN §37.4, §41.3): the folder tree with its view nodes stays on the left
+// while a folder listing, a page or a view is shown in the centre; a page's rail is the right column.
 // Below 800 px the tree is a drawer and the rail a bottom sheet. Everything it reads goes
 // through the offline store, so the tree draws without the hub.
 import { html, useState, useEffect, useRef, useMemo, useCallback } from "../lib.js";
 import { Page } from "./page.js";
 import * as marks from "../kb/marks.js";
-import { listPages, listFolders, listMaps, getMap, unreadCounts } from "../kb/pages_api.js";
+import { listPages, listFolders, listMaps, unreadCounts } from "../kb/pages_api.js";
+import { listProjects, startProjectChat, getProject, projectHref } from "../kb/projects_api.js";
+import { NodeView, NodeChips, NodeGlyph, MountBlock, nodeHref, nodeLabel, nodeOffline } from "./tree_nodes.js";
+import { toast } from "../components/toast.js";
 import { onFresh } from "../kb/offline.js";
-import { buildTree, visibleRows, keyMove, findFolder, ancestors, loadState, saveState } from "../kb/tree_model.js";
+import { buildTree, visibleRows, keyMove, findFolder, ancestors, loadState, saveState, viewNodes, projectFolders } from "../kb/tree_model.js";
 import { TypeGlyph, folderHref } from "../kb/nav_parts.js";
 import { IconMenu } from "../components/icons.js";
 import { PinButton } from "../kb/offline_ui.js";
@@ -18,6 +21,8 @@ import { isOffline } from "../kb/offline.js";
 import { t } from "../i18n.js";
 import { cx } from "../util.js";
 
+/** Views whose id names the node (a map, a project's work); for the others it is a state in the view. */
+const nodeKeyed = (/** @type {string} */ v) => v === "map" || v === "work";
 const pageHref = (/** @type {string} */ id) => "/kb/pages/" + encodeURIComponent(id);
 
 /** The tree's data: pages, folders and unread counts, refreshed when fresh copies arrive. */
@@ -36,66 +41,50 @@ function useTreeData(/** @type {string} */ routeKey) {
   return d;
 }
 
-/** The maps mode: each map with the pages on it in placement order (loaded when opened). */
-function MapRows({ maps, open, toggle, current, titles, onGo }) {
-  const [pagesOf, setPagesOf] = useState(/** @type {Record<string, string[]>} */ ({}));
+/** The view nodes' data: sessions (the app's list), maps and projects' maps, the mounts. */
+function useNodes(/** @type {any} */ app, /** @type {any[]} */ pages) {
+  const [maps, setMaps] = useState(/** @type {any[]} */ ([]));
+  const [pmaps, setPmaps] = useState(/** @type {Record<string, any>} */ ({}));
   useEffect(() => {
-    for (const m of maps) {
-      if (!open.has(m.id) || pagesOf[m.id]) continue;
-      getMap(m.id).then((v) => {
-        const ids = [];
-        for (const p of v.placements || []) {
-          const n = (v.nodes || {})[p.item_id];
-          if (n && n.page_id && !ids.includes(n.page_id)) ids.push(n.page_id);
-        }
-        setPagesOf((x) => ({ ...x, [m.id]: ids }));
-      }, () => setPagesOf((x) => ({ ...x, [m.id]: [] })));
-    }
-  }, [maps, open]);
-  return maps.map((m) => html`<div key=${m.id}>
-    <div class=${cx("tr", open.has(m.id) && "open")} data-kind="m" role="treeitem" aria-expanded=${open.has(m.id) ? "true" : "false"} onClick=${() => toggle(m.id)}>
-      <span class="tw" aria-hidden="true">▶</span><span class="tt">${m.title_ja || m.title_en || m.id}</span>
-      <a class="tmap" href=${"/kb/maps/" + encodeURIComponent(m.id)} title=${t("explorer.open_map")} onClick=${(/** @type {Event} */ e) => e.stopPropagation()}>↗</a></div>
-    ${open.has(m.id) && (pagesOf[m.id] || []).map((id) => html`<a key=${id} href=${pageHref(id)} class=${cx("tr", "d1", current === id && "cur")} data-kind="p"
-      role="treeitem" onClick=${(/** @type {MouseEvent} */ e) => onGo(e, pageHref(id))}><span class="tw"></span>
-      <${TypeGlyph} type=${(titles[id] || {}).type} /><span class="tt">${(titles[id] || {}).title || id}</span></a>`)}
-    ${open.has(m.id) && pagesOf[m.id] && !pagesOf[m.id].length && html`<div class="ex-empty d1">${t("explorer.map_no_pages")}</div>`}
-  </div>`);
+    listMaps().then((r) => setMaps(r.maps || []), () => {});
+    listProjects().then((r) => setPmaps(Object.fromEntries((r.projects || []).map((/** @type {any} */ p) => [p.id, p]))), () => {});
+  }, []);
+  useEffect(() => onFresh(["maps"], () => listMaps().then((r) => setMaps(r.maps || []), () => {})), []);
+  const me = app.me || {};
+  return useMemo(() => viewNodes({ pages, sessions: app.sessions || [], maps, mounts: me.mounts || [], projectMaps: pmaps,
+    feats: { inbox: !!me.inbox, records: !!me.records } }), [pages, app.sessions, maps, pmaps, me.mounts]);
 }
 
 /**
  * The explorer frame around a knowledge view. `pageID` or `folder` names what the centre
  * shows; the child gets an `app` whose drawer button opens the tree.
  */
-export function Explorer({ app, pageID = "", folder = "", children }) {
+export function Explorer({ app, pageID = "", folder = "", view = "", viewID = "", children }) {
   const st0 = useMemo(loadState, []);
   const [open, setOpen] = useState(() => new Set(st0.open));
-  const [mapOpen, setMapOpen] = useState(() => new Set(st0.maps));
-  const [mode, setMode] = useState(st0.mode === "maps" ? "maps" : "folders");
   const [filter, setFilter] = useState("");
   const [cursor, setCursor] = useState("");
   const [drawer, setDrawer] = useState(false);
   const [sheet, setSheet] = useState(false);
-  const [maps, setMaps] = useState(/** @type {any[]} */ ([]));
   const [, setTick] = useState(0);
   const treeEl = useRef(/** @type {HTMLDivElement|null} */ (null));
   const filterEl = useRef(/** @type {HTMLInputElement|null} */ (null));
   const d = useTreeData(pageID + "|" + folder);
   useEffect(() => marks.subscribe(() => setTick((n) => n + 1)), []);
-  useEffect(() => { if (mode === "maps" && !maps.length) listMaps().then((r) => setMaps(r.maps || []), () => {}); }, [mode]);
+  const nodes = useNodes(app, d.pages || []);
 
-  const persist = (/** @type {any} */ patch) => saveState({ open: [...open], maps: [...mapOpen], mode, ...patch });
-  const tree = useMemo(() => buildTree(d.folders, d.pages || [], d.unread), [d.folders, d.pages, d.unread]);
+  const persist = (/** @type {any} */ patch) => saveState({ open: [...open], ...patch });
+  const tree = useMemo(() => buildTree(d.folders, d.pages || [], d.unread, [...nodes.views.keys(), ...nodes.mounts.keys()]), [d.folders, d.pages, d.unread, nodes]);
   const cur = pageID ? (d.pages || []).find((p) => p.id === pageID) : null;
   // the open page's folders are open, once per page
   useEffect(() => {
     const path = cur ? cur.path : folder ? folder + "/x" : "";
     const need = ancestors(path).filter((a) => !open.has(a));
     if (need.length) { const n = new Set([...open, ...need]); setOpen(n); persist({ open: [...n] }); }
-    setCursor(pageID ? "p:" + pageID : folder ? "f:" + folder : "");
+    setCursor(pageID ? "p:" + pageID : view ? "v:" + folder + ":" + view + (nodeKeyed(view) && viewID ? ":" + viewID : "") : folder ? "f:" + folder : "");
     setDrawer(false); setSheet(false);
-  }, [pageID, folder, !!cur]);
-  const rows = useMemo(() => visibleRows(tree, open, filter, d.unread), [tree, open, filter, d.unread]);
+  }, [pageID, folder, view, viewID, !!cur]);
+  const rows = useMemo(() => visibleRows(tree, open, filter, d.unread, nodes.views, nodes.mounts), [tree, open, filter, d.unread, nodes]);
   useEffect(() => {
     const el = treeEl.current && treeEl.current.querySelector(".tr.cursor");
     if (el) el.scrollIntoView({ block: "nearest" });
@@ -106,11 +95,6 @@ export function Explorer({ app, pageID = "", folder = "", children }) {
     if (on) n.add(path); else n.delete(path);
     setOpen(n); persist({ open: [...n] });
   };
-  const toggleMap = (/** @type {string} */ id) => {
-    const n = new Set(mapOpen);
-    if (n.has(id)) n.delete(id); else n.add(id);
-    setMapOpen(n); persist({ maps: [...n] });
-  };
   const go = (/** @type {MouseEvent|null} */ e, /** @type {string} */ href) => {
     if (e && (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey)) return;
     if (e) e.preventDefault();
@@ -118,12 +102,13 @@ export function Explorer({ app, pageID = "", folder = "", children }) {
   };
   const activate = (/** @type {any} */ r) => {
     if (r.kind === "p") { go(null, pageHref(r.id)); return; }
+    if (r.kind === "v") { if (!isOffline() || nodeOffline(r.view || "")) go(null, nodeHref(r.path, r.view || "", r.id)); return; }
     // a folder opens its listing; a second activation on the shown folder closes it
     if (folder === r.path && open.has(r.path)) setFolderOpen(r.path, false);
     else { if (!open.has(r.path)) setFolderOpen(r.path, true); go(null, folderHref(r.path)); }
   };
   const onKey = (/** @type {KeyboardEvent} */ e) => {
-    if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Enter"].includes(e.key) || mode !== "folders") return;
+    if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Enter"].includes(e.key)) return;
     e.preventDefault();
     const m = keyMove(rows, cursor || (rows[0] && rows[0].key) || "", e.key);
     if (m.top && e.key === "ArrowUp" && filterEl.current) { filterEl.current.focus(); return; }
@@ -144,9 +129,12 @@ export function Explorer({ app, pageID = "", folder = "", children }) {
     return () => document.removeEventListener("keydown", onDoc);
   }, []);
 
-  const titles = useMemo(() => Object.fromEntries((d.pages || []).map((p) => [p.id, p])), [d.pages]);
-  const inner = { ...app, setDrawer: (/** @type {boolean} */ v) => setDrawer(v) };
-  const kids = typeof children === "function" ? children(inner) : children;
+  const curKey = view ? "v:" + folder + ":" + view + (nodeKeyed(view) && viewID ? ":" + viewID : "") : "";
+  const pf = useMemo(() => projectFolders(d.pages || []), [d.pages]);
+  const projectOf = (/** @type {string} */ path) => Object.keys(pf).find((id) => pf[id] === path) || "";
+  const inner = { ...app, setDrawer: (/** @type {boolean} */ v) => setDrawer(v), nodes: nodes.views, mounts: nodes.mounts, projectOf };
+  const kids = view ? html`<${NodeView} key=${curKey} app=${inner} folder=${folder} view=${view} id=${viewID} project=${projectOf(folder)} />`
+    : typeof children === "function" ? children(inner) : children;
 
   return html`<div class=${cx("ex", drawer && "ex-drawer", sheet && "ex-sheet", pageID && "ex-onpage")}>
     <aside class="ex-tree" aria-label=${t("explorer.tree")}>
@@ -154,10 +142,6 @@ export function Explorer({ app, pageID = "", folder = "", children }) {
         <button type="button" class="icon-btn ex-side" title=${t("nav.open_sidebar")} aria-label=${t("nav.open_sidebar")} onClick=${() => app.setDrawer(true)}><${IconMenu} /></button>
         <a class="ex-brand" href="/" title=${t("nav.home")}>mado</a>
         <span class="spacer"></span>
-        <div class="nv-seg" role="group" aria-label=${t("explorer.mode")}>
-          ${["folders", "maps"].map((m) => html`<button type="button" aria-pressed=${mode === m ? "true" : "false"}
-            onClick=${() => { setMode(m); persist({ mode: m }); }}>${m === "folders" ? t("explorer.folders") : t("nav.maps")}</button>`)}
-        </div>
         <button type="button" class="icon-btn ex-close" aria-label=${t("explorer.close")} onClick=${() => setDrawer(false)}>×</button>
       </div>
       <input ref=${filterEl} class="ex-filter" type="search" placeholder=${t("explorer.filter")} aria-label=${t("explorer.filter")} value=${filter}
@@ -169,11 +153,16 @@ export function Explorer({ app, pageID = "", folder = "", children }) {
         }} />
       <div class="ex-rows" ref=${treeEl} tabindex="0" role="tree" aria-label=${t("explorer.tree")} onKeyDown=${onKey}>
         ${d.pages === null ? html`<div class="ex-empty">${t("common.loading")}</div>`
-          : mode === "maps" ? html`<${MapRows} maps=${maps} open=${mapOpen} toggle=${toggleMap} current=${pageID} titles=${titles} onGo=${go} />`
           : !rows.length ? html`<div class="ex-empty">${filter ? t("explorer.no_match", { q: filter }) : t("explorer.empty")}</div>`
-          : rows.map((r) => r.kind === "f"
-            ? html`<div key=${r.key} class=${cx("tr", "d" + Math.min(r.depth, 6), r.open && "open", folder === r.path && "cur", cursor === r.key && "cursor")}
-                data-kind="f" role="treeitem" aria-expanded=${r.open ? "true" : "false"}
+          : rows.map((r) => r.kind === "v"
+            ? html`<a key=${r.key} href=${nodeHref(r.path, r.view || "", r.id)} class=${cx("tr", "tv", "d" + Math.min(r.depth, 6), curKey === r.key && "cur", cursor === r.key && "cursor",
+                isOffline() && !nodeOffline(r.view || "") && "off")} data-kind="v" role="treeitem" aria-current=${curKey === r.key ? "page" : undefined}
+                aria-disabled=${isOffline() && !nodeOffline(r.view || "") ? "true" : undefined}
+                onClick=${(/** @type {MouseEvent} */ e) => { setCursor(r.key); e.preventDefault(); activate(r); }}>
+                <span class="tw"></span><${NodeGlyph} view=${r.view} /><span class="tt">${nodeLabel(r)}</span></a>`
+            : r.kind === "f"
+            ? html`<div key=${r.key} class=${cx("tr", "d" + Math.min(r.depth, 6), r.open && "open", !view && folder === r.path && "cur", cursor === r.key && "cursor")}
+                data-kind="f" data-mount=${r.mount || undefined} role="treeitem" aria-expanded=${r.open ? "true" : "false"}
                 onClick=${(/** @type {MouseEvent} */ e) => { setCursor(r.key); if (/** @type {HTMLElement} */ (e.target).classList.contains("tw")) setFolderOpen(r.path, !r.open); else activate(r); }}>
                 <span class="tw" aria-hidden="true">▶</span><span class="tt">${r.title}</span>
                 ${r.unread > 0 ? html`<span class="nv-n nv-u" title=${t("explorer.unread_sections")}>${r.unread}</span>` : html`<span class="nv-n">${r.count}</span>`}</div>`
@@ -199,8 +188,21 @@ export function FolderView({ app, path }) {
     Promise.all([listPages(), listFolders()]).then(([p, f]) => setD((x) => ({ ...x, pages: p.pages || [], folders: f.folders || [] })), () => setD((x) => ({ ...x, pages: [] })));
     unreadCounts().then((r) => setD((x) => ({ ...x, unread: Object.fromEntries((r.pages || []).map((/** @type {any} */ p) => [p.page_id, p])) })), () => {});
   }, [path]);
-  const tree = d.pages ? buildTree(d.folders, d.pages, d.unread) : null;
+  const tree = d.pages ? buildTree(d.folders, d.pages, d.unread, [path]) : null;
   const f = tree ? findFolder(tree, path) : null;
+  const mount = app.mounts ? app.mounts.get(path) : "";
+  const project = app.projectOf ? app.projectOf(path) : "";
+  const [busy, setBusy] = useState(false);
+  // a chat that belongs to this folder (DESIGN §41.2)
+  const chatHere = async () => {
+    setBusy(true);
+    try {
+      const st = project ? (await getProject(project)).settings || {} : {};
+      const sid = await startProjectChat(app.me, project, st, null, project ? "" : path);
+      app.refreshSessions();
+      app.navigate(project ? projectHref(project, sid) : "/s/" + sid);
+    } catch (e) { toast(/** @type {any} */ (e).message); } finally { setBusy(false); }
+  };
   const name = path.split("/").pop() || t("nav.pages");
   useEffect(() => { document.title = name + " · mado"; }, [name]);
   const list = (/** @type {any[]} */ ps) => html`<ul class="ex-fl">${ps.map((p) => html`<li key=${p.id}><a href=${pageHref(p.id)}>
@@ -215,9 +217,12 @@ export function FolderView({ app, path }) {
       <div class="ex-fhead"><h1>${f ? f.title || f.name : name}</h1>
         <${PinButton} kind="folder" id=${path} />
         ${canEdit() && !isOffline() && html`<button type="button" class="secondary small" onClick=${() => setNewIn(true)}>${t("kb.home.new_page")}</button>`}
+        ${!isOffline() && app.me && app.me.chat_enabled && html`<button type="button" class="secondary small" disabled=${busy} onClick=${chatHere}>${t("tree.chat_here")}</button>`}
         ${canEdit() && !isOffline() && html`<${FolderBasis} path=${path} />`}</div>
       ${newIn && html`<${NewPageDialog} folder=${path} onClose=${() => setNewIn(false)}
         onCreated=${(/** @type {string} */ id) => app.navigate("/kb/pages/" + encodeURIComponent(id) + "?edit=1")} />`}
+      <${NodeChips} path=${path} nodes=${app.nodes ? app.nodes.get(path) : null} />
+      ${mount && html`<${MountBlock} app=${app} view=${mount} path=${path} />`}
       ${!tree ? html`<p class="muted">${t("common.loading")}</p>` : !f ? html`<p class="muted">${t("explorer.no_folder")}</p>` : html`
         <div class="meta muted">${t("explorer.folder_meta", { n: f.total, u: f.unread })}</div>
         ${f.folders.map((c) => html`<h2 key=${c.path}><a href=${folderHref(c.path)}>${c.title || c.name}</a> <span class="nv-n">${c.total}</span></h2>

@@ -55,6 +55,9 @@ func (h *Hub) kbCreatePage(ctx context.Context, user string, np kb.NewPage, item
 		}
 		np.HTML = t.SkeletonHTML(title, item)
 	}
+	if np.Label == "" {
+		np.Label = h.mountLabel(user, np.Path) // pages about people start as ask (DESIGN §41.4)
+	}
 	ctx, err := h.kbKnown(ctx, user, "", np.HTML)
 	if err != nil {
 		return nil, err

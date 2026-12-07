@@ -226,6 +226,7 @@ func (c *pageCheck) header(art *html.Node, p *Parsed) {
 		}
 	}
 	h := e[0]
+	c.refs(h, "", p) // record links in the properties
 	he := elems(h)
 	if len(he) == 0 || !isEl(he[0], "h1") {
 		c.err(h, "header-h1", "<header> starts with <h1>")
@@ -522,6 +523,9 @@ func (c *pageCheck) checkLinks() {
 			}
 			continue
 		}
+		if recordRe.MatchString(href) {
+			continue // a record of the user's (people in a meeting's header)
+		}
 		if m := anchorRe.FindStringSubmatch(href); m != nil {
 			if _, ok := c.ids[m[1]]; !ok {
 				c.err(n, "link-section-unknown", "link to unknown section \"#%s\"", m[1])
@@ -541,15 +545,15 @@ func (c *pageCheck) checkLinks() {
 		switch scheme {
 		case "http", "https", "mailto", "ftp":
 			c.err(n, "link-free-url", "link %q: no free URLs; cite it in 出典 (<cite data-kind=\"web\">) or link item:ID, page:ID[#section], #section or attachment:NAME", href)
-		case "", "item", "page", "attachment":
-			c.err(n, "link-malformed", "link %q: use item:ID, page:ID[#section], #section or attachment:NAME", href)
+		case "", "item", "page", "attachment", "record":
+			c.err(n, "link-malformed", "link %q: use item:ID, page:ID[#section], #section, attachment:NAME or record:N", href)
 		default:
 			c.err(n, "link-unsafe", "link %q: the scheme %s is not allowed", href, scheme)
 		}
 	}
 }
 
-// refs collects typed references and attachment links in a section's own content.
+// refs collects typed references, attachment and record links in a section's own content.
 func (c *pageCheck) refs(s *html.Node, id string, p *Parsed) {
 	var walk func(*html.Node)
 	walk = func(x *html.Node) {
@@ -563,6 +567,8 @@ func (c *pageCheck) refs(s *html.Node, id string, p *Parsed) {
 			if isEl(n, "a") {
 				if m := attachRe.FindStringSubmatch(attr(n, "href")); m != nil {
 					p.Refs = append(p.Refs, Ref{SectionID: id, Kind: "attachment", Ref: m[1], Title: collapse(norm(rawText(n)))})
+				} else if m := recordRe.FindStringSubmatch(attr(n, "href")); m != nil {
+					p.Refs = append(p.Refs, Ref{SectionID: id, Kind: "record", Ref: m[1], Title: collapse(norm(rawText(n)))})
 				}
 			}
 			if isEl(n, "img") {

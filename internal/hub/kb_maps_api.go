@@ -57,13 +57,19 @@ func (h *Hub) apiKBMaps(w http.ResponseWriter, r *http.Request, ws *WebSession) 
 		kbError(w, err)
 		return
 	}
+	places, err := h.mapFolders(r.Context(), ws.User.Sub) // DESIGN §41.3
+	if err != nil {
+		kbError(w, err)
+		return
+	}
 	type mapWithKind struct {
 		kb.Map
 		Kind string `json:"kind"`
+		mapPlace
 	}
 	out := make([]mapWithKind, len(ms))
 	for i, m := range ms {
-		out[i] = mapWithKind{m, kinds[m.ID]}
+		out[i] = mapWithKind{m, kinds[m.ID], places[m.ID]}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"maps": out})
 }

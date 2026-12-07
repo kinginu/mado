@@ -101,11 +101,12 @@ session.
 | `KBGuideWorkflow` | guide topic=workflow | 1661 | quotes `KBResultCap`; ends with `RecordsBasis` |
 | `KBGuideRecords` | guide topic=records | 545 |  |
 | `KBGuideEmptyPage` | guide topic=type:<name> | 120 | quotes `KBSummarySentencesMax`, `KBPointsMin`, `KBPointsMax`, the checker's counts |
-| `KBProblemRules` | page_write results, guide topic=problems | 8022 | size of all rules joined; each names its guide topic |
+| `KBProblemRules` | page_write results, guide topic=problems | 8034 | size of all rules joined; each names its guide topic |
 | `KBOutlineLegend` | read handle=outline, first line | 441 |  |
 | `GuideWork` | guide topic=work | 1799 | work items, attempts, the session brief |
 | `GuideDefineRecordType` | guide topic=define-record-type | 606 | the definition grammar |
 | `GuideMapChanges` | guide topic=map-changes | 352 | the structure change grammar |
+| `GuidePeople` | guide topic=people | 573 | person records and meeting pages |
 | `PatchObservedHint` | page_write op=patch result that changed an Observed section | 201 |  |
 | `RecordsBasis` | context note, guide topic=workflow | 271 |  |
 | `AttemptNote` | context note of a session working on an attempt | 319 |  |
@@ -119,7 +120,7 @@ session.
 | `ContextLead` | context note (first message of a session started from the knowledge base) | 61 |  |
 | `ContextPage` | same | 56 |  |
 | `ContextSection` | same | 64 |  |
-| `ContextFolder` | same | 49 |  |
+| `ContextFolder` | same | 45 |  |
 | `ContextMap` | same | 35 |  |
 | `RateLimitContinue` | Claude Code session resumed after a usage limit | 113 |  |
 | `ToolRoundLimit` | light chat turn at its tool-round limit | 162 |  |

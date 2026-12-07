@@ -5,12 +5,14 @@ import kb from "./en_kb.js";
 import map from "./en_map.js";
 import work from "./en_work.js";
 import files from "./en_files.js";
+import nav from "./en_nav.js";
 
 export default {
   ...kb,
   ...map,
   ...work,
   ...files,
+  ...nav,
   "app.offline_boot": "Cannot reach the hub (offline, or the VPN is off)",
   "app.retry": "Retry",
   "nav.home": "Home",
@@ -120,6 +122,7 @@ export default {
   "glyph.procedure": "Pr",
   "glyph.project": "Pj",
   "glyph.note": "Nt",
+  "glyph.meeting": "Mt",
   "home.search": "Search pages, folders, projects",
   "home.kind_project": "Project",
   "home.kind_folder": "Folder",

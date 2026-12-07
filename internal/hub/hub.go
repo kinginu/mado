@@ -188,6 +188,15 @@ func New(cfg *Config, store *Store, secrets *Secrets, opt Options) (*Hub, error)
 	if err := h.store.setupProjects(); err != nil { // DESIGN §37.3
 		return nil, err
 	}
+	if err := h.store.setupHomes(); err != nil { // DESIGN §41.2
+		return nil, err
+	}
+	if err := h.store.setupMounts(); err != nil { // DESIGN §41.3
+		return nil, err
+	}
+	if err := h.store.setupMapFolders(); err != nil { // DESIGN §41.3
+		return nil, err
+	}
 	if err := h.setupArchiver(); err != nil { // DESIGN §38
 		return nil, err
 	}
@@ -207,6 +216,9 @@ func New(cfg *Config, store *Store, secrets *Secrets, opt Options) (*Hub, error)
 		return nil, err
 	}
 	h.setupKB() // DESIGN §33
+	if err := h.backfillHomes(context.Background()); err != nil {
+		h.log.Warn("session homes", "err", err)
+	}
 	if err := h.setupChatDigest(); err != nil {
 		return nil, err
 	}
