@@ -4743,8 +4743,8 @@ the grant key `demo_lines:write`; `max_tool_rounds` there exercises a set's own 
   reason or the outcome. States merge so they never move back (the decision's answer can
   arrive after the SSE event that finished the request). A notification or the pending
   list opens `/s/{id}?approval={id}`, which scrolls the card into view and highlights it.
-* **Approvals** (`/approvals`, a sidebar button with a count while something waits, and a
-  link under the page links): the waiting requests (and plans) across chats as cards with
+* **Approvals** (`/approvals`, a sidebar row with a count badge while something waits,
+  §41.1): the waiting requests (and plans) across chats as cards with
   "Open to decide", and recent decisions. The count refreshes with the session list and on
   every `tool_approval` event.
 * **Grants**: "Allowed without asking" in a chat's details panel, each with tool, key,
@@ -8553,10 +8553,13 @@ mounts' defaults below, and the user can move or hide each of them.
 **Content lives in the tree; settings stay outside it.** A page, a session, a work item, a
 map, a person, a meeting, the day's records: each is reachable by walking the folders.
 What configures the app (Settings, Usage, Model access, Audit, the admin pages) is not
-content and sits in the user menu. The sidebar keeps what is an action or a queue: New
-chat, New code session, Today (one tap for the daily log), the recents, Home, Pages
-(the tree) and Approvals with its badge. Without the knowledge base there is no tree, so
-the sidebar then still links All sessions, Records and Inbox. The reading order (`/kb/reading`,
+content and sits in the user menu. The sidebar keeps what is an action or a queue, top to
+bottom: New chat, New code session, Today (one tap for the daily log); then compact rows
+Home, Pages (the tree) and Approvals, whose count badge appears and the row turns bold while
+something waits; then the search box and the recents, which scroll on their own. Without the
+knowledge base there is no tree, so those rows are Home, Approvals, All sessions and Records,
+and Inbox joins the buttons. The drawer (narrow windows) and the explorer's overlay are the
+same sidebar in the same order. The reading order (`/kb/reading`,
 now titled Unread) is reached from Home's Continue reading ("All unread"), not from the tree,
 because the owner's `Reading` folder is content about other people's writing.
 

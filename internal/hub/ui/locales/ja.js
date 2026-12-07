@@ -15,6 +15,7 @@ export default {
   "app.offline_boot": "ハブに接続できない（オフラインか，VPN が切れている）",
   "app.retry": "もう一度",
   "nav.home": "ホーム",
+  "nav.main": "ナビゲーション",
   "nav.new_chat": "新しいチャット",
   "nav.new_code": "新しいコードセッション",
   "nav.inbox": "受信箱",

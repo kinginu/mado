@@ -16,6 +16,7 @@ export default {
   "app.offline_boot": "Cannot reach the hub (offline, or the VPN is off)",
   "app.retry": "Retry",
   "nav.home": "Home",
+  "nav.main": "Navigation",
   "nav.new_chat": "New chat",
   "nav.new_code": "New code session",
   "nav.inbox": "Inbox",
