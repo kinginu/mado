@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/render"
 )
@@ -46,9 +47,8 @@ const (
 	maxAutoResumes = 6
 )
 
-// continueText is sent when the rejection came mid-turn (no message of the user's to
-// send again).
-const continueText = "The usage limit has reset. Continue the work you were doing when the limit was hit; do not repeat finished steps."
+// continueText is sent when the rejection came mid-turn.
+const continueText = prompts.RateLimitContinue
 
 // Note names and texts (DESIGN §26.2).
 const (

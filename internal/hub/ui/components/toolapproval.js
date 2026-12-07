@@ -4,6 +4,8 @@ import { html, useState, useEffect } from "../lib.js";
 import { api } from "../api.js";
 import { toast } from "./toast.js";
 import { cx, fmtTime } from "../util.js";
+import { t } from "../i18n.js";
+import { SessionStart, Propose } from "../toolnames.js";
 
 export const riskText = {
   payment: "Payment",
@@ -44,6 +46,9 @@ export function scopeText(/** @type {any} */ a, /** @type {string} */ s) {
   return "once";
 }
 
+/** A detail field's value by its key ("" when absent). */
+const fieldOf = (/** @type {any} */ a, /** @type {string} */ k) => (((a.detail && a.detail.fields) || []).find((/** @type {any} */ f) => f.key === k) || {}).value || "";
+
 /**
  * @param {{a:any, onDecided:(a:any)=>void, link?:boolean}} props
  */
@@ -52,6 +57,7 @@ export function ToolApprovalCard({ a, onDecided, link }) {
   const [scope, setScope] = useState("once");
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
+  const [edit, setEdit] = useState(/** @type {any} */ (null)); // session_start: the owner's edit (DESIGN §39.4)
   const [, tick] = useState(0);
   useEffect(() => {
     if (!a || a.state !== "pending" || !a.expires_at) return;
@@ -102,8 +108,16 @@ export function ToolApprovalCard({ a, onDecided, link }) {
             <button type="submit" class="deny" disabled=${busy}>Reject</button>
             <button type="button" class="secondary" disabled=${busy} onClick=${() => setRejecting(false)}>Back</button>
           </div></form>`
+        : edit ? html`<form class="ta-edit" onSubmit=${(/** @type {Event} */ e) => { e.preventDefault(); decide({ decision: "approve", edit }); }}>
+          ${fieldOf(a, "Machine") && html`<label>${t("work.machine")}<input value=${edit.machine} onInput=${(/** @type {any} */ e) => setEdit({ ...edit, machine: e.currentTarget.value })} /></label>
+          <label>${t("work.directory")}<input value=${edit.cwd} onInput=${(/** @type {any} */ e) => setEdit({ ...edit, cwd: e.currentTarget.value })} /></label>`}
+          <label>${t("work.brief")}<textarea rows="10" value=${edit.brief} onInput=${(/** @type {any} */ e) => setEdit({ ...edit, brief: e.currentTarget.value })}></textarea></label>
+          <div class="buttons"><button type="submit" disabled=${busy}>${t("work.approve_edited")}</button>
+            <button type="button" class="secondary" disabled=${busy} onClick=${() => setEdit(null)}>${t("work.cancel")}</button></div></form>`
         : html`<div class="buttons">
           <button type="button" disabled=${busy} onClick=${() => decide({ decision: "approve", scope })}>${scope === "once" ? "Approve" : "Approve " + scopeText(a, scope)}</button>
+          ${isStart(a) && html`<button type="button" class="secondary" title=${t("work.edit_card_title")} disabled=${busy}
+            onClick=${() => setEdit({ brief: (a.detail && a.detail.text) || "", machine: fieldOf(a, "Machine"), cwd: fieldOf(a, "Directory") })}>${t("work.edit_card")}</button>`}
           <button type="button" class="deny" disabled=${busy} onClick=${() => setRejecting(true)}>Reject…</button>
         </div>`}
     </div>`}
@@ -112,5 +126,10 @@ export function ToolApprovalCard({ a, onDecided, link }) {
     ${a.state !== "pending" && a.scope && a.scope !== "once" && html`<div class="small muted">Approved ${scopeText(a, a.scope)}.</div>`}
     ${a.state === "rejected" && a.reason && html`<div class="ta-reason">${a.reason}</div>`}
     ${(a.state === "done" || a.state === "failed") && a.outcome && html`<div class=${cx("ta-outcome", a.state === "failed" && "err-text")}>${a.outcome}</div>`}
+    ${isStart(a) && a.state === "done" && /session_id: (\S+)/.test(a.outcome || "") && html`<a class="ta-session-chip"
+      href=${"/s/" + /session_id: (\S+)/.exec(a.outcome)[1]}>${t("work.session_started")} →</a>`}
   </div>`;
 }
+
+/** A request to start a session: propose kind=session, or session_start stored before it. */
+const isStart = (/** @type {any} */ a) => a.tool === SessionStart || (a.tool === Propose && a.propose_kind === "session");

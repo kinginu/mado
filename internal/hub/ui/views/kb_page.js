@@ -8,15 +8,19 @@ import { getPage, getMap, getItem, pageProvenance, pageRecords, pageHead, sessio
 import { parseArticle, renderBody, outlineOf, headerOf, ownChars, textBlocks } from "../kb/page_render.js";
 import { Related } from "../kb/page_related.js";
 import { MiniMap } from "../kb/page_minimap.js";
-import { History, updatedSections, createdEvent, actor } from "../kb/page_history.js";
+import { History, updatedSections, createdEvent, actor, itemEditEvents } from "../kb/page_history.js";
 import { TextFixEditor, SourceEditor, VersionsPanel, Diff, blockSegments, segText, spliceLocal, sectionSource, sendFixRequest, textFixRequest, textFixError } from "../kb/page_edit.js";
 import { ItemChip, Ask, Outline, ResumeBar, ReaderPane } from "../kb/page_parts.js";
 import { contentContext, itemTargets, ReadToggle } from "../kb/page_body.js";
 import { PageMenu, Attachments } from "../kb/page_manage.js";
 import { tick, tracker, TICK_MS, IDLE_MS } from "../kb/page_autoread.js";
 import { PinButton } from "../kb/offline_ui.js";
+import { getProject, startProjectChat, projectHref, archivedRef } from "../kb/projects_api.js";
 import { isOffline } from "../kb/offline.js";
-import { TYPE_JA, LABEL_JA, hueClass, itemLabel, fmtDay, fmtMin, canEdit, treeIndex, goTo } from "../kb/page_util.js";
+import { typeName, labelName, hueClass, itemLabel, fmtDay, fmtMin, canEdit, treeIndex, goTo } from "../kb/page_util.js";
+import { t, fmtList, fmtDate } from "../i18n.js";
+import { getBasis, BasisChips, BasisUnder, BasisRail } from "../kb/page_basis.js";
+import { WorkBlock } from "./work.js";
 
 const POLL_MS = 20000;
 
@@ -29,7 +33,7 @@ function usePageData(/** @type {string} */ id) {
       // the shared index may predate items made since (on a map); the page's own are fresh
       for (const it of d.items || []) items.set(it.id, it);
       const art = parseArticle(d.page.html);
-      if (!art) throw new Error("ページのソースに article がない");
+      if (!art) throw new Error(t("kb.page.no_article"));
       const head = headerOf(art);
       const item = d.page.item || head.item;
       const outline = outlineOf(art);
@@ -42,6 +46,8 @@ function usePageData(/** @type {string} */ id) {
         /data-record=/.test(d.page.html) ? pageRecords(id).then((r) => r.records || {}, () => ({})) : Promise.resolve({}),
         pageProvenance(id).catch(() => ({ events: [], sessions: {} })),
       ]);
+      const basis = isOffline() ? null : await getBasis(id).catch(() => null); // DESIGN §39.7
+      if (info && info.edits) prov.events = [...(prov.events || []), ...itemEditEvents(item, info.edits)]; // the page's item, DESIGN §33.11
       const sectionItems = outline.flatMap((/** @type {any} */ s) => s.items);
       const targets = await itemTargets(views, d.links, [...bodyRefs, ...sectionItems]);
       const sids = [...new Set((prov.events || []).map((/** @type {any} */ e) => e.session_id).filter(Boolean))];
@@ -51,9 +57,12 @@ function usePageData(/** @type {string} */ id) {
       const home = (items.get(item) || {}).home_map;
       views.sort((/** @type {any} */ a, /** @type {any} */ b) => (b.map.id === home ? 1 : 0) - (a.map.id === home ? 1 : 0));
       const maps = views.map((/** @type {any} */ v) => ({ tree: v, ix: treeIndex(v), ctx: contexts.find((/** @type {any} */ c) => c.map_id === v.map.id) || null }));
-      setSt({ d, items, head, item, outline, bodyRefs, maps, targets, records, prov, summaries, html: d.page.html });
+      setSt({ d, items, head, item, outline, bodyRefs, maps, targets, records, prov, summaries, basis, html: d.page.html });
     } catch (e) {
-      setSt({ error: /** @type {any} */ (e).status === 404 ? "このページはない（削除されたか，ID が違う）" : /** @type {any} */ (e).message });
+      const nf = /** @type {any} */ (e).status === 404;
+      // a page that left with an archived project names its archive (DESIGN §38.5)
+      const archived = nf ? await archivedRef("page", id).catch(() => null) : null;
+      setSt({ error: nf ? t("kb.page.not_found") : /** @type {any} */ (e).message, archived });
     }
   }, [id]);
   useEffect(() => { load(); }, [load]);
@@ -223,8 +232,12 @@ export function KBPageView({ app, id }) {
     return () => clearInterval(t);
   }, [art, recall, versionOf, chars, st.outline]);
 
-  if (st.error) return html`<${Page} app=${app} title="ページ"><div class="kb-error">${st.error}</div></${Page}>`;
-  if (st.loading || !art) return html`<${Page} app=${app} title="ページ"><div class="muted kb-loading">読み込み中…</div></${Page}>`;
+  if (st.error && st.archived) return html`<${Page} app=${app} title=${t("kb.page.title")}><div class="pg-archived">
+    <p>${t("arch.page_archived", { title: st.archived.title, at: fmtDate(st.archived.created_at) })}</p>
+    <p class="muted">${st.archived.bundle_found ? t("arch.page_restore") : t("arch.missing")}</p>
+    <a class="button secondary small" href=${"/#hm-arch-" + st.archived.id}>${t("nav.home")}</a></div></${Page}>`;
+  if (st.error) return html`<${Page} app=${app} title=${t("kb.page.title")}><div class="kb-error">${st.error}</div></${Page}>`;
+  if (st.loading || !art) return html`<${Page} app=${app} title=${t("kb.page.title")}><div class="muted kb-loading">${t("kb.loading")}</div></${Page}>`;
 
   const { d, items, head, item, outline, maps, targets, records, prov, summaries } = st;
   const firstCtx = maps.length ? maps[0].ctx : null;
@@ -247,7 +260,7 @@ export function KBPageView({ app, id }) {
   const onSaved = async (/** @type {any} */ r) => {
     const changed = (r && r.changed) || [];
     for (const sid of changed) if (r.sections && r.sections[sid]) marks.setRead(id, sid, r.sections[sid]);
-    toast(changed.length ? `保存した（${changed.map((/** @type {string} */ c) => headings[c] || c).join("，")}）` : "変更なし", "info");
+    toast(changed.length ? t("kb.page.saved", { list: fmtList(changed.map((/** @type {string} */ c) => headings[c] || c)) }) : t("kb.page.no_change"), "info");
     await reload();
   };
   const fixCtx = {
@@ -266,19 +279,38 @@ export function KBPageView({ app, id }) {
     },
   };
 
+  // "Ask" on a section: a chat told about the page and that section; in a project it
+  // belongs to the project and opens in the page's panel (DESIGN §37.5)
+  const ask = async (/** @type {string} */ sid) => {
+    const ctx = [{ kind: "page", id, title: head.title }, { kind: "section", id: id + "#" + sid, title: headings[sid] || sid }];
+    try {
+      if (head.type === "project") {
+        const p = await getProject(id);
+        const s = await startProjectChat(app.me, id, p.settings || {}, ctx);
+        app.refreshSessions();
+        app.navigate(projectHref(id, s) + "#" + sid);
+      } else {
+        const s = await startProjectChat(app.me, "", {}, ctx);
+        app.refreshSessions();
+        app.navigate("/s/" + s);
+      }
+    } catch (e) { toast(/** @type {any} */ (e).message); }
+  };
   const heading = (/** @type {Element} */ sec, /** @type {string} */ tag, /** @type {any[]} */ kids) => {
     const sid = sec.id, its = (sec.getAttribute("data-item") || "").split(/\s+/).filter(Boolean);
     const ms = its.length ? mapsOf(its[0]) : [];
     return h(tag, { onClick: recallOn ? () => reveal(sid) : undefined }, [
       ...kids,
       ms.map((m) => html`<a class="pg-mapref" href=${mapHref(m, its[0])}
-        title=${mapTitle(m) + " の項目：" + its.map((x) => itemLabel(items, x)).join("，")}>${ms.length > 1 ? "地図：" + mapTitle(m).slice(0, 6) : "地図"}</a>`),
-      upd.ids.has(sid) && html`<span class="pg-mark pg-mark-new" title=${"最終編集 " + fmtMin(upd.last.at) + "（" + actor(upd.last) + "）で変更"}>更新</span>`,
+        title=${t("kb.page.mapref_title", { map: mapTitle(m), items: fmtList(its.map((x) => itemLabel(items, x))) })}>${ms.length > 1 ? t("kb.page.mapref_n", { map: mapTitle(m).slice(0, 6) }) : t("kb.page.mapref")}</a>`),
+      st.basis && html`<${BasisChips} s=${st.basis.sections[sid]} />`,
+      upd.ids.has(sid) && html`<span class="pg-mark pg-mark-new" title=${t("kb.page.updated_title", { at: fmtMin(upd.last.at), who: actor(upd.last) })}>${t("kb.page.updated")}</span>`,
       html`<span class="pg-tools">
         <${ReadToggle} page=${id} sid=${sid} version=${versionOf[sid]} />
-        <button type="button" class="pg-bm" title="しおり" aria-pressed=${bms.has(sid) ? "true" : "false"}
+        <button type="button" class="pg-bm" title=${t("kb.page.bookmark")} aria-pressed=${bms.has(sid) ? "true" : "false"}
           onClick=${(/** @type {Event} */ e) => { e.stopPropagation(); marks.setBookmark(id, sid, !bms.has(sid)); }}><svg viewBox="0 0 10 13" aria-hidden="true"><path d="M1 1h8v11l-4-3-4 3z" /></svg></button>
-        ${editable && html`<button type="button" class="pg-edbtn" title="この節のソースを編集" onClick=${(/** @type {Event} */ e) => { e.stopPropagation(); setSrcEd(sid); }}>ソース</button>`}
+        ${!off && html`<button type="button" class="pg-edbtn pg-ask" title=${t("ask.title")} onClick=${(/** @type {Event} */ e) => { e.stopPropagation(); ask(sid); }}>${t("ask.label")}</button>`}
+        ${editable && html`<button type="button" class="pg-edbtn" title=${t("kb.page.source_title")} onClick=${(/** @type {Event} */ e) => { e.stopPropagation(); setSrcEd(sid); }}>${t("kb.page.source")}</button>`}
       </span>`,
       ...its.map((it) => html`<${ItemChip} d=${d} item=${it} prefix=${its.length > 1 ? itemLabel(items, it) : ""} />`),
     ]);
@@ -291,6 +323,8 @@ export function KBPageView({ app, id }) {
   const ctx = {
     ...contentContext({ id, items, targets, records }),
     heading,
+    underHeading: (/** @type {Element} */ sec) => st.basis && st.basis.sections[sec.id] ? html`<${BasisUnder} page=${id} sid=${sec.id}
+      s=${st.basis.sections[sec.id]} editable=${editable} onChanged=${reload} onAsk=${ask} />` : null,
     sectionClass: (/** @type {Element} */ sec) => [unread.has(sec.id) && "pg-unread", stateOf(sec.id) === "changed" && "pg-changed",
       bms.has(sec.id) && "pg-bookmarked", (opened.has(sec.id) || (recall >= 1 && sec.getAttribute("data-role") === "checkpoints")) && "pg-open"].filter(Boolean).join(" "),
     after: (/** @type {Element} */ sec) => {
@@ -320,6 +354,11 @@ export function KBPageView({ app, id }) {
     },
   };
   const body = renderBody(art, ctx);
+  // a project page shows its work items after the summary (DESIGN §39.6)
+  if (head.type === "project" && !off && Array.isArray(body)) {
+    const i = body.findIndex((/** @type {any} */ v) => v && v.props && v.props["data-sid"] === "summary");
+    body.splice(i + 1, 0, html`<${WorkBlock} key="work" app=${app} project=${id} />`);
+  }
 
   // links inside the article: in-page anchors scroll, page links keep their #section
   const onClick = (/** @type {MouseEvent} */ e) => {
@@ -344,42 +383,42 @@ export function KBPageView({ app, id }) {
   };
 
   const toolbar = html`<div class="pg-bar">
-    <span class="pg-seg"><span>要点の位置</span>${["top", "bottom"].map((v) => html`<button type="button" aria-pressed=${cp === v ? "true" : "false"}
-      onClick=${() => { setCp(v); try { localStorage.setItem("mado.kb.cp", v); } catch (e) { /* private */ } }}>${v === "top" ? "上" : "下"}</button>`)}</span>
-    <button type="button" class="pg-seg1" aria-pressed=${recallOn ? "true" : "false"} onClick=${() => { setRecall(recallOn ? -1 : 0); setOpened(new Set()); setResume(null); }}>想起モード</button>
-    <button type="button" class="pg-seg1" aria-pressed=${ai ? "true" : "false"} onClick=${() => setAi(!ai)}>AI が読む形</button>
+    <span class="pg-seg"><span>${t("kb.page.keypoints_pos")}</span>${["top", "bottom"].map((v) => html`<button type="button" aria-pressed=${cp === v ? "true" : "false"}
+      onClick=${() => { setCp(v); try { localStorage.setItem("mado.kb.cp", v); } catch (e) { /* private */ } }}>${v === "top" ? t("kb.page.top") : t("kb.page.bottom")}</button>`)}</span>
+    <button type="button" class="pg-seg1" aria-pressed=${recallOn ? "true" : "false"} onClick=${() => { setRecall(recallOn ? -1 : 0); setOpened(new Set()); setResume(null); }}>${t("kb.page.recall")}</button>
+    <button type="button" class="pg-seg1" aria-pressed=${ai ? "true" : "false"} onClick=${() => setAi(!ai)}>${t("kb.parts.ai_title")}</button>
     <${PinButton} kind="page" id=${id} path=${d.page.path} maps=${[...new Set((d.placements || []).map((/** @type {any} */ x) => x.map_id))]} />
-    ${off && canEdit() && html`<span class="pg-offnote muted" role="status">オフライン：読む・印を付けるだけ．編集はハブにつながってから</span>`}
-    ${editable && html`<button type="button" class="pg-seg1 pg-deskonly" aria-pressed=${versions ? "true" : "false"} onClick=${() => setVersions(!versions)}>版の履歴</button>`}
+    ${off && canEdit() && html`<span class="pg-offnote muted" role="status">${t("kb.page.offline_note")}</span>`}
+    ${editable && html`<button type="button" class="pg-seg1 pg-deskonly" aria-pressed=${versions ? "true" : "false"} onClick=${() => setVersions(!versions)}>${t("kb.page.versions")}</button>`}
     ${editable && html`<${PageMenu} app=${app} page=${d.page} label=${d.label} onChanged=${reload} />`}
   </div>`;
   const lbl = d.label || {};
 
   return html`<${Page} app=${app} title=${head.title} wide=${true} extra=${toolbar}>
     <div class=${["kb-pg", hueClass(regionHue), recallOn && "pg-recall", recallOn && "pg-recall-" + recall, ai && "pg-ai"].filter(Boolean).join(" ")} ref=${root}>
-      ${newer > 0 && html`<div class="pg-newer" role="status">このページは別の場所で更新された（版 ${d.page.version} → ${newer}）．
-        <button type="button" onClick=${() => { reload(); setNewer(0); }}>読み込み直す</button></div>`}
+      ${newer > 0 && html`<div class="pg-newer" role="status">${t("kb.page.newer", { from: d.page.version, to: newer })}
+        <button type="button" onClick=${() => { reload(); setNewer(0); }}>${t("kb.page.reload")}</button></div>`}
       <div class="pg-wrap">
         <main class="pg-doc" onClick=${onClick} onDblClick=${onDbl}>
           <article class="pg-article">
             <header>
-              <div class="pg-kind"><span class="pg-chip pg-type">${TYPE_JA[head.type] || head.type}</span>
+              <div class="pg-kind"><span class="pg-chip pg-type">${typeName(head.type)}</span>
                 ${maps.map((/** @type {any} */ m) => {
                   const c = m.ctx || {}, reg = c.region || (m.ix.by.get(item) || {}).region || "";
                   return html`<a class=${"pg-chip " + hueClass(c.hue != null ? c.hue : m.ix.hues[reg || item])} href=${mapHref(m.tree.map.id, item)}>${m.tree.map.title_ja || m.tree.map.id}${reg && reg !== item ? " › " + itemLabel(items, reg) : ""}</a>`;
                 })}
-                ${lbl.effective && lbl.effective !== "normal" && html`<span class=${"pg-chip pg-label pg-label-" + lbl.effective} title=${lbl.reason_ja || lbl.reason || ""}>${LABEL_JA[lbl.effective] || lbl.effective}</span>`}</div>
+                ${lbl.effective && lbl.effective !== "normal" && html`<span class=${"pg-chip pg-label pg-label-" + lbl.effective} title=${lbl.reason_ja || lbl.reason || ""}>${labelName(lbl.effective)}</span>`}</div>
               <h1>${head.title}</h1>
               ${item && html`<div class="pg-u-row"><${ItemChip} d=${d} item=${item} /></div>`}
               <dl>
                 ${head.props.map((/** @type {string[]} */ [k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}
-                ${created && html`<div class="pg-derived"><dt>作成</dt><dd>${fmtDay(created.at)}（${actor(created)}）</dd></div>`}
-                <div class="pg-derived pg-unread-count"><dt>未読</dt><dd>${unread.size ? html`${unread.size} 節 <button type="button" class="pg-allread" onClick=${markAll}>すべて既読にする</button>` : "なし"}</dd></div>
+                ${created && html`<div class="pg-derived"><dt>${t("kb.event.created")}</dt><dd>${fmtDay(created.at)}${t("kb.paren", { x: actor(created) })}</dd></div>`}
+                <div class="pg-derived pg-unread-count"><dt>${t("kb.unread")}</dt><dd>${unread.size ? html`${t("kb.sections", { n: unread.size })} <button type="button" class="pg-allread" onClick=${markAll}>${t("kb.page.mark_all_read")}</button>` : t("kb.none")}</dd></div>
               </dl>
             </header>
-            ${recallOn && html`<div class="pg-recall-box"><p><b>想起</b>　これは地図のどこにあり，何を知っているか．位置と見出しを手がかりに要点を声に出して言ってから開く．</p>
-              <button type="button" class="pg-recall-next" onClick=${() => { if (recall === 0) setRecall(1); else { setRecall(-1); setOpened(new Set()); } }}>${recall === 0 ? "要点を表示" : "本文をすべて表示"}</button>
-              <small>見出しをタップすると，その節だけ開く</small></div>`}
+            ${recallOn && html`<div class="pg-recall-box"><p><b>${t("kb.page.recall_head")}</b>　${t("kb.page.recall_text")}</p>
+              <button type="button" class="pg-recall-next" onClick=${() => { if (recall === 0) setRecall(1); else { setRecall(-1); setOpened(new Set()); } }}>${recall === 0 ? t("kb.page.show_keypoints") : t("kb.page.show_all")}</button>
+              <small>${t("kb.page.recall_tap")}</small></div>`}
             ${body}
           </article>
           <${History} events=${prov.events} sessions=${prov.sessions || {}} summaries=${summaries} headings=${headings} />
@@ -393,17 +432,19 @@ export function KBPageView({ app, id }) {
         </main>
         ${ai && html`<aside class="pg-aipane"><${ReaderPane} pageID=${id} version=${d.page.version} focus=${current} /></aside>`}
         <aside class="pg-rail">
-          ${maps.length > 0 && html`<div class="pg-card pg-minicard"><h3>地図での位置${maps.length > 1 ? `（${maps.length} 枚の地図）` : ""}</h3>
+          ${maps.length > 0 && html`<div class="pg-card pg-minicard"><h3>${t("kb.page.on_maps")}${maps.length > 1 ? t("kb.paren", { x: t("kb.page.n_maps", { n: maps.length }) }) : ""}</h3>
             ${maps.map((/** @type {any} */ m) => html`<${MiniMap} view=${m.tree} ctx=${m.ctx} item=${item} items=${items}
               others=${(d.links || []).filter((/** @type {any} */ l) => l.section_id).map((/** @type {any} */ l) => l.item_id)} />`)}
-            <div class="pg-mini-cap">○ このページ　● ページ内の節</div></div>`}
+            <div class="pg-mini-cap">${t("kb.page.mini_legend")}</div></div>`}
           <${Outline} outline=${outline} current=${current} unread=${unread} bookmarked=${bms} onGo=${(/** @type {string} */ sid) => jump(sid)} />
+          ${st.basis && (st.basis.project || head.type === "project" || Object.values(st.basis.sections).some((/** @type {any} */ s) => s.flags.some((/** @type {any} */ f) => f.state === "open")))
+            && html`<${BasisRail} project=${st.basis.project || (head.type === "project" ? id : "")} refresh=${st.basis} />`}
         </aside>
       </div>
       ${versions && editable && html`<div class="pg-sheet"><${VersionsPanel} page=${d.page} sections=${d.sections} onSaved=${onSaved} onClose=${() => setVersions(false)} /></div>`}
       ${resume && html`<${ResumeBar} heading=${resume.heading} at=${resume.at} onClose=${() => setResume(null)}
         onGo=${() => { jump(resume.section_id, resume.offset, false); setResume(null); }} />`}
-      ${marks.pending() > 0 && html`<div class="kb-sync muted" title=${marks.syncError() || ""}>未送信の印 ${marks.pending()} 件${marks.syncError() ? "（オフライン）" : ""}</div>`}
+      ${marks.pending() > 0 && html`<div class="kb-sync muted" title=${marks.syncError() || ""}>${t("kb.unsent_marks", { n: marks.pending() })}${marks.syncError() ? t("kb.paren", { x: t("kb.offline") }) : ""}</div>`}
     </div>
   </${Page}>`;
 }
@@ -423,11 +464,11 @@ function ConflictBox({ c, page, html: pageHTML, version, onSaved, onClose }) {
     } catch (e) { setErr(/** @type {any} */ (e).status ? textFixError(e) : /** @type {any} */ (e).message); }
   };
   const mineNow = !!req;
-  return html`<div class="pg-conflict"><b>保存できなかった：この節は別の編集で先に更新されていた．</b>
-    <p class="muted">開いていた版と今の版の違い：</p><${Diff} a=${c.before} b=${now} />
-    <p class="muted">自分の修正：</p><${Diff} a=${c.before} b=${c.mine} />
+  return html`<div class="pg-conflict"><b>${t("kb.page.conflict")}</b>
+    <p class="muted">${t("kb.page.conflict_theirs")}</p><${Diff} a=${c.before} b=${now} />
+    <p class="muted">${t("kb.page.conflict_mine")}</p><${Diff} a=${c.before} b=${c.mine} />
     ${err && html`<div class="pg-fix-err">${err}</div>`}
-    <div class="pg-fix-bar"><button type="button" onClick=${retry} disabled=${!mineNow}>今の版に同じ修正を当てる</button>
-      <button type="button" class="secondary" onClick=${onClose}>破棄する</button>
-      ${!mineNow && html`<small class="muted">この修正は組み立て直せない（ソース編集で直す）</small>`}</div></div>`;
+    <div class="pg-fix-bar"><button type="button" onClick=${retry} disabled=${!mineNow} title=${t("kb.page.reapply_title")}>${t("kb.page.reapply")}</button>
+      <button type="button" class="secondary" onClick=${onClose}>${t("kb.page.discard")}</button>
+      ${!mineNow && html`<small class="muted">${t("kb.page.cannot_reapply")}</small>`}</div></div>`;
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/kinginu/mado/internal/kb"
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // auto_allow_all (DESIGN §18.7) answers only claude's permission prompts: a hub tool's
@@ -44,7 +45,7 @@ func TestAutoAllowAllKeepsHubToolGate(t *testing.T) {
 		t.Fatalf("prompt stored %+v", a)
 	}
 	// The hub's gate still asks the owner: a card for the [ask] page...
-	r := x.call(t, sid, "kb_read", `{"page":"tlb"}`)
+	r := x.call(t, sid, toolname.KBRead, `{"page":"tlb"}`)
 	if r.IsError || !strings.Contains(r.Content, "has NOT run") || !strings.Contains(string(r.Event), `"subtype":"mado_approval"`) {
 		t.Fatalf("kb_read %+v", r)
 	}
@@ -56,11 +57,11 @@ func TestAutoAllowAllKeepsHubToolGate(t *testing.T) {
 		t.Fatalf("kb_read card %+v", a)
 	}
 	// ...and a proposal card for a new record type, which stays inactive.
-	r = x.call(t, sid, "propose_record_type", `{"definition":{"name":"mood","title":"Mood","fields":[{"key":"score","type":"integer"}]}}`)
+	r = x.call(t, sid, toolname.ProposeRecordType, `{"definition":{"name":"mood","title":"Mood","fields":[{"key":"score","type":"integer"}]}}`)
 	if r.IsError || !strings.Contains(string(r.Event), `"state":"proposed"`) || !strings.Contains(r.Content, "not active yet") {
 		t.Fatalf("propose_record_type %+v", r)
 	}
-	if a, _ := x.store.toolApprovals(`session_id=? AND tool=? AND state=?`, sid, recordTypeTool, apPending); len(a) != 1 {
+	if a, _ := x.store.toolApprovals(`session_id=? AND tool=? AND state=?`, sid, toolname.Propose, apPending); len(a) != 1 {
 		t.Fatalf("proposal card %+v", a)
 	}
 	if reads, _ := x.h.kb.store.ReadAudit(ctx, "local", sid, "", 0); len(reads) != 0 {

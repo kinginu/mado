@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -113,9 +115,19 @@ var migrations = []string{
 	`ALTER TABLE chat_models ADD COLUMN config_json TEXT DEFAULT ''`,
 	// Records (M26, §29.3): the user's time zone, '' = [records] timezone.
 	`ALTER TABLE users ADD COLUMN timezone TEXT DEFAULT ''`,
+	// The UI language (DESIGN §37.1), '' = English.
+	`ALTER TABLE users ADD COLUMN locale TEXT DEFAULT ''`,
+	// The colour theme (DESIGN §40): light, dark or system; '' = never set.
+	`ALTER TABLE users ADD COLUMN theme TEXT DEFAULT ''`,
 }
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db       *sql.DB
+	passNote atomic.Pointer[string] // the last row the storage pass skipped, for the log
+	// bg is held by a storage step and by a project archive or restore, so the
+	// background passes never rewrite rows an archive is copying (DESIGN §38.3).
+	bg sync.Mutex
+}
 
 func OpenStore(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -126,6 +138,13 @@ func OpenStore(path string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
+	// A new database frees pages incrementally, so an archive can shrink the file
+	// (DESIGN §38.4); an older one keeps its mode until `mado hub compact`.
+	var tables int
+	if db.QueryRow(`SELECT COUNT(*) FROM sqlite_master`).Scan(&tables) == nil && tables == 0 {
+		_, _ = db.Exec(`PRAGMA auto_vacuum=INCREMENTAL`)
+		_, _ = db.Exec(`VACUUM`) // in WAL mode the new mode takes effect only through a VACUUM
+	}
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, err
@@ -306,6 +325,32 @@ func (s *Store) UserTimezone(sub string) string {
 	var tz string
 	_ = s.db.QueryRow(`SELECT COALESCE(timezone,'') FROM users WHERE sub=?`, sub).Scan(&tz)
 	return tz
+}
+
+// UserLocale is the user's UI language, "" for the default (English).
+func (s *Store) UserLocale(sub string) string {
+	var l string
+	_ = s.db.QueryRow(`SELECT COALESCE(locale,'') FROM users WHERE sub=?`, sub).Scan(&l)
+	return l
+}
+
+// SetUserLocale stores the UI language; the caller checks it.
+func (s *Store) SetUserLocale(sub, l string) error {
+	_, err := s.db.Exec(`UPDATE users SET locale=? WHERE sub=?`, l, sub)
+	return err
+}
+
+// UserTheme is the user's colour theme, "" when never set.
+func (s *Store) UserTheme(sub string) string {
+	var t string
+	_ = s.db.QueryRow(`SELECT COALESCE(theme,'') FROM users WHERE sub=?`, sub).Scan(&t)
+	return t
+}
+
+// SetUserTheme stores the colour theme; the caller checks it.
+func (s *Store) SetUserTheme(sub, t string) error {
+	_, err := s.db.Exec(`UPDATE users SET theme=? WHERE sub=?`, t, sub)
+	return err
 }
 
 // SetUserTimezone stores the user's zone; "" returns to the hub default.
@@ -752,9 +797,9 @@ func (s *Store) CreateSession(x Session) error {
 	if x.State == "" {
 		x.State = proto.StateStarting
 	}
-	_, err := s.db.Exec(`INSERT INTO sessions(id,machine_id,owner_sub,cwd,profile_name,main_model,state,title,created_at,permission_mode,claude_session_id,kind,model,system,auto_policy,concierge,resumed_from,storage_v) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,1)`,
+	_, err := s.db.Exec(`INSERT INTO sessions(id,machine_id,owner_sub,cwd,profile_name,main_model,state,title,created_at,permission_mode,claude_session_id,kind,model,system,auto_policy,concierge,resumed_from,storage_v) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?)`,
 		x.ID, x.MachineID, x.OwnerSub, x.CWD, x.ProfileName, x.MainModel, x.State, x.Title, now(), x.PermissionMode, x.ClaudeSessionID,
-		x.Kind, x.Model, x.System, x.Concierge, x.ResumedFrom)
+		x.Kind, x.Model, x.System, x.Concierge, x.ResumedFrom, storageCurrent)
 	return err
 }
 
@@ -896,7 +941,7 @@ type StoredEvent struct {
 // (DESIGN §34.6).
 func (s *Store) Events(sessionID string, afterSeq int64, limit int) ([]StoredEvent, error) {
 	evs, err := s.EventsLite(sessionID, afterSeq, limit)
-	return s.rehydrateAll(evs), err
+	return s.rehydrateAll(sessionID, evs), err
 }
 
 func (s *Store) EventsLite(sessionID string, afterSeq int64, limit int) ([]StoredEvent, error) {
@@ -907,9 +952,10 @@ func (s *Store) EventsLite(sessionID string, afterSeq int64, limit int) ([]Store
 	return scanEvents(rows)
 }
 
-func (s *Store) rehydrateAll(evs []StoredEvent) []StoredEvent {
+func (s *Store) rehydrateAll(sessionID string, evs []StoredEvent) []StoredEvent {
+	c := &coldCache{}
 	for i := range evs {
-		evs[i].Raw = s.rehydrate(evs[i].Raw)
+		evs[i].Raw = s.rehydrateEv(c, sessionID, evs[i].Seq, evs[i].Raw)
 	}
 	return evs
 }
@@ -924,7 +970,7 @@ const beforeExtendPages = 3
 // that the page is cut at its original boundary. moreBefore reports older events.
 func (s *Store) EventsBefore(sessionID string, before int64, limit int) (evs []StoredEvent, moreBefore bool, err error) {
 	evs, moreBefore, err = s.EventsBeforeLite(sessionID, before, limit)
-	return s.rehydrateAll(evs), moreBefore, err
+	return s.rehydrateAll(sessionID, evs), moreBefore, err
 }
 
 // EventsBeforeLite is EventsBefore with large bodies left elided (the transcript view).
@@ -1225,28 +1271,17 @@ func (s *Store) SetSessionMode(id, mode string) error {
 
 // LastEvents returns up to n of a session's newest events, oldest first.
 func (s *Store) LastEvents(sessionID string, n int) ([][]byte, error) {
-	rows, err := s.db.Query(`SELECT raw FROM (SELECT seq, raw FROM events WHERE session_id=? ORDER BY seq DESC LIMIT ?) ORDER BY seq`, sessionID, n)
+	rows, err := s.db.Query(`SELECT seq, raw FROM (SELECT seq, raw FROM events WHERE session_id=? ORDER BY seq DESC LIMIT ?) ORDER BY seq`, sessionID, n)
+	if err != nil {
+		return nil, err
+	}
+	evs, err := scanEvents(rows) // read whole before rehydrating: the store has one connection
 	if err != nil {
 		return nil, err
 	}
 	var out [][]byte
-	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		out = append(out, []byte(raw))
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	// rehydrate queries event_blobs; the store has one connection, so it must run after
-	// rows has released it, or it waits on itself and every later query waits behind it.
-	for i := range out {
-		out[i] = s.rehydrate(out[i])
+	for _, e := range s.rehydrateAll(sessionID, evs) {
+		out = append(out, e.Raw)
 	}
 	return out, nil
 }

@@ -16,17 +16,12 @@ import (
 
 	"github.com/kinginu/mado/internal/approval"
 	"github.com/kinginu/mado/internal/messages"
-)
-
-// Tool names.
-const (
-	WebSearch     = "web_search"
-	FetchURL      = "fetch_url"
-	GenerateImage = "generate_image"
+	"github.com/kinginu/mado/internal/prompts"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // CodeTools are the tools code sessions may call through the MCP relay.
-var CodeTools = []string{WebSearch, FetchURL}
+var CodeTools = []string{toolname.WebSearch, toolname.FetchURL}
 
 // Config is [chat.tools].
 type Config struct {
@@ -227,13 +222,13 @@ func (r *Registry) Names() []string {
 	}
 	var out []string
 	if r.Search != nil {
-		out = append(out, WebSearch)
+		out = append(out, toolname.WebSearch)
 	}
 	if r.Fetcher != nil {
-		out = append(out, FetchURL)
+		out = append(out, toolname.FetchURL)
 	}
 	if r.Imager != nil {
-		out = append(out, GenerateImage)
+		out = append(out, toolname.GenerateImage)
 	}
 	return out
 }
@@ -257,7 +252,7 @@ func (r *Registry) Defs() []messages.Tool {
 	var out []messages.Tool
 	for _, n := range r.Names() {
 		var sizes []string
-		if n == GenerateImage {
+		if n == toolname.GenerateImage {
 			sizes = r.Imager.Sizes()
 		}
 		out = append(out, Definition(n, sizes))
@@ -272,18 +267,16 @@ func Definition(name string, sizes []string) messages.Tool {
 	var props map[string]any
 	required := []string{}
 	switch name {
-	case WebSearch:
-		desc = "Search the web. Returns up to 8 results, each with a title, URL and snippet. " +
-			"Use it for recent events or facts you are not sure of; read a promising page with fetch_url."
+	case toolname.WebSearch:
+		desc = prompts.WebSearch
 		props = map[string]any{"query": str("The search query, in the words a person would type into a search engine.")}
 		required = []string{"query"}
-	case FetchURL:
-		desc = "Fetch a web page (http or https) and return its title and readable text. Long pages are truncated."
+	case toolname.FetchURL:
+		desc = prompts.FetchURL
 		props = map[string]any{"url": str("The absolute URL to fetch.")}
 		required = []string{"url"}
-	case GenerateImage:
-		desc = "Generate an image from a text description. The image is shown to the user directly; " +
-			"do not try to describe or link it afterwards beyond a short remark."
+	case toolname.GenerateImage:
+		desc = prompts.GenerateImage
 		size := str("Image size in pixels, width x height. Omit for the default.")
 		if len(sizes) > 0 {
 			size["enum"] = sizes
@@ -316,7 +309,7 @@ func (r *Registry) Run(ctx context.Context, name string, input json.RawMessage) 
 		return Result{}, Error("unknown tool " + name)
 	}
 	switch name {
-	case WebSearch:
+	case toolname.WebSearch:
 		q := strings.TrimSpace(in.Query)
 		if q == "" || len(q) > 1000 {
 			return Result{}, Error("query must be 1..1000 bytes")
@@ -326,7 +319,7 @@ func (r *Registry) Run(ctx context.Context, name string, input json.RawMessage) 
 			return Result{}, err
 		}
 		return Result{Text: FormatResults(q, res)}, nil
-	case FetchURL:
+	case toolname.FetchURL:
 		if len(in.URL) > 4000 {
 			return Result{}, Error("URL too long")
 		}
@@ -335,7 +328,7 @@ func (r *Registry) Run(ctx context.Context, name string, input json.RawMessage) 
 			return Result{}, err
 		}
 		return Result{Text: text}, nil
-	case GenerateImage:
+	case toolname.GenerateImage:
 		p := strings.TrimSpace(in.Prompt)
 		if p == "" || len(p) > 32000 {
 			return Result{}, Error("prompt must be 1..32000 bytes")
@@ -354,7 +347,7 @@ func (r *Registry) Run(ctx context.Context, name string, input json.RawMessage) 
 }
 
 // MaxResults is how many search hits go to the model.
-const MaxResults = 8
+const MaxResults = prompts.WebSearchResults
 
 // FormatResults is the tool_result text of a search: a numbered list, one hit per
 // block (title, URL, snippet), readable as is in the transcript.

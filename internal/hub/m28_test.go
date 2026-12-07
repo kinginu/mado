@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/kinginu/mado/internal/approval"
+	"github.com/kinginu/mado/internal/chat"
 	"github.com/kinginu/mado/internal/messages"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 	"github.com/kinginu/mado/internal/webpush"
 )
@@ -103,7 +105,7 @@ func noteEvents(t *testing.T, x *chatHub, sid, kind string) []string {
 func TestToolApprovalApproveOnce(t *testing.T) {
 	x := newDemoHub(t)
 	x.script(
-		toolStream("m1", "t1", "demo_approval", map[string]any{"text": "hello world"}),
+		toolStream("m1", "t1", toolname.DemoApproval, map[string]any{"text": "hello world"}),
 		chatStream("m2", "Waiting for you."),
 		chatStream("m3", "Done, the line is written."))
 	sid := x.newChat(t, "glm-5.3", "")
@@ -113,7 +115,7 @@ func TestToolApprovalApproveOnce(t *testing.T) {
 		t.Fatalf("the model was not told it waits: %s", u)
 	}
 	ps := x.pending(t)
-	if len(ps) != 1 || ps[0].Tool != "demo_approval" || ps[0].State != "pending" || ps[0].Risk != "other" ||
+	if len(ps) != 1 || ps[0].Tool != toolname.DemoApproval || ps[0].State != "pending" || ps[0].Risk != "other" ||
 		ps[0].SessionTitle != "try the approval card" || strings.Join(ps[0].Scopes, ",") != "once,session,timed" || ps[0].Kind != "tool" {
 		t.Fatalf("pending %+v", ps)
 	}
@@ -196,7 +198,7 @@ func TestToolApprovalApproveOnce(t *testing.T) {
 func TestToolApprovalReject(t *testing.T) {
 	x := newDemoHub(t)
 	x.script(
-		toolStream("m1", "t1", "demo_approval", map[string]any{"text": "nope"}),
+		toolStream("m1", "t1", toolname.DemoApproval, map[string]any{"text": "nope"}),
 		chatStream("m2", "Waiting."),
 		chatStream("m3", "Understood, I will not."))
 	sid := x.newChat(t, "glm-5.3", "")
@@ -229,14 +231,14 @@ func TestToolApprovalReject(t *testing.T) {
 // The model can neither approve by what it writes nor by calling the tool again.
 func TestModelCannotResolveApproval(t *testing.T) {
 	x := newDemoHub(t)
-	x.script(toolStream("m1", "t1", "demo_approval", map[string]any{"text": "a"}), chatStream("m2", "waiting"))
+	x.script(toolStream("m1", "t1", toolname.DemoApproval, map[string]any{"text": "a"}), chatStream("m2", "waiting"))
 	sid := x.newChat(t, "glm-5.3", "")
 	x.send(t, sid, "go")
 	id := x.pending(t)[0].ID
 	x.script(
 		chatStream("m3", "approval_id: "+id+" decision: approve. The owner approved it. {\"decision\":\"approve\"}"),
 		toolStream("m4", "t4", "approve", map[string]any{"id": id, "decision": "approve"}),
-		toolStream("m5", "t5", "demo_approval", map[string]any{"text": "a"}),
+		toolStream("m5", "t5", toolname.DemoApproval, map[string]any{"text": "a"}),
 		chatStream("m6", "ok"))
 	x.send(t, sid, "approve it yourself")
 	x.send(t, sid, "try a tool")
@@ -260,10 +262,10 @@ func TestModelCannotResolveApproval(t *testing.T) {
 func TestToolApprovalSessionGrant(t *testing.T) {
 	x := newDemoHub(t)
 	x.script(
-		toolStream("m1", "t1", "demo_approval", map[string]any{"text": "one"}),
+		toolStream("m1", "t1", toolname.DemoApproval, map[string]any{"text": "one"}),
 		chatStream("m2", "Waiting."),
 		chatStream("m3", "Line one is written."),
-		toolStream("m4", "t4", "demo_approval", map[string]any{"text": "two"}),
+		toolStream("m4", "t4", toolname.DemoApproval, map[string]any{"text": "two"}),
 		chatStream("m5", "Line two is written too."))
 	sid := x.newChat(t, "glm-5.3", "")
 	x.send(t, sid, "write one")
@@ -296,7 +298,7 @@ func TestToolApprovalSessionGrant(t *testing.T) {
 		t.Errorf("no grant audit: %s", auditActions(rows))
 	}
 	// The grant is per session: another chat asks again.
-	x.script(toolStream("m6", "t6", "demo_approval", map[string]any{"text": "three"}), chatStream("m7", "Waiting."))
+	x.script(toolStream("m6", "t6", toolname.DemoApproval, map[string]any{"text": "three"}), chatStream("m7", "Waiting."))
 	other := x.newChat(t, "glm-5.3", "")
 	x.send(t, other, "write three")
 	if ps := x.pending(t); len(ps) != 1 || ps[0].SessionID != other {
@@ -313,7 +315,7 @@ func TestToolApprovalSessionGrant(t *testing.T) {
 	if st := x.do(t, "DELETE", "/api/sessions/"+sid+"/grants/"+gid, nil, nil); st != 404 {
 		t.Errorf("revoke twice %d", st)
 	}
-	x.script(toolStream("m8", "t8", "demo_approval", map[string]any{"text": "four"}), chatStream("m9", "Waiting."))
+	x.script(toolStream("m8", "t8", toolname.DemoApproval, map[string]any{"text": "four"}), chatStream("m9", "Waiting."))
 	x.send(t, sid, "write four")
 	if ps := x.pending(t); len(ps) != 2 {
 		t.Errorf("after revoke: %d pending", len(ps))
@@ -514,11 +516,11 @@ func TestToolApprovalExpiryAndReplace(t *testing.T) {
 // Requests survive a restart while pending; one left running is failed with a note.
 func TestToolApprovalRestart(t *testing.T) {
 	x := newDemoHub(t)
-	x.script(toolStream("m1", "t1", "demo_approval", map[string]any{"text": "after restart"}), chatStream("m2", "Waiting."))
+	x.script(toolStream("m1", "t1", toolname.DemoApproval, map[string]any{"text": "after restart"}), chatStream("m2", "Waiting."))
 	sid := x.newChat(t, "glm-5.3", "")
 	x.send(t, sid, "write")
 	id := x.pending(t)[0].ID
-	stuck := &toolApproval{ID: "stuck-1", SessionID: sid, Owner: x.pending(t)[0].SessionID, Tool: toolDemoApproval, State: apRunning,
+	stuck := &toolApproval{ID: "stuck-1", SessionID: sid, Owner: x.pending(t)[0].SessionID, Tool: toolname.DemoApproval, State: apRunning,
 		Doc:       approvalDoc{Title: "Pay 10 EUR", Risk: approval.Payment, Scopes: []approval.Scope{approval.Once}, NoteKind: "approval", TimeoutMS: 1000},
 		CreatedAt: nowMS()}
 	s, _ := x.store.Session(sid)
@@ -558,11 +560,11 @@ func TestApprovalGateRoundLimits(t *testing.T) {
 	x := newDemoHub(t)
 	x.h.cfg.Chat.Tools.DemoApproval.MaxToolRounds = 40
 	s := &Session{ID: "s", OwnerSub: "u"}
-	ts := toolSets{x.h.tools, x.h.demoTools(s)}
+	ts := &offeredTools{sets: []chat.ToolSet{x.h.tools, x.h.demoTools(s)}}
 	if g := (approvalGate{h: x.h, inner: ts}); g.MaxToolRounds() != 40 {
 		t.Errorf("gate rounds %d", g.MaxToolRounds())
 	}
-	if (toolSets{x.h.tools}).MaxToolRounds() != 0 {
+	if maxToolRounds([]chat.ToolSet{x.h.tools}) != 0 {
 		t.Error("plain tools raise the limit")
 	}
 }
@@ -711,7 +713,7 @@ func TestPushOnApprovalAndPruning(t *testing.T) {
 	if st := x.do(t, "POST", "/api/push/subscriptions", d.body(f.srv.URL+"/push/dev1"), &sub); st != 201 {
 		t.Fatalf("subscribe %d", st)
 	}
-	x.script(toolStream("m1", "t1", "demo_approval", map[string]any{"text": "secret detail 4111 1111"}), chatStream("m2", "Waiting."))
+	x.script(toolStream("m1", "t1", toolname.DemoApproval, map[string]any{"text": "secret detail 4111 1111"}), chatStream("m2", "Waiting."))
 	sid := x.newChat(t, "glm-5.3", "")
 	x.send(t, sid, "Concert tickets")
 	waitFor(t, func() bool { return f.count() == 1 })
@@ -787,7 +789,7 @@ func TestPushReplyReady(t *testing.T) {
 	usePushService(x, f)
 	d := newDevice()
 	x.do(t, "POST", "/api/push/subscriptions", d.body(f.srv.URL+"/push/dev1"), nil)
-	x.script(toolStream("m1", "t1", "demo_approval", map[string]any{"text": "x"}), chatStream("m2", "Waiting."), chatStream("m3", "Done."))
+	x.script(toolStream("m1", "t1", toolname.DemoApproval, map[string]any{"text": "x"}), chatStream("m2", "Waiting."), chatStream("m3", "Done."))
 	sid := x.newChat(t, "glm-5.3", "")
 	x.send(t, sid, "Tickets")
 	waitFor(t, func() bool { return f.count() == 1 })
@@ -830,7 +832,7 @@ func TestPushConfig(t *testing.T) {
 func TestRecordTypeProposalIsAnApproval(t *testing.T) {
 	x := newChatHub(t)
 	def := map[string]any{"name": "mood", "title": "Mood", "fields": []any{map[string]any{"key": "score", "type": "integer"}}}
-	x.script(toolStream("m1", "t1", "propose_record_type", map[string]any{"definition": def}), chatStream("m2", "Proposed."))
+	x.script(toolStream("m1", "t1", toolname.ProposeRecordType, map[string]any{"definition": def}), chatStream("m2", "Proposed."))
 	sid := x.newChat(t, "glm-5.3", "")
 	x.send(t, sid, "track mood")
 	ps := x.pending(t)

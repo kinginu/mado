@@ -49,7 +49,7 @@ const bpType = `{"name":"bp","title":"Blood pressure","fields":[
  "summary":"{systolic}/{diastolic} mmHg[ ({arm})][ · {note}]"}`
 
 func TestBuiltinsLoad(t *testing.T) {
-	want := []string{"chat_digest", "meal", "stay", "trip", "weight", "workout"}
+	want := []string{"attempt", "chat_digest", "meal", "stay", "trip", "weight", "work", "workout"}
 	var got []string
 	for _, b := range Builtins() {
 		got = append(got, b.Name)

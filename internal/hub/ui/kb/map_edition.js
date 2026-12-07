@@ -7,11 +7,15 @@ import { decideEdition } from "./maps_api.js";
 import { geometry } from "./map_geom.js";
 import { Sheet } from "./map_svg.js";
 import { panZoom } from "./map_panzoom.js";
-import { ARR_JA } from "./map_edit.js";
+import { arrName } from "./map_edit.js";
+import { t } from "../i18n.js";
 
 const EMPTY = new Set();
 const NONE = new Map();
-const KIND_JA = { conservative: "控えめに整理", "grow-only": "広げるだけ", "": "" };
+/** An edition kind's name in the current locale. */
+const kindName = (/** @type {string} */ k) => /** @type {Record<string, string>} */ ({
+  conservative: t("map.edition.conservative"), "grow-only": t("map.edition.grow"),
+})[k] || k;
 
 /** Places a layout's positions and regions on a tree (the drawable form of a snapshot). */
 export function withLayout(/** @type {any} */ tree, /** @type {any} */ layout, /** @type {any} */ extra = {}) {
@@ -67,33 +71,33 @@ export function EditionCompare(p) {
   const share = m.common ? m.moved / m.common : 0;
   const heavy = other || share > 0.3;
   const decide = async (/** @type {"adopt"|"discard"} */ d) => {
-    const q = heavy ? m.common + " 項目のうち " + m.moved + " 項目が動きます．覚えた位置の多くが変わります．それでも採用しますか？" : "新しい版を採用しますか？";
+    const q = heavy ? t("map.edition.adopt_heavy_confirm", { n: m.moved, common: m.common }) : t("map.edition.adopt_confirm");
     if (d === "adopt" && !confirm(q)) return;
     setBusy(true);
     try { await decideEdition(p.tree.map.id, e.edition, d); p.onDecided(d); } catch (err) { toast(/** @type {any} */ (err).message); setBusy(false); }
   };
   const common = { hues: p.hues, states: p.states || NONE, tallies: {}, project: p.project, shared: NONE, sel: "", alt: p.alt, newIds: EMPTY, hits: EMPTY, dropTarget: "", linkOn: "", links: p.tree.links };
   const label = (/** @type {string} */ id) => ((p.items[id] || {}).ja || id);
-  return html`<div class="kbm-compare" role="dialog" aria-label="新しい版との比較">
+  return html`<div class="kbm-compare" role="dialog" aria-label=${t("map.edition.compare_label")}>
     <div class="kbm-compare-head">
-      <div><b>版 ${p.tree.map.edition} → 版 ${e.edition}</b>（${ARR_JA[/** @type {"hybrid"} */ (p.tree.map.arrangement)]}${other ? " → " + ARR_JA[/** @type {"hybrid"} */ (e.arrangement)] : ""}${e.kind && !other ? "・" + (KIND_JA[/** @type {"conservative"} */ (e.kind)] || e.kind) : ""}）</div>
+      <div><b>${t("map.edition.from_to", { a: p.tree.map.edition, b: e.edition })}</b>${t("map.paren", { x: arrName(p.tree.map.arrangement) + (other ? " → " + arrName(e.arrangement) : "") + (e.kind && !other ? t("map.dot") + kindName(e.kind) : "") })}</div>
       <div class=${"kbm-cost" + (heavy ? " heavy" : "")}>
-        ${heavy ? html`<b>${m.common} 項目のうち ${m.moved} 項目が動きます．</b>${other ? "配置を変えるので，覚えた場所はほぼすべて変わります．" : "覚えた位置の多くが変わります．"}`
-          : m.moved ? html`<b>${m.common} 項目のうち ${m.moved} 項目が動きます</b>（最大 ${m.max_rows ?? Math.round(m.max_displacement || 0)} 行${m.max_lanes ? "・" + m.max_lanes + " 列" : ""}）．`
-            : html`<b>項目は 1 つも動きません．</b>`}
-        <span class="kbm-metrics">順序の逆転 <b class=${m.order_violations ? "bad" : ""}>${m.order_violations || 0}</b>（左右 ${m.x_flips || 0}・上下 ${m.y_flips || 0}）・平均 ${(+m.mean_rows || +m.mean_displacement || 0).toFixed(2)} 行${m.max_item ? "・最も動く：" + label(m.max_item) : ""}</span>
+        ${heavy ? html`<b>${t("map.edition.moves_heavy", { n: m.moved, common: m.common })}</b>${other ? t("map.edition.rearrange_cost") : t("map.edition.heavy_cost")}`
+          : m.moved ? html`<b>${t("map.edition.moves", { n: m.moved, common: m.common })}</b>${t("map.metrics.max", { rows: m.max_rows ?? Math.round(m.max_displacement || 0), lanes: m.max_lanes ? t("map.dot") + t("map.metrics.lanes", { n: m.max_lanes }) : "" })}${t("map.period")}`
+            : html`<b>${t("map.edition.no_moves")}</b>`}
+        <span class="kbm-metrics">${t("map.metrics.order")} <b class=${m.order_violations ? "bad" : ""}>${m.order_violations || 0}</b>${t("map.edition.flips", { x: m.x_flips || 0, y: m.y_flips || 0 })}${t("map.dot")}${t("map.edition.mean", { rows: (+m.mean_rows || +m.mean_displacement || 0).toFixed(2) })}${m.max_item ? t("map.dot") + t("map.edition.most_moved", { label: label(m.max_item) }) : ""}</span>
       </div>
       <span class="spacer"></span>
-      <button type="button" class="kbm-btn" disabled=${busy} onClick=${() => decide("adopt")}>採用する</button>
-      <button type="button" class="kbm-btn danger" disabled=${busy} onClick=${() => decide("discard")}>破棄する</button>
-      <button type="button" class="kbm-btn secondary" onClick=${p.onClose}>閉じる</button>
+      <button type="button" class="kbm-btn" disabled=${busy} onClick=${() => decide("adopt")}>${t("map.edition.adopt")}</button>
+      <button type="button" class="kbm-btn danger" disabled=${busy} onClick=${() => decide("discard")}>${t("map.edition.discard")}</button>
+      <button type="button" class="kbm-btn secondary" onClick=${p.onClose}>${t("map.close")}</button>
     </div>
     <svg ref=${svgRef} class="kbm-svg kbm-near">
       <g ref=${gRef}>
-        <text class="kbm-cmp-title" x=${a.bounds.x + 36} y=${a.bounds.y - 30}>今の版（${p.tree.map.edition}）</text>
+        <text class="kbm-cmp-title" x=${a.bounds.x + 36} y=${a.bounds.y - 30}>${t("map.edition.current", { n: p.tree.map.edition })}</text>
         <${Sheet} g=${a} ...${common} ghosts=${null} idp="o" />
         <g transform=${"translate(" + off.x + " " + off.y + ")"}>
-          <text class="kbm-cmp-title" x=${b.bounds.x + 36} y=${b.bounds.y - 30}>新しい版（${e.edition}）${ghosts.size ? "：薄い丸と線が今の位置" : ""}</text>
+          <text class="kbm-cmp-title" x=${b.bounds.x + 36} y=${b.bounds.y - 30}>${t("map.edition.proposed", { n: e.edition })}${ghosts.size ? t("map.sep") + t("map.edition.ghost_note") : ""}</text>
           <${Sheet} g=${b} ...${common} ghosts=${ghosts} idp="n" />
         </g>
       </g>

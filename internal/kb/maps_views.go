@@ -390,6 +390,7 @@ func (s *Store) MergeItems(ctx context.Context, user, from, into string) (*Item,
 			`UPDATE kb_map_regions SET region=? WHERE user_id=? AND region=?`,
 			`UPDATE kb_maps SET root_item=? WHERE user_id=? AND root_item=?`,
 			`UPDATE OR IGNORE kb_understanding SET item_id=? WHERE user_id=? AND item_id=?`,
+			`UPDATE kb_item_edits SET item_id=? WHERE user_id=? AND item_id=?`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, into, user, from); err != nil {
 				return err

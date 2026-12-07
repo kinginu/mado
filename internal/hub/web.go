@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/roles"
 )
@@ -494,7 +495,7 @@ func (h *Hub) decideApproval(r *http.Request, ws *WebSession, s *Session, reqID,
 	}
 	msg := ""
 	if decision == proto.DecisionDeny {
-		msg = "The user denied this in mado."
+		msg = prompts.UserDenied
 		if question {
 			msg = dismissMessage
 		}

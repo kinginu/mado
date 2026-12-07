@@ -27,9 +27,12 @@ type IngestConfig struct {
 	BackfillDays int `toml:"backfill_days"`
 	// Poll is the scan interval (default 10s, at least 1s).
 	Poll string `toml:"poll"`
-	// BatchKB bounds one batch (default 1024, 16..8192).
+	// Pace is "auto" (default: batch sizes follow the link, live frames first) or
+	// "fixed" (every batch batch_kb).
+	Pace string `toml:"pace"`
+	// BatchKB caps one batch (default 1024, 16..8192).
 	BatchKB int `toml:"batch_kb"`
-	// MaxKBPerSec limits the shipping rate (default 4096; 0 = the default, -1 = unlimited).
+	// MaxKBPerSec caps the shipping rate (default 0 or -1: no cap beyond the automatic pacing).
 	MaxKBPerSec int `toml:"max_kb_per_sec"`
 	// StateFile keeps offsets and file identities (default $XDG_STATE_HOME/mado/ingest.json).
 	StateFile string `toml:"state_file"`
@@ -88,11 +91,15 @@ func (c *IngestConfig) normalize(state string) error {
 	if c.BatchKB < 16 || c.BatchKB > 8192 {
 		return fmt.Errorf("[ingest] batch_kb: 16..8192")
 	}
-	if c.MaxKBPerSec == 0 {
-		c.MaxKBPerSec = 4096
-	}
 	if c.MaxKBPerSec < -1 {
-		return fmt.Errorf("[ingest] max_kb_per_sec: a positive rate, or -1 for unlimited")
+		return fmt.Errorf("[ingest] max_kb_per_sec: a positive cap, or 0 / -1 for none")
+	}
+	switch c.Pace {
+	case "":
+		c.Pace = "auto"
+	case "auto", "fixed":
+	default:
+		return fmt.Errorf(`[ingest] pace: "auto" or "fixed"`)
 	}
 	if c.StateFile == "" {
 		c.StateFile = filepath.Join(ExpandHome(state), "mado", "ingest.json")

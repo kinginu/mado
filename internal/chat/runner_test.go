@@ -208,7 +208,7 @@ func TestTurnStoredInStreamJSONShape(t *testing.T) {
 	}
 	// Request: default system + the session's, max_tokens = max_output, bearer key.
 	req := up.req(0)
-	if !strings.HasPrefix(req.System, "You are mado") || !strings.Contains(req.System, "2026-10-18") || !strings.HasSuffix(req.System, "Be brief.") ||
+	if !strings.HasPrefix(req.System, "You are mado") || strings.Contains(req.System, "2026-10-18") || !strings.HasSuffix(req.System, "Be brief.") ||
 		req.MaxTokens != DefaultMaxOutput || !req.Stream || req.Model != "org/m" || len(req.Messages) != 1 || up.auth[0] != "Bearer the-key" {
 		t.Fatalf("request %+v auth %v", req, up.auth)
 	}

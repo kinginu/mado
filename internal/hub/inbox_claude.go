@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/kinginu/mado/internal/inbox"
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
@@ -205,7 +207,7 @@ func (e claudeDigestExecutor) Run(ctx context.Context, in inbox.DigestInput) (in
 	ack := make(chan string, 1)
 	frame := &proto.StartSession{Header: proto.Header{ID: proto.NewID()}, SessionID: s.ID, CWD: dir,
 		Profile: proto.Profile{Name: proto.KindSubscription, Kind: proto.KindSubscription}, MainModel: model,
-		PermissionMode: "default", Tools: []string{inbox.ToolProposeTask},
+		PermissionMode: "default", Tools: []string{toolname.ProposeTask},
 		Job: &proto.Job{Kind: proto.JobDigest, MainModel: model, System: in.System}}
 	frame.ToolDefs, _ = h.startToolDefs(&s) // the digest's own tools, from the registry (DESIGN §35)
 	h.mu.Lock()
@@ -324,7 +326,7 @@ func (h *Hub) jobApproval(ctx context.Context, wc *workerConn, m *proto.Approval
 		return false
 	}
 	_ = wc.send(ctx, &proto.ApprovalResponse{SessionID: m.SessionID, RequestID: m.RequestID, Decision: proto.DecisionDeny,
-		Message: "mado: a digest job runs without permission prompts."})
+		Message: prompts.DigestJobNoAsk})
 	h.log.Warn("denied a permission request of a digest job", "session", m.SessionID, "tool", m.ToolName)
 	return true
 }

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // Hub tools for Claude Code sessions (M31, DESIGN §35): the hub computes the list a
@@ -60,7 +62,7 @@ var reToolName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 // ValidToolName accepts the names the MCP server may list (approve is its own).
 func ValidToolName(s string) bool {
-	return reToolName.MatchString(s) && s != "approve" && !strings.Contains(s, "__")
+	return reToolName.MatchString(s) && s != toolname.Approve && !strings.Contains(s, "__")
 }
 
 // Timeout is the hub's timeout of the tool, clamped to the allowed range.

@@ -155,10 +155,20 @@ func TestParseGroups(t *testing.T) {
 // --- worker-side helpers
 
 type m2 struct {
-	th  *testHub
-	c   *http.Client
-	fw  *fakeWorker
-	mID string
+	th   *testHub
+	c    *http.Client
+	fw   *fakeWorker
+	mID  string
+	mark int // the last settle marker
+}
+
+// settle waits until the hub has handled every frame the fake worker sent so far. The
+// hub handles a connection's frames in order, so an ingest status sent last marks it.
+func (x *m2) settle(t *testing.T) {
+	t.Helper()
+	x.mark++
+	x.fw.send(&proto.IngestStatus{Files: x.mark})
+	waitFor(t, func() bool { st, _ := x.th.store.IngestStatus(x.mID); return st != nil && st.Files == x.mark })
 }
 
 func newM2(t *testing.T) *m2 {
@@ -175,9 +185,9 @@ func newM2(t *testing.T) *m2 {
 	x := &m2{th: th, c: c}
 	x.fw = x.connect(t, tok)
 	x.fw.send(&proto.Hello{Machine: "box", Projects: []string{"/proj/a", "/proj/b"}})
-	time.Sleep(100 * time.Millisecond)
 	ms, _ := th.store.Machines()
 	x.mID = ms[0].ID
+	x.settle(t)
 	return x
 }
 

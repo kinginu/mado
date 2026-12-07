@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // M31 (DESIGN §35): the list comes from the shim, can change, and each tool has the
@@ -88,7 +89,7 @@ func TestServeWatchedList(t *testing.T) {
 	if caps["listChanged"] != true {
 		t.Fatalf("listChanged not advertised: %v", init)
 	}
-	watch <- []proto.ToolDef{def("record_add", 30*time.Second), def("slow_one", 10*time.Minute)}
+	watch <- []proto.ToolDef{def(toolname.RecordAdd, 30*time.Second), def("slow_one", 10*time.Minute)}
 	c.send(1, "tools/list", map[string]any{})
 	if got := strings.Join(listNames(c.next()), ","); got != "approve,record_add,slow_one" {
 		t.Fatalf("list %s", got)
@@ -100,14 +101,14 @@ func TestServeWatchedList(t *testing.T) {
 	if d := <-deadlines; d < 10*time.Minute+proto.ToolMargin-time.Second || d > 10*time.Minute+proto.ToolMargin {
 		t.Fatalf("slow tool wait %s", d)
 	}
-	c.send(3, "tools/call", map[string]any{"name": "record_add", "arguments": map[string]any{}})
+	c.send(3, "tools/call", map[string]any{"name": toolname.RecordAdd, "arguments": map[string]any{}})
 	c.next()
 	if d := <-deadlines; d > 30*time.Second+proto.ToolMargin || d < 30*time.Second {
 		t.Fatalf("fast tool wait %s", d)
 	}
 
 	// A refresh replaces the list and tells claude.
-	watch <- []proto.ToolDef{def("record_add", 30*time.Second)}
+	watch <- []proto.ToolDef{def(toolname.RecordAdd, 30*time.Second)}
 	if n := c.next(); n["method"] != "notifications/tools/list_changed" || n["id"] != nil {
 		t.Fatalf("no list_changed: %v", n)
 	}

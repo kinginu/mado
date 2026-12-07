@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -45,10 +46,25 @@ CREATE TABLE IF NOT EXISTS record_revisions(record_id INTEGER NOT NULL, rev INTE
   editor_session_id TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, PRIMARY KEY(record_id, rev));
 `
 
+// migrations add columns to older databases; a duplicate column is ignored.
+var migrations = []string{
+	// A record may belong to a project: the id of a knowledge page of type project.
+	`ALTER TABLE records ADD COLUMN project TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE record_revisions ADD COLUMN project TEXT NOT NULL DEFAULT ''`,
+	`CREATE INDEX IF NOT EXISTS records_project ON records(user_id, project, type) WHERE project != ''`,
+}
+
 // Migrate creates the records tables in the hub database.
 func Migrate(db *sql.DB) error {
-	_, err := db.Exec(Schema)
-	return err
+	if _, err := db.Exec(Schema); err != nil {
+		return err
+	}
+	for _, m := range migrations {
+		if _, err := db.Exec(m); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	return migrateAliases(db)
 }
 
 // Source kinds of records and editor kinds of revisions.
@@ -96,6 +112,25 @@ func notFoundf(format string, a ...any) error { return notFound(fmt.Sprintf(form
 type Store struct {
 	DB  *sql.DB
 	Now func() time.Time
+	// CheckProject refuses a project id that is not one of the user's project pages;
+	// nil accepts any well-formed id.
+	CheckProject func(user, id string) error
+}
+
+var projectRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+
+// checkProject validates a record's project; "" is no project.
+func (s *Store) checkProject(user, id string) error {
+	if id == "" {
+		return nil
+	}
+	if !projectRe.MatchString(id) {
+		return errorf("project %q: a project page id", id)
+	}
+	if s.CheckProject != nil {
+		return s.CheckProject(user, id)
+	}
+	return nil
 }
 
 func (s *Store) now() time.Time {
@@ -113,13 +148,17 @@ type Editor struct {
 
 // --- types
 
-// Types are the built-in types followed by the user's own, by name.
+// Types are the built-in types followed by the user's own, by name. A user type
+// named like a built-in added later shadows it, so its records stay readable.
 func (s *Store) Types(user string) ([]*Type, error) {
 	own, err := s.UserTypes(user)
 	if err != nil {
 		return nil, err
 	}
-	return append(slices.Clone(builtins), own...), nil
+	out := slices.DeleteFunc(slices.Clone(builtins), func(b *Type) bool {
+		return slices.ContainsFunc(own, func(t *Type) bool { return t.Name == b.Name })
+	})
+	return append(out, own...), nil
 }
 
 // TypeRow is a user type with its times.
@@ -167,12 +206,15 @@ func (s *Store) UserTypeRows(user string) ([]TypeRow, error) {
 
 // Type is a built-in or the user's own type.
 func (s *Store) Type(user, name string) (*Type, error) {
-	if t := Builtin(name); t != nil {
-		return t, nil
-	}
 	var js string
 	err := s.DB.QueryRow(`SELECT json FROM record_types WHERE user_id=? AND name=?`, user, name).Scan(&js)
 	if errors.Is(err, sql.ErrNoRows) {
+		if t := Builtin(name); t != nil {
+			return t, nil
+		}
+		if a := aliases[name]; a != nil {
+			return Builtin(a.Type), nil
+		}
 		return nil, notFoundf("no record type %q", name)
 	}
 	if err != nil {
@@ -217,8 +259,11 @@ func (s *Store) CheckUserType(user string, t *Type) (exists bool, err error) {
 	if err := t.Validate(); err != nil {
 		return false, err
 	}
-	if Builtin(t.Name) != nil {
+	if (Builtin(t.Name) != nil || aliases[t.Name] != nil) && !s.ownType(user, t.Name) {
 		return false, errorf("%q is a built-in type; choose another name", t.Name)
+	}
+	if t.Managed || t.ProjectOptional {
+		return false, Error("managed and project_optional are for built-in types only")
 	}
 	old, err := s.Type(user, t.Name)
 	if errors.Is(err, ErrNotFound) {
@@ -265,9 +310,16 @@ func (s *Store) putType(db execer, user string, t *Type) error {
 	return err
 }
 
+// ownType reports a user type of that name (possibly shadowing a built-in).
+func (s *Store) ownType(user, name string) bool {
+	var n int
+	_ = s.DB.QueryRow(`SELECT COUNT(*) FROM record_types WHERE user_id=? AND name=?`, user, name).Scan(&n)
+	return n > 0
+}
+
 // DeleteUserType removes a user type without live records.
 func (s *Store) DeleteUserType(user, name string) error {
-	if Builtin(name) != nil {
+	if Builtin(name) != nil && !s.ownType(user, name) {
 		return errorf("%q is a built-in type", name)
 	}
 	if s.liveCount(user, name) > 0 {
@@ -454,6 +506,7 @@ type Record struct {
 	SourceKind      string
 	SourceSessionID string
 	SourceRef       string
+	Project         string // a project page id, "" when none
 	CreatedAt       int64
 	UpdatedAt       int64
 	DeletedAt       int64
@@ -470,7 +523,7 @@ func (r *Record) Time() time.Time {
 	return t.UTC()
 }
 
-const recordCols = `r.id, r.type, r.ts, r.tz, r.local_date, r.data, r.source_kind, r.source_session_id, r.source_ref,
+const recordCols = `r.id, r.type, r.ts, r.tz, r.local_date, r.data, r.source_kind, r.source_session_id, r.source_ref, r.project,
   r.created_at, r.updated_at, r.deleted_at,
   COALESCE((SELECT MAX(rev) FROM record_revisions WHERE record_id=r.id), 0),
   COALESCE((SELECT editor_kind FROM record_revisions WHERE record_id=r.id ORDER BY rev DESC LIMIT 1), '')`
@@ -479,7 +532,7 @@ func scanRecord(sc interface{ Scan(...any) error }) (*Record, error) {
 	var r Record
 	var data string
 	if err := sc.Scan(&r.ID, &r.Type, &r.TS, &r.TZ, &r.Date, &data, &r.SourceKind, &r.SourceSessionID, &r.SourceRef,
-		&r.CreatedAt, &r.UpdatedAt, &r.DeletedAt, &r.Rev, &r.EditorKind); err != nil {
+		&r.Project, &r.CreatedAt, &r.UpdatedAt, &r.DeletedAt, &r.Rev, &r.EditorKind); err != nil {
 		return nil, err
 	}
 	r.Data = json.RawMessage(data)
@@ -494,6 +547,7 @@ type NewRecord struct {
 	SourceKind      string
 	SourceSessionID string
 	SourceRef       string
+	Project         string
 }
 
 // Add validates and stores a record and its first revision. defTZ is the user's zone.
@@ -501,6 +555,11 @@ func (s *Store) Add(user, defTZ string, in NewRecord, ed Editor) (*Record, error
 	t, err := s.Type(user, in.Type)
 	if err != nil {
 		return nil, err
+	}
+	if t.Name != in.Type { // an alias: its kind is the default
+		if in.Data, err = withDefault(in.Data, aliases[in.Type].Field, aliases[in.Type].Value); err != nil {
+			return nil, err
+		}
 	}
 	data, err := t.ValidateData(in.Data)
 	if err != nil {
@@ -511,6 +570,12 @@ func (s *Store) Add(user, defTZ string, in NewRecord, ed Editor) (*Record, error
 	}
 	if utf8.RuneCountInString(in.SourceRef) > 500 {
 		return nil, Error("source_ref: at most 500 characters")
+	}
+	if err := s.checkProject(user, in.Project); err != nil {
+		return nil, err
+	}
+	if t.ProjectScoped && !t.ProjectOptional && in.Project == "" {
+		return nil, errorf("a %s record belongs to a project: give project (a project page id)", t.Name)
 	}
 	now := s.now()
 	ts, tz, err := resolveNew(in.When, defTZ, now)
@@ -525,13 +590,13 @@ func (s *Store) Add(user, defTZ string, in NewRecord, ed Editor) (*Record, error
 	}
 	defer tx.Rollback()
 	res, err := tx.Exec(`INSERT INTO records(user_id, type, ts, tz, local_date, data, text, source_kind, source_session_id,
-		source_ref, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, user, t.Name, ts.UnixMilli(), tz, date,
-		string(data), searchText(data), in.SourceKind, in.SourceSessionID, in.SourceRef, now.UnixMilli(), now.UnixMilli())
+		source_ref, project, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, user, t.Name, ts.UnixMilli(), tz, date,
+		string(data), searchText(data), in.SourceKind, in.SourceSessionID, in.SourceRef, in.Project, now.UnixMilli(), now.UnixMilli())
 	if err != nil {
 		return nil, err
 	}
 	id, _ := res.LastInsertId()
-	if err := addRevision(tx, id, 1, OpCreate, data, ts.UnixMilli(), tz, date, ed, now); err != nil {
+	if err := addRevision(tx, id, 1, OpCreate, data, ts.UnixMilli(), tz, date, in.Project, ed, now); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -540,9 +605,9 @@ func (s *Store) Add(user, defTZ string, in NewRecord, ed Editor) (*Record, error
 	return s.Get(user, id)
 }
 
-func addRevision(tx *sql.Tx, id int64, rev int, op string, data json.RawMessage, ts int64, tz, date string, ed Editor, at time.Time) error {
-	_, err := tx.Exec(`INSERT INTO record_revisions(record_id, rev, op, data, ts, tz, local_date, editor_kind, editor_session_id, at)
-		VALUES(?,?,?,?,?,?,?,?,?,?)`, id, rev, op, string(data), ts, tz, date, ed.Kind, ed.SessionID, at.UnixMilli())
+func addRevision(tx *sql.Tx, id int64, rev int, op string, data json.RawMessage, ts int64, tz, date, project string, ed Editor, at time.Time) error {
+	_, err := tx.Exec(`INSERT INTO record_revisions(record_id, rev, op, data, ts, tz, local_date, project, editor_kind, editor_session_id, at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, rev, op, string(data), ts, tz, date, project, ed.Kind, ed.SessionID, at.UnixMilli())
 	return err
 }
 
@@ -556,9 +621,11 @@ func (s *Store) Get(user string, id int64) (*Record, error) {
 }
 
 // Patch is the input of Update: Data is partial (keys replace, null removes).
+// Project, when set, moves the record ("" removes it from its project).
 type Patch struct {
-	Data json.RawMessage
-	When When
+	Data    json.RawMessage
+	When    When
+	Project *string
 }
 
 // Update changes a live record and writes a revision.
@@ -588,6 +655,16 @@ func (s *Store) Update(user string, id int64, p Patch, ed Editor) (*Record, erro
 	if err != nil {
 		return nil, err
 	}
+	project := r.Project
+	if p.Project != nil && *p.Project != r.Project {
+		if err := s.checkProject(user, *p.Project); err != nil {
+			return nil, err
+		}
+		if t.ProjectScoped && !t.ProjectOptional && *p.Project == "" {
+			return nil, errorf("a %s record belongs to a project: it cannot be removed from it", t.Name)
+		}
+		project = *p.Project
+	}
 	loc, _ := LoadZone(tz)
 	date := LocalDate(ts, loc)
 	now := s.now()
@@ -596,11 +673,11 @@ func (s *Store) Update(user string, id int64, p Patch, ed Editor) (*Record, erro
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE records SET ts=?, tz=?, local_date=?, data=?, text=?, updated_at=? WHERE id=? AND user_id=?`,
-		ts.UnixMilli(), tz, date, string(data), searchText(data), now.UnixMilli(), id, user); err != nil {
+	if _, err := tx.Exec(`UPDATE records SET ts=?, tz=?, local_date=?, data=?, text=?, project=?, updated_at=? WHERE id=? AND user_id=?`,
+		ts.UnixMilli(), tz, date, string(data), searchText(data), project, now.UnixMilli(), id, user); err != nil {
 		return nil, err
 	}
-	if err := addRevision(tx, id, r.Rev+1, OpUpdate, data, ts.UnixMilli(), tz, date, ed, now); err != nil {
+	if err := addRevision(tx, id, r.Rev+1, OpUpdate, data, ts.UnixMilli(), tz, date, project, ed, now); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -642,7 +719,7 @@ func (s *Store) setDeleted(user string, id int64, del bool, ed Editor) (*Record,
 	if _, err := tx.Exec(`UPDATE records SET deleted_at=?, updated_at=? WHERE id=? AND user_id=?`, at, now.UnixMilli(), id, user); err != nil {
 		return nil, err
 	}
-	if err := addRevision(tx, id, r.Rev+1, op, r.Data, r.TS, r.TZ, r.Date, ed, now); err != nil {
+	if err := addRevision(tx, id, r.Rev+1, op, r.Data, r.TS, r.TZ, r.Date, r.Project, ed, now); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -702,6 +779,12 @@ type Query struct {
 	SourceKinds  []string
 	// SourceSessionID, when set, keeps the records of that session.
 	SourceSessionID string
+	// Project, when set, keeps the records of that project page; NoProject keeps
+	// the records without one.
+	Project   string
+	NoProject bool
+	// ownTypes are alias names the user has a type of their own for (set by Find).
+	ownTypes map[string]bool
 }
 
 func (q *Query) where(user string) (string, []any, error) {
@@ -711,10 +794,23 @@ func (q *Query) where(user string) (string, []any, error) {
 		parts = append(parts, "r.deleted_at=0")
 	}
 	if len(q.Types) > 0 {
-		parts = append(parts, "r.type IN ("+strings.TrimSuffix(strings.Repeat("?,", len(q.Types)), ",")+")")
+		var plain, alt []string
 		for _, t := range q.Types {
-			args = append(args, t)
+			if a := aliases[t]; a != nil && !q.ownTypes[t] {
+				// the alias's records, and any older ones still stored under its name
+				alt = append(alt, "(r.type=? AND json_extract(r.data, '$."+a.Field+"')=?) OR r.type=?")
+				args = append(args, a.Type, a.Value, t)
+				continue
+			}
+			plain = append(plain, t)
 		}
+		if len(plain) > 0 {
+			alt = append(alt, "r.type IN ("+strings.TrimSuffix(strings.Repeat("?,", len(plain)), ",")+")")
+			for _, t := range plain {
+				args = append(args, t)
+			}
+		}
+		parts = append(parts, "("+strings.Join(alt, " OR ")+")")
 	}
 	for _, d := range []struct {
 		v, op, name string
@@ -745,6 +841,13 @@ func (q *Query) where(user string) (string, []any, error) {
 	if q.SourceSessionID != "" {
 		parts = append(parts, "r.source_session_id=?")
 		args = append(args, q.SourceSessionID)
+	}
+	if q.Project != "" {
+		parts = append(parts, "r.project=?")
+		args = append(args, q.Project)
+	}
+	if q.NoProject {
+		parts = append(parts, "r.project=''")
 	}
 	if q.Q != "" {
 		c, a := matchClause(q.Q)
@@ -782,6 +885,7 @@ func matchClause(q string) (string, []any) {
 
 // Find returns matching records, newest first unless Asc, and whether there are more.
 func (s *Store) Find(user string, q Query) ([]*Record, bool, error) {
+	q.ownTypes = s.ownAliases(user, q.Types)
 	w, args, err := q.where(user)
 	if err != nil {
 		return nil, false, err
@@ -976,8 +1080,5 @@ func (s *Store) continuing(user, date string) ([]*Record, error) {
 	}
 	return out, nil
 }
-
-// SourceKindValid reports a known source kind.
-func SourceKindValid(k string) bool { return slices.Contains(sourceKinds, k) }
 
 func (r *Record) String() string { return fmt.Sprintf("record %d (%s %s)", r.ID, r.Type, r.Date) }

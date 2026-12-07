@@ -1,0 +1,162 @@
+name = "attempt"
+title = "Attempt"
+icon = "🧪"
+description = "One session's attempt at a work item: its approach, the brief it was given and its summary. The session writes its own summary with record_write; adopting or dropping is the person's."
+summary = '{approach}[ · {status}][ · {outcome}]'
+project_scoped = true
+project_optional = true
+managed = true
+
+[[fields]]
+key = "item"
+label = "Work item"
+type = "integer"
+required = true
+description = "The id of the work record."
+
+[[fields]]
+key = "session_id"
+label = "Session"
+type = "text"
+
+[[fields]]
+key = "session_kind"
+label = "Session kind"
+type = "enum"
+values = ["chat", "code"]
+
+[[fields]]
+key = "approach"
+label = "Approach"
+type = "text"
+required = true
+
+[[fields]]
+key = "status"
+label = "Status"
+type = "enum"
+values = ["ongoing", "adopted", "dropped", "inconclusive"]
+required = true
+
+[[fields]]
+key = "brief"
+label = "Brief"
+type = "text"
+description = "The exact text the session was given."
+
+[[fields]]
+key = "goal"
+label = "Goal"
+type = "text"
+
+[[fields]]
+key = "outcome"
+label = "Outcome"
+type = "text"
+
+[[fields]]
+key = "verified"
+label = "Verified"
+type = "list"
+description = "Each with its evidence: a command, a log, a measurement or a link."
+
+[[fields.fields]]
+key = "statement"
+type = "text"
+required = true
+
+[[fields.fields]]
+key = "evidence"
+type = "text"
+required = true
+
+[[fields]]
+key = "inferred"
+label = "Inferred"
+type = "list"
+of = "text"
+description = "What was concluded but not verified."
+
+[[fields]]
+key = "changed"
+label = "Statements changed"
+type = "list"
+
+[[fields.fields]]
+key = "old"
+type = "text"
+required = true
+
+[[fields.fields]]
+key = "new"
+type = "text"
+required = true
+
+[[fields.fields]]
+key = "evidence"
+type = "text"
+
+[[fields.fields]]
+key = "correction"
+type = "integer"
+description = "The correction this caused (kb_correct)."
+
+[[fields]]
+key = "dead_ends"
+label = "Dead ends"
+type = "list"
+of = "text"
+
+[[fields]]
+key = "next_step"
+label = "Next step"
+type = "text"
+
+[[fields]]
+key = "artifacts"
+label = "Artifacts"
+type = "list"
+of = "text"
+description = "Commits, branches, pull requests, paths."
+
+[[fields]]
+key = "summary_by"
+label = "Summary by"
+type = "enum"
+values = ["session", "hub", "person"]
+description = "Who wrote the summary; hub means a draft from the transcript."
+
+[[fields]]
+key = "summary_at"
+label = "Summary at"
+type = "text"
+description = "When the summary was last written, RFC 3339."
+
+[[fields]]
+key = "model"
+label = "Model"
+type = "text"
+
+[[fields]]
+key = "machine"
+label = "Machine"
+type = "text"
+
+[[fields]]
+key = "cwd"
+label = "Directory"
+type = "text"
+
+[[fields]]
+key = "started_by"
+label = "Started by"
+type = "text"
+description = "The session that asked for this one, when one did."
+
+[[fields]]
+key = "decision_note"
+label = "Decision note"
+type = "text"
+
+[views]
+columns = ["item", "approach", "status", "session_kind", "outcome", "summary_by"]

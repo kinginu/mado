@@ -8,6 +8,7 @@ import { getMarks, postMarks } from "./api.js";
 import { get } from "../api.js";
 import { withTimeout, setReachable } from "./offline.js";
 import { setLevelSource } from "./offline_fetch.js";
+import { t } from "../i18n.js";
 
 const PREFIX = "mado.kb.marks.";
 let QKEY = "", CKEY = "";
@@ -125,7 +126,7 @@ export function flush() {
   if (pending() === 0) return Promise.resolve();
   flushing = (async () => {
     await ready();
-    if (!user) throw new Error("offline");
+    if (!user) throw new Error(t("kb.offline"));
     while (pending() > 0) {
       /** @type {any} */
       const batch = { read: [], understanding: [], positions: [], bookmarks: [] };
@@ -135,7 +136,7 @@ export function flush() {
         await withTimeout(postMarks(batch), 20000); // a hub behind a VPN that is off may never answer
         lastError = "";
       } catch (e) {
-        lastError = /** @type {any} */ (e).message || "offline";
+        lastError = /** @type {any} */ (e).message || t("kb.offline");
         if (/** @type {any} */ (e).status === 0) setReachable(false); // the hub is away: the views say so
         notify();
         throw e;
@@ -178,7 +179,7 @@ export function sync() {
       if (!pending()) lastError = "";
       save(CKEY, cache);
     } catch (e) {
-      lastError = /** @type {any} */ (e).message || "offline";
+      lastError = /** @type {any} */ (e).message || t("kb.offline");
       if (/** @type {any} */ (e).status === 0) setReachable(false); // the hub is away: the views say so
     }
     notify();

@@ -65,7 +65,7 @@ func TestPhoneLayoutSmoke(t *testing.T) {
 		}
 	}
 	css := body(t, x.c, x.th.srv.URL+"/ui/"+uiVersion+"/app.css")
-	for _, want := range []string{"@media (max-width: 900px)", "@media (prefers-color-scheme: dark)", ".app.drawer-open .sidebar", ".app.sheet-open .panel"} {
+	for _, want := range []string{"@media (max-width: 900px)", `:root[data-theme="dark"]`, ".app.drawer-open .sidebar", ".app.sheet-open .panel"} {
 		if !strings.Contains(css, want) {
 			t.Errorf("ui/app.css lacks %q", want)
 		}

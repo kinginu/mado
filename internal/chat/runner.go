@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/kinginu/mado/internal/messages"
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/tools"
 )
 
@@ -62,7 +62,8 @@ type Turn struct {
 	// MaxText raises the MaxTextBytes limit for a message mado writes itself (the
 	// inbox digest's records, DESIGN §23.5); 0 keeps the default.
 	MaxText int
-	// Zone is the owner's time zone for the date in DefaultSystem; nil means UTC.
+	// Zone is the owner's time zone: the first message of each of the owner's days
+	// carries the date in a <context> block (DESIGN §39.8); nil sends no date.
 	Zone *time.Location
 	// MaxToolRounds, when above the runner's, is this turn's limit (a session kind
 	// with its own setting); a tool set's RoundLimiter can raise it further.
@@ -133,7 +134,7 @@ type active struct {
 
 // NewRunner has the defaults.
 func NewRunner(h Host) *Runner {
-	return &Runner{Host: h, Client: messages.DefaultClient, MaxToolRounds: 8, Now: time.Now, DeltaEvery: 50 * time.Millisecond}
+	return &Runner{Host: h, Client: messages.NewClient(), MaxToolRounds: 8, Now: time.Now, DeltaEvery: 50 * time.Millisecond}
 }
 
 // Running reports whether a turn runs in the session.
@@ -247,11 +248,35 @@ func (r *Runner) accept(ctx context.Context, t *Turn) (int64, error) {
 	}
 	ev := map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": content},
 		"parent_tool_use_id": nil, "session_id": t.SessionID}
+	if t.Zone != nil {
+		now := r.Now().In(t.Zone)
+		if day := now.Format("2006-01-02"); day != r.lastDate(t.SessionID) {
+			ev["mado_date"] = day
+			ev["mado_context"] = DateLine(now)
+		}
+	}
 	if t.Note != "" {
 		ev["mado_note"] = t.Note
 	}
 	raw, _ := json.Marshal(ev)
 	return r.Host.Append(t.SessionID, raw)
+}
+
+// lastDate is the day of the session's last date context ("" for none).
+func (r *Runner) lastDate(sessionID string) string {
+	evs, err := r.Host.Events(sessionID)
+	if err != nil {
+		return ""
+	}
+	for i := len(evs) - 1; i >= 0; i-- {
+		var e struct {
+			Date string `json:"mado_date"`
+		}
+		if json.Unmarshal(evs[i].Raw, &e) == nil && e.Date != "" {
+			return e.Date
+		}
+	}
+	return ""
 }
 
 // toolSet is the turn's tools: its own set, else the registry (nil: none).
@@ -341,8 +366,7 @@ func (r *Runner) run(ctx context.Context, t *Turn) {
 		if toolRounds >= limit {
 			// Answer the calls so the conversation stays valid, tell the user, and let
 			// the model say once, without tools, where it stopped.
-			r.storeToolResults(t, uses, nil, fmt.Sprintf("Not run: this message reached its limit of %d tool rounds. "+
-				"Without calling tools, tell the user briefly what is done and what is left; they can reply to continue.", limit))
+			r.storeToolResults(t, uses, nil, fmt.Sprintf(prompts.ToolRoundLimit, limit))
 			raw, _ := json.Marshal(map[string]any{"type": "system", "subtype": "mado_tool_limit", "rounds": limit,
 				"session_id": t.SessionID})
 			_, _ = r.Host.Append(t.SessionID, raw)
@@ -577,11 +601,7 @@ func (r *Runner) system(t *Turn, defs []messages.Tool) string {
 	for _, d := range defs {
 		names = append(names, d.Name)
 	}
-	now := r.Now().UTC()
-	if t.Zone != nil {
-		now = now.In(t.Zone)
-	}
-	s := DefaultSystem(now, names)
+	s := DefaultSystem(names)
 	if t.Prompt != "" {
 		s = t.Prompt
 	}
@@ -591,20 +611,5 @@ func (r *Runner) system(t *Turn, defs []messages.Tool) string {
 	return s
 }
 
-// DefaultSystem is mado's system prompt for chat sessions. The tool guidance is
-// there only when tools are offered. The date is now's in now's location.
-func DefaultSystem(now time.Time, tools []string) string {
-	s := "You are mado, a helpful assistant in a private, self-hosted chat.\n" +
-		DateLine(now) + "\n" +
-		"Answer in the language the user writes in.\n" +
-		"You may use Markdown: headings, lists, tables and fenced code blocks with a language tag.\n" +
-		"Attached files appear as <document name=\"...\"> blocks before the user's message; refer to them by name."
-	if len(tools) > 0 {
-		s += "\nYou have these tools: " + strings.Join(tools, ", ") + ". Use a tool only when it helps answer the question, " +
-			"say what you found, and name the pages you used with their URLs."
-		if slices.Contains(tools, "kb_outline") {
-			s += "\n" + KBLine
-		}
-	}
-	return s
-}
+// DefaultSystem is mado's system prompt for chat sessions (prompts.LightChat).
+func DefaultSystem(tools []string) string { return prompts.LightChat(tools) }

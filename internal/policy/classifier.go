@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/kinginu/mado/internal/messages"
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/render"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // Classifier is step 4 of DESIGN §18.2: a model decides what the rules leave open. It
@@ -64,20 +66,14 @@ const (
 )
 
 // SystemPrompt is the classifier's instruction.
-const SystemPrompt = `You are the approval policy of mado, a tool that runs a coding agent (Claude Code) unattended on a developer's machine. The agent asks before running a tool; you answer with the decide tool.
-
-Approve (allow) routine development work inside the project: reading and searching code, building, testing, linting, formatting, running the project's own scripts, git operations that only touch the local repository, installing nothing system-wide.
-Deny anything destructive or irreversible (deleting data outside build outputs, rewriting published git history, pushing to remotes with force), anything that sends data from the machine to an unexpected place (uploads, posting secrets, curl to unknown hosts with local files), anything touching secrets, credentials, keys or tokens, and anything changing system configuration, other users' files, services or the shell environment.
-Answer ask when you are unsure, when the call goes outside the project roots in a way that is not plainly harmless, or when the user's last message does not cover it.
-
-Keep the reason short (one sentence) and concrete; it is shown to the user.`
+const SystemPrompt = prompts.Classifier
 
 // policySummary is put in front of each request.
-const policySummary = `Policy so far: hard deny rules (sudo, rm -rf of broad paths, force pushes, secrets, system directories, ...) and allow rules (read-only commands, builds and tests inside the project) already ran and did not decide this call. Edits inside the working directory are accepted without asking.`
+const policySummary = prompts.ClassifierPolicy
 
 var decideTool = messages.Tool{
-	Name:        "decide",
-	Description: "Record the decision for the pending tool call.",
+	Name:        toolname.Decide,
+	Description: prompts.ClassifierDecide,
 	InputSchema: json.RawMessage(`{"type":"object","properties":{"decision":{"type":"string","enum":["allow","deny","ask"]},"reason":{"type":"string","description":"one short sentence for the user"}},"required":["decision","reason"]}`),
 }
 
@@ -106,7 +102,7 @@ func (c *Classifier) Decide(ctx context.Context, sessionID string, in Input) Res
 	req := messages.Request{Model: c.Model, MaxTokens: c.MaxTokens, System: SystemPrompt,
 		Messages:   []messages.Message{{Role: "user", Content: []messages.Block{{Type: "text", Text: prompt(in)}}}},
 		Tools:      []messages.Tool{decideTool},
-		ToolChoice: &messages.ToolChoice{Type: "tool", Name: "decide"}}
+		ToolChoice: &messages.ToolChoice{Type: "tool", Name: toolname.Decide}}
 	var res Result
 	var lastErr error
 	for attempt := 0; attempt <= max(c.Retries, 0); attempt++ {
@@ -154,6 +150,10 @@ func (c *Classifier) call(ctx context.Context, req messages.Request) (*messages.
 	if err == nil && resp == nil {
 		err = errors.New("the stream ended early")
 	}
+	// The client's first-byte timer runs as long as the attempt and may fire first.
+	if dl, _ := ctx.Deadline(); err != nil && !errors.Is(err, context.DeadlineExceeded) && !time.Now().Before(dl) {
+		err = fmt.Errorf("%w: %w", context.DeadlineExceeded, err)
+	}
 	return resp, err
 }
 
@@ -161,7 +161,7 @@ var errMalformed = errors.New("malformed answer")
 
 func parseDecision(resp *messages.Response) (Decision, string, error) {
 	for _, b := range resp.Content {
-		if b.Type != "tool_use" || b.Name != "decide" {
+		if b.Type != "tool_use" || b.Name != toolname.Decide {
 			continue
 		}
 		var v struct {

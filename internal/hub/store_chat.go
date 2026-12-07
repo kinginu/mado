@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 
@@ -80,15 +81,11 @@ func (s *Store) AppendEvent(sessionID string, raw []byte) (int64, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
-	inline, parts := elide(raw) // DESIGN §34.6
 	var seq int64
-	err = tx.QueryRow(`INSERT INTO events(session_id,seq,ts,raw)
-		SELECT ?, COALESCE(MAX(seq),0)+1, ?, ? FROM events WHERE session_id=? RETURNING seq`,
-		sessionID, now(), string(inline), sessionID).Scan(&seq)
-	if err != nil {
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(seq),0)+1 FROM events WHERE session_id=?`, sessionID).Scan(&seq); err != nil {
 		return 0, err
 	}
-	if err := storeParts(tx, sessionID, len(inline), len(raw), parts); err != nil {
+	if _, err := storeEventTx(tx, sessionID, seq, now(), raw, nil); err != nil { // DESIGN §34.6
 		return 0, err
 	}
 	return seq, tx.Commit()
@@ -96,13 +93,19 @@ func (s *Store) AppendEvent(sessionID string, raw []byte) (int64, error) {
 
 // SetSessionTitle renames a session.
 func (s *Store) SetSessionTitle(id, title string) error {
-	_, err := s.db.Exec(`UPDATE sessions SET title=? WHERE id=?`, title, id)
+	_, err := s.db.Exec(`UPDATE sessions SET title=?, title_rank=? WHERE id=?`, title, titleRankUser, id)
 	return err
 }
 
 // SetSessionModel switches a chat session's model (the next turn uses it).
 func (s *Store) SetSessionModel(id, model string) error {
 	_, err := s.db.Exec(`UPDATE sessions SET model=? WHERE id=? AND kind='chat'`, model, id)
+	return err
+}
+
+// SetSessionSystem replaces a chat session's per-session system prompt.
+func (s *Store) SetSessionSystem(id, system string) error {
+	_, err := s.db.Exec(`UPDATE sessions SET system=? WHERE id=? AND kind='chat'`, system, id)
 	return err
 }
 
@@ -115,6 +118,20 @@ func (s *Store) DeleteSession(id string) ([]string, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
+	shas, err := deleteSessionTx(tx, id)
+	if err != nil {
+		return nil, err
+	}
+	orphans, err := orphanFiles(tx, shas)
+	if err != nil {
+		return nil, err
+	}
+	return orphans, tx.Commit()
+}
+
+// deleteSessionTx removes a session's rows and returns the sha256 of its files, whose
+// bytes may now be unreferenced (orphanFiles).
+func deleteSessionTx(tx *sql.Tx, id string) ([]string, error) {
 	rows, err := tx.Query(`SELECT DISTINCT sha256 FROM files WHERE session_id=?`, id)
 	if err != nil {
 		return nil, err
@@ -142,14 +159,22 @@ func (s *Store) DeleteSession(id string) ([]string, error) {
 	if _, err := tx.Exec(`UPDATE sessions SET resumed_by='' WHERE resumed_by=?`, id); err != nil {
 		return nil, err
 	}
+	return shas, nil
+}
+
+// orphanFiles are the shas no files row names any more: their bytes can go.
+func orphanFiles(tx *sql.Tx, shas []string) ([]string, error) {
 	var orphans []string
 	for _, h := range shas {
 		var n int
-		if tx.QueryRow(`SELECT COUNT(*) FROM files WHERE sha256=?`, h).Scan(&n) == nil && n == 0 {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM files WHERE sha256=?`, h).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n == 0 {
 			orphans = append(orphans, h)
 		}
 	}
-	return orphans, tx.Commit()
+	return orphans, nil
 }
 
 // --- files (DESIGN §17.4)

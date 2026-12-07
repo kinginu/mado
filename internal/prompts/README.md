@@ -1,0 +1,153 @@
+# Model-facing text
+
+Every text a model reads from mado is defined in this package or generated from here:
+system prompts, tool descriptions, guides and the notes mado writes into conversations
+and tool results. Edit wording here; the code elsewhere only refers to these names.
+
+* **One source per rule.** A rule two prompts share is a function or constant in
+  `rules.go` and is included, not restated (`Untrusted` is the rule for third-party text).
+* **Numbers come from the code.** A limit a prompt quotes is a constant here that the
+  validator or the code enforcing it uses too (the table below names them).
+* **Each rule carries its reason** in a short clause, so it can be judged and trimmed.
+* **Byte stability.** Tool descriptions and system prompts are cached by the model
+  providers; they hold no date, user or session value. Dates go in turn-scoped notes
+  (`DateLine` in a `<context>` block). `TestDumpModelTexts` in `internal/hub` writes all
+  tool definitions and system prompts to `$MADO_PROMPT_DUMP` for a before/after diff.
+
+**Generated elsewhere.** `guide`'s page topics other than workflow and records are excerpts
+of `docs/page-vocabulary.md` (embedded by `internal/kb`, cut by `internal/kb/tools_guide.go`,
+which also holds the one-line topic summaries); the page types' descriptions and hints come
+from `internal/kb/types/*.toml` and the record types' from `internal/records/builtin/*.toml`.
+
+**Not here.** Input-schema field hints stay beside the code that parses the field (the
+field and its hint change together). Error messages a tool returns (validation, "not
+found") are data about the call, not instructions, and stay with the code that knows them.
+
+**Guard.** `TestModelTextLivesHere` fails when an English literal of 120 bytes or more
+appears in the module's Go code outside this package, unless it is on its short list of
+non-model texts and schema hints. `TestIndexListsEveryText` fails when an exported name
+is missing below.
+
+Sizes are bytes with sample arguments (as of 2026-12-07).
+
+
+## Rules shared by several prompts (`rules.go`)
+
+| text | received by | bytes | note |
+|---|---|---:|---|
+| `ContextNote` | light chat and concierge system prompts | 117 | what a `<context>` block is |
+| `Untrusted` | inbox digest, chat digest, attempt draft system prompts; the results of `search` over the inbox and `read inbox:N` | 187 | the one rule for third-party text, with its reason; in the inbox results, not in a definition, so the definitions stay short |
+| `AnswerLanguage` | light chat, Claude Code chat, concierge | 42 |  |
+| `Markdown` | light chat, Claude Code chat | 89 |  |
+| `DateLine` | light chat, concierge and Claude Code chat: a `<context>` block of the first message of each of the owner's days | 65 | turn-scoped |
+
+## System prompts (`chat.go`, `roles.go`, `digests.go`, `policy.go`)
+
+| text | received by | bytes | note |
+|---|---|---:|---|
+| `LightChat` | the hub's chat runner (system prompt; size with three tools) | 567 | byte-stable within a session |
+| `ClaudeChat` | Claude Code chat (`--append-system-prompt` via the worker) | 860 | byte-stable |
+| `KBLine` | light chat and Claude Code chat when the hub tools are offered | 100 |  |
+| `Concierge` | concierge session (system prompt) | 2102 |  |
+| `RolesDefault` | Claude Code main model when the profile splits roles (`--append-system-prompt`) | 704 |  |
+| `ImplementerDescription` | Claude Code main model (agent list, `--agents`) | 135 |  |
+| `ImplementerPrompt` | implementer subagent | 264 |  |
+| `ResearcherDescription` | Claude Code main model (agent list) | 180 |  |
+| `ResearcherPrompt` | researcher subagent | 219 |  |
+| `SimpleDescription` | Claude Code main model (agent list) | 129 |  |
+| `SimplePrompt` | simple subagent | 120 |  |
+| `ChatDigest` | chat digest model (system prompt) | 3314 | quotes `ChatDigestTitleMax`, `ChatDigestItemsMax`, `ChatDigestItemMax`, the validator's limits; `ChatDigestSummaryMax` and `ChatDigestKeys` are the validator's too |
+| `ChatDigestRepair` | chat digest model (second user message after an invalid answer) | 185 |  |
+| `AttemptDraft` | attempt draft model (system prompt) | 820 |  |
+| `InboxDigest` | inbox digest run (system prompt; hub runner or Claude Code job) | 2053 |  |
+| `InboxItemsLead` | inbox digest run (user message, before the items) | 108 |  |
+| `Classifier` | auto-mode classifier (system prompt) | 1117 |  |
+| `ClassifierPolicy` | auto-mode classifier (user message) | 288 |  |
+
+## Tool descriptions (`tools_hub.go`, `tools_other.go`)
+
+The hub tools of chats and code sessions are eight general verbs (DESIGN §35.1); each
+description says what the tool is for and when to prefer it over its neighbour, and
+grammar lives in guide topics. The definitions with everything on are measured by
+`TestToolDefinitionBudget` (`internal/hub`): at most 18 KB for a chat, 12 KB for a code
+session.
+
+| text | received by | bytes | note |
+|---|---|---:|---|
+| `Search` | every session with the hub tools, the concierge | 335 |  |
+| `Read` | same | 528 |  |
+| `RecordWrite` | chats and code sessions with the hub tools | 394 | plus the zone note |
+| `RecordQuery` | same | 342 | plus the zone note |
+| `PageWrite` | same | 460 |  |
+| `MapWrite` | same | 335 |  |
+| `Propose` | same | 355 | the concierge's `propose` is `ConciergePropose` |
+| `Guide` | same | 283 |  |
+| `ProposeTask` | inbox digest run | 157 |  |
+| `Inspect` | concierge | 332 |  |
+| `ConciergePropose` | concierge | 193 |  |
+| `SiteLogins` | light chat with a vault browser | 253 |  |
+| `SiteLogin` | same | 267 |  |
+| `DemoApproval` | light chat and Claude Code chat with the demo on | 183 |  |
+| `WebSearch` | light chat, Claude Code chat, code session | 169 | quotes `WebSearchResults` |
+| `FetchURL` | same | 98 |  |
+| `GenerateImage` | light chat | 151 |  |
+| `Approve` | Claude Code (the permission prompt tool) | 67 |  |
+| `ClassifierDecide` | auto-mode classifier (its forced tool) | 46 |  |
+
+## Guides and notes the hub tools return (`kb_guide.go`, `tools_hub.go`, `work.go`)
+
+| text | received by | bytes | note |
+|---|---|---:|---|
+| `KBGuideWorkflow` | guide topic=workflow | 1661 | quotes `KBResultCap`; ends with `RecordsBasis` |
+| `KBGuideRecords` | guide topic=records | 545 |  |
+| `KBGuideEmptyPage` | guide topic=type:<name> | 120 | quotes `KBSummarySentencesMax`, `KBPointsMin`, `KBPointsMax`, the checker's counts |
+| `KBProblemRules` | page_write results, guide topic=problems | 8022 | size of all rules joined; each names its guide topic |
+| `KBOutlineLegend` | read handle=outline, first line | 441 |  |
+| `GuideWork` | guide topic=work | 1799 | work items, attempts, the session brief |
+| `GuideDefineRecordType` | guide topic=define-record-type | 606 | the definition grammar |
+| `GuideMapChanges` | guide topic=map-changes | 352 | the structure change grammar |
+| `PatchObservedHint` | page_write op=patch result that changed an Observed section | 201 |  |
+| `RecordsBasis` | context note, guide topic=workflow | 271 |  |
+| `AttemptNote` | context note of a session working on an attempt | 319 |  |
+| `BriefTemplate` | the start form's brief, sent as the started session's first message | 184 |  |
+| `BriefWorktreeLine` | same | 51 |  |
+
+## Notes in conversations and tool results (`notes.go`, `work.go`)
+
+| text | received by | bytes | note |
+|---|---|---:|---|
+| `ContextLead` | context note (first message of a session started from the knowledge base) | 61 |  |
+| `ContextPage` | same | 56 |  |
+| `ContextSection` | same | 64 |  |
+| `ContextFolder` | same | 49 |  |
+| `ContextMap` | same | 35 |  |
+| `RateLimitContinue` | Claude Code session resumed after a usage limit | 113 |  |
+| `ToolRoundLimit` | light chat turn at its tool-round limit | 162 |  |
+| `ApprovalWaiting` | tool result while an approval card waits | 279 |  |
+| `ApprovalRejected` | note when the owner rejects a card | 35 |  |
+| `ApprovalRejectedReason` | same | 15 |  |
+| `ApprovalRejectedTail` | same | 92 |  |
+| `ApprovalExpired` | note when a card expires | 74 |  |
+| `ApprovalInterrupted` | note after a hub restart during an approved run | 153 |  |
+| `ApprovalResult` | note with an approved ask read's result | 58 |  |
+| `PlanProposed` | concierge's propose result | 190 |  |
+| `PlanRejected` | concierge note | 43 |  |
+| `RecordTypeProposed` | propose kind=record_type result | 165 |  |
+| `RecordTypeApproved` | note | 56 |  |
+| `RecordTypeDecided` | note | 48 |  |
+| `RecordTypeDecidedUnnamed` | note | 45 |  |
+| `RecordTypeInvalid` | note | 63 |  |
+| `RecordTypeRejected` | note | 66 |  |
+| `SessionStartCap` | propose kind=session refusal over `[work] starts_per_day` | 183 |  |
+| `SessionStartApproved` | note after an approved session start | 135 |  |
+| `UserDenied` | Claude Code, a denied permission prompt | 29 |  |
+| `UserDismissed` | Claude Code, a dismissed question | 40 |  |
+| `PolicyDenied` | Claude Code, the auto-mode deny rules | 71 |  |
+| `RolesDeny` | Claude Code main model, the roles guard hook | 300 |  |
+| `DaemonLost` | Claude Code, a hub tool call cut off at the shim | 156 |  |
+| `HubLost` | Claude Code, a hub tool call cut off at the worker | 146 |  |
+| `DigestJobNoAsk` | Claude Code digest job, a permission prompt | 51 |  |
+
+## Limits quoted in texts
+
+`KBSummarySentencesMax`, `KBPointsMin`, `KBPointsMax`, `ChatDigestTitleMax`, `ChatDigestSummaryMax`, `ChatDigestItemsMax`, `ChatDigestItemMax`, `ChatDigestKeys`, `InboxSnippetChars`, `InboxItemBytes`, `DirEntriesMax`, `WebSearchResults`, `KBResultCap`.

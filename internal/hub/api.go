@@ -15,9 +15,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/kinginu/mado/internal/chat"
-	"github.com/kinginu/mado/internal/inbox"
+	"github.com/kinginu/mado/internal/messages"
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/render"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // The JSON API for the SPA (DESIGN §17.5). Cookie auth; every non-GET request needs a
@@ -68,8 +69,9 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/history/rescan", h.requireAdminAPI(h.apiHistoryRescan))
 	mux.HandleFunc("POST /api/admin/enroll", h.requireAdminAPI(h.apiEnroll))
 	h.inboxRoutes(mux)
-	h.recordRoutes(mux) // records (DESIGN §29.6)
-	h.fileRoutes(mux)   // the file viewer (DESIGN §27)
+	h.recordRoutes(mux)   // records (DESIGN §29.6)
+	h.fileRoutes(mux)     // the file viewer (DESIGN §27)
+	h.filesTabRoutes(mux) // the Files tab (DESIGN §40.2)
 	// M22 and M23 (DESIGN §25.3, §26.2).
 	mux.HandleFunc("POST /api/sessions/{id}/mode", h.requireAPI(h.writable(h.apiSetMode)))
 	mux.HandleFunc("POST /api/sessions/{id}/auto_resume", h.requireAPI(h.writable(h.apiAutoResume)))
@@ -81,6 +83,10 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	h.approvalRoutes(mux)
 	// The knowledge base (DESIGN §33.11).
 	h.kbRoutes(mux)
+	h.projectRoutes(mux) // projects (DESIGN §37.3)
+	h.archiveRoutes(mux) // project archives (DESIGN §38)
+	h.workRoutes(mux)    // work items and attempts (DESIGN §39)
+	h.basisRoutes(mux)   // the basis of statements (DESIGN §39.7)
 	// The complete session record: lookup, storage, ingestion status (DESIGN §34.10).
 	h.sessionRecordRoutes(mux)
 }
@@ -177,8 +183,15 @@ func (h *Hub) apiMe(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 		"inbox":     h.inbox != nil,
 		"records":   h.records != nil, "timezone": h.userTZ(ws.User.Sub), "timezone_default": h.cfg.Records.Timezone,
 		"budget": h.userBudgetState(ws.User.Sub), "push": h.push != nil, "kb": h.kb != nil,
-		"claude_chat": h.claudeChatInfo()}) // DESIGN §35
+		"claude_chat": h.claudeChatInfo(), // DESIGN §35
+		"locale":      h.store.UserLocale(ws.User.Sub), "theme": h.store.UserTheme(ws.User.Sub)})
 }
+
+// uiLocales are the languages the SPA has tables for (ui/locales).
+var uiLocales = []string{"en", "ja"}
+
+// uiThemes are the colour theme settings (DESIGN §40).
+var uiThemes = []string{"system", "light", "dark"}
 
 type apiSessionView struct {
 	ID             string `json:"id"`
@@ -226,6 +239,11 @@ type apiSessionView struct {
 	// hub's runner; Scope is the chat's knowledge scope.
 	Backend string `json:"backend,omitempty"`
 	Scope   *Scope `json:"scope,omitempty"`
+	// The primary project (a project page, DESIGN §37.3) and, until the first message,
+	// the context the session will be told about.
+	Project      string       `json:"project,omitempty"`
+	ProjectTitle string       `json:"project_title,omitempty"`
+	Context      []ContextRef `json:"context,omitempty"`
 }
 
 func (h *Hub) sessionView(s *Session) apiSessionView {
@@ -269,11 +287,14 @@ func (h *Hub) apiSessions(w http.ResponseWriter, r *http.Request, ws *WebSession
 	}
 	all := r.URL.Query().Get("all") == "1"
 	out := make([]apiSessionView, 0, len(ss))
+	projects, titles := h.store.ownerProjects(ws.User.Sub), h.projectTitles(r.Context(), ws.User.Sub)
 	for _, s := range ss {
 		if s.ResumedBy != "" && !all {
 			continue // continued by a newer session in the chain (§21.6)
 		}
-		out = append(out, h.sessionView(s))
+		v := h.sessionView(s)
+		h.withProject(r.Context(), &v, s, projects[s.ID], titles)
+		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
 }
@@ -294,9 +315,18 @@ func (h *Hub) apiCreateSession(w http.ResponseWriter, r *http.Request, ws *WebSe
 		// API; the SPA's form preselects claude); Scope applies to both.
 		Backend string `json:"backend"`
 		Scope   Scope  `json:"scope"`
+		// Project (DESIGN §37.3): a project page id; Context replaces its default chips.
+		Project string        `json:"project"`
+		Context *[]ContextRef `json:"context"`
 	}
 	if !decodeBody(w, r, &q) {
 		return
+	}
+	if q.Project != "" {
+		if _, err := h.projectPage(r.Context(), ws.User.Sub, q.Project); err != nil {
+			apiError(w, http.StatusBadRequest, "project: "+userMessage(err, "no such project page"))
+			return
+		}
 	}
 	var id string
 	var err error
@@ -335,6 +365,9 @@ func (h *Hub) apiCreateSession(w http.ResponseWriter, r *http.Request, ws *WebSe
 		apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "could not create session"))
 		return
 	}
+	if err := h.startProject(r.Context(), ws.User.Sub, id, q.Project, q.Context); err != nil {
+		h.log.Warn("session project", "session", id, "err", err)
+	}
 	writeJSON(w, http.StatusCreated, map[string]string{"id": id})
 }
 
@@ -343,7 +376,10 @@ func (h *Hub) apiSession(w http.ResponseWriter, r *http.Request, ws *WebSession)
 	if s == nil {
 		return
 	}
-	out := map[string]any{"session": h.sessionView(s), "usage": h.store.SessionUsage(s.ID)}
+	v := h.sessionView(s)
+	h.withProject(r.Context(), &v, s, h.store.SessionProject(s.ID), nil)
+	h.withContext(&v, s)
+	out := map[string]any{"session": v, "usage": h.store.SessionUsage(s.ID)}
 	if s.Kind == KindClaudeChat {
 		h.claudeChatDetail(s, ws, out) // DESIGN §35
 	}
@@ -360,12 +396,12 @@ func (h *Hub) apiSession(w http.ResponseWriter, r *http.Request, ws *WebSession)
 			out["spawned"] = h.spawnedViews(s)
 		}
 		if s.Kind == KindDigest {
-			out["tools"] = []string{inbox.ToolProposeTask}
+			out["tools"] = []string{toolname.ProposeTask}
 		}
 	} else {
 		out["models"] = h.sessionModels(s.ID)
 		if s.Kind == KindDigest {
-			out["tools"] = []string{inbox.ToolProposeTask} // a claude digest job (DESIGN §23.6)
+			out["tools"] = []string{toolname.ProposeTask} // a claude digest job (DESIGN §23.6)
 		}
 		pending, _ := h.store.PendingApprovals(s.ID)
 		out["pending_approvals"] = len(pending)
@@ -389,6 +425,9 @@ func (h *Hub) apiPatchSession(w http.ResponseWriter, r *http.Request, ws *WebSes
 		Model *string `json:"model"` // chat only: the composer's model picker
 		Auto  *bool   `json:"auto"`  // router code sessions only: the policy switch (§18.1, §18.6)
 		Scope *Scope  `json:"scope"` // chats: the knowledge scope (DESIGN §35)
+		// The primary project ("" clears) and the context chips (DESIGN §37.3).
+		Project *string       `json:"project"`
+		Context *[]ContextRef `json:"context"`
 	}
 	if !decodeBody(w, r, &q) {
 		return
@@ -416,6 +455,22 @@ func (h *Hub) apiPatchSession(w http.ResponseWriter, r *http.Request, ws *WebSes
 	}
 	if q.Scope != nil {
 		if err := h.setChatScope(r.Context(), ws, s, *q.Scope); err != nil {
+			apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "internal error"))
+			return
+		}
+	}
+	if q.Project != nil {
+		if err := h.setSessionProject(r.Context(), ws, s, *q.Project); err != nil {
+			apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "internal error"))
+			return
+		}
+	}
+	if q.Context != nil {
+		refs, err := normalizeContext(*q.Context)
+		if err == nil {
+			err = h.store.SetSessionContext(s.ID, refs)
+		}
+		if err != nil {
 			apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "internal error"))
 			return
 		}
@@ -448,7 +503,10 @@ func (h *Hub) apiPatchSession(w http.ResponseWriter, r *http.Request, ws *WebSes
 		}
 		s.Title = t
 	}
-	out := map[string]any{"session": h.sessionView(s)}
+	v := h.sessionView(s)
+	h.withProject(r.Context(), &v, s, h.store.SessionProject(s.ID), nil)
+	h.withContext(&v, s)
+	out := map[string]any{"session": v}
 	if h.autoSwitchable(s) {
 		out["auto"] = h.autoView(s)
 	}
@@ -491,6 +549,7 @@ type apiBlock struct {
 	Seq      int64  `json:"seq"`
 	Kind     string `json:"kind"`
 	Label    string `json:"label"`
+	Op       string `json:"op,omitempty"` // a hub tool call: what it did (render/toolop.go)
 	HTML     string `json:"html,omitempty"`
 	Text     string `json:"text"`
 	Detail   string `json:"detail,omitempty"`
@@ -531,7 +590,7 @@ func blocksJSON(seq int64, raw []byte) []apiBlock {
 	bs := render.Blocks(raw)
 	out := make([]apiBlock, 0, len(bs))
 	for i, b := range bs {
-		a := apiBlock{Seq: seq, Kind: b.Kind, Label: b.Label, Text: b.Text, Detail: b.Detail, IsError: b.IsError,
+		a := apiBlock{Seq: seq, Kind: b.Kind, Label: b.Label, Op: b.Op, Text: b.Text, Detail: b.Detail, IsError: b.IsError,
 			Subagent: b.Subagent, Parent: b.Parent, ToolID: b.ToolID, Agent: b.Agent, Model: b.Model, Noise: b.Noise,
 			Delta: b.Delta, FileID: b.FileID, Mime: b.Mime, Origin: b.Origin, PlanID: b.PlanID, ProposalID: b.ProposalID,
 			ApprovalID: b.ApprovalID}
@@ -721,12 +780,44 @@ func (h *Hub) apiSend(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 		apiError(w, http.StatusPaymentRequired, err.Error())
 		return
 	}
-	if err := h.sendToSession(r.Context(), s, &proto.UserMessage{SessionID: s.ID, Text: text}); err != nil {
+	if err := h.codeSend(r.Context(), ws, s, text); err != nil {
 		apiError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	h.store.Audit(ws.User.Sub, "message", s.ID+" len="+strconv.Itoa(len(text)))
 	writeJSON(w, http.StatusAccepted, map[string]any{})
+}
+
+// codeSend sends a typed message to a code session, with the context note the first time.
+func (h *Hub) codeSend(ctx context.Context, ws *WebSession, s *Session, text string) error {
+	msg := &proto.UserMessage{SessionID: s.ID, Text: text}
+	note := h.pendingContextNote(s) // the project the session was started from (DESIGN §37.3)
+	if note != "" {
+		msg.Content, _ = json.Marshal([]messages.Block{chat.ContextBlock(note), {Type: "text", Text: text}})
+		msg.Echo, _ = json.Marshal([]messages.Block{{Type: "text", Text: text}})
+	}
+	if err := h.sendToSession(ctx, s, msg); err != nil {
+		return err
+	}
+	if note != "" {
+		h.store.markContextSent(s.ID)
+	}
+	h.store.Audit(ws.User.Sub, "message", s.ID+" len="+strconv.Itoa(len(text)))
+	return nil
+}
+
+// sendText sends a message as the owner would type it, to any kind of session.
+func (h *Hub) sendText(ctx context.Context, ws *WebSession, s *Session, text string) error {
+	switch {
+	case s.Kind == KindClaudeChat:
+		return h.claudeChatSend(ctx, ws, s, text, nil)
+	case s.IsChat():
+		_, err := h.chatSend(ws, s, text, nil)
+		return err
+	}
+	if err := h.checkProfileBudget(ws.User.Sub, s.ProfileName); err != nil {
+		return err
+	}
+	return h.codeSend(ctx, ws, s, text)
 }
 
 func (h *Hub) apiApprove(w http.ResponseWriter, r *http.Request, ws *WebSession) {
@@ -849,6 +940,9 @@ func (h *Hub) resumeSession(ctx context.Context, ws *WebSession, s *Session) (id
 	}
 	if err := h.store.SetResumedBy(s.ID, id); err != nil {
 		h.log.Warn("set resumed_by", "err", err)
+	}
+	if p := h.store.SessionProject(s.ID); p != "" { // the continuation stays in its project
+		_ = h.store.SetSessionProject(id, p)
 	}
 	h.store.Audit(ws.User.Sub, "session_resume", s.ID+" -> "+id)
 	return id, "", nil

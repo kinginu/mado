@@ -23,7 +23,7 @@ export function loadMapLibre() {
   return libP;
 }
 
-const dark = () => !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+const dark = () => document.documentElement.getAttribute("data-theme") === "dark"; // theme_boot.js
 
 function cssVar(/** @type {string} */ name, /** @type {string} */ fallback) {
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -107,7 +107,7 @@ export function DayMap({ cfg, day, stays, selected, onSelect }) {
       map.addControl(new ml.NavigationControl({ showCompass: false }), "top-right");
       map.on("load", () => {
         if (gone) return;
-        const muted = cssVar("--muted", "#73706a"), accent = cssVar("--accent", "#c6613f");
+        const muted = cssVar("--muted", "#5c5c5c"), accent = cssVar("--accent", "#7649df");
         const line = (/** @type {any} */ p) => ({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: p } });
         const path = (day.path || []).map((/** @type {any} */ p) => [p[1], p[0]]);
         map.addSource("path", { type: "geojson", data: { type: "FeatureCollection", features: path.length > 1 ? [line(path)] : [] } });

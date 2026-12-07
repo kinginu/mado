@@ -142,9 +142,9 @@ func TestBrokenExample(t *testing.T) {
 		code string
 	}
 	wants := []want{
-		{1, "item-unknown"}, {1, "section-missing"}, {4, "property-unknown"}, {7, "heading-text"}, {7, "heading-style"},
+		{1, "item-unknown"}, {1, "section-missing"}, {4, "property-unknown"}, {7, "heading-text"},
 		{8, "style-attribute"}, {12, "link-free-url"}, {12, "link-item-unknown"}, {13, "link-section-unknown"}, {14, "figure-desc"},
-		{18, "unknown-element"}, {20, "section-id"}, {20, "heading-missing"}, {21, "heading-style"}, {25, "checkpoints-count"},
+		{18, "unknown-element"}, {20, "section-id"}, {20, "heading-missing"}, {25, "checkpoints-count"},
 		{23, "skeleton-order"}, {24, "heading-text"}, {25, "point-statement"}, {26, "point-statement"}, {28, "duplicate-id"},
 		{28, "role-unknown"}, {30, "figure-desc"}, {31, "widget-height"},
 	}
@@ -317,9 +317,8 @@ func TestCheckerRules(t *testing.T) {
 		{`<figure id="summary"><svg viewBox="0 0 1 1"><rect/></svg>` + fig, "duplicate-id", "", false},
 		{`<section id="p1" data-role="part" data-item="nope"><h3>部分</h3><p>a</p></section>`, "item-unknown", "", false},
 		{`<section id="p1" data-role="part" data-item="vm-pt"><h3>部分</h3><p>a</p></section>`, "", "", false},
-		{`<section id="p1" data-role="part"><h3>セットを選ぶ</h3><p>a</p></section>`, "heading-style", "<h3>", true},
-		{`<section id="p1" data-role="part"><h3>とても長い見出しをここに書いてしまった例</h3><p>a</p></section>`, "heading-style", "<h3>", true},
-		{`<dl><dt>選ぶには</dt><dd>a</dd></dl>`, "heading-style", "<dt>", true},
+		// a part's heading is the author's: no length or ending rule
+		{`<section id="p1" data-role="part"><h3>とても長い見出しをここに書いてしまった例を選ぶ</h3><p>a</p></section>`, "", "", false},
 		{`<p>a</p><p>` + strings.Repeat("x", 100) + `</p>`, "", "", false},
 	}
 	line := baseLine
@@ -384,8 +383,8 @@ func TestCheckerPageRules(t *testing.T) {
 		{"text outside", base + "tail", "", "text-outside-article", 23, false},
 		{"two articles", base + "<article></article>", "", "article", 1, false},
 		{"summary shape", replacePart(base, "<p>TLB は変換を保持するキャッシュである．</p>", "<p>a．</p><p>b．</p>"), "", "summary-shape", 6, false},
-		{"summary sentences", replacePart(base, "キャッシュである．", "キャッシュである．速い．小さい．"), "", "summary-sentences", 8, false},
-		{"checkpoints count", replacePart(base, "<li>三つ目の要点である．</li>", ""), "", "checkpoints-count", 12, false},
+		{"summary sentences", replacePart(base, "キャッシュである．", "キャッシュである．速い．小さい．"), "", "summary-sentences", 8, true},
+		{"checkpoints count", replacePart(base, "<li>三つ目の要点である．</li>", ""), "", "checkpoints-count", 12, true},
 		{"checkpoints shape", replacePart(base, "<ul><li>一つ目", "<p>前置き</p><ul><li>一つ目"), "", "checkpoints-shape", 10, false},
 		{"point topic", replacePart(base, "一つ目の要点である．", "TLB とページフォールトの違い．"), "", "point-statement", 12, true},
 		{"point count", replacePart(base, "一つ目の要点である．", "TLB が小さくて済む 3 つの理由がある．"), "", "point-statement", 12, true},
@@ -594,9 +593,9 @@ func TestPageTypeFilesValidate(t *testing.T) {
 	if _, err := loadPageTypes(fsys.FS()); err == nil {
 		t.Error("unknown key accepted")
 	}
-	fsys["pagetypes/bad.toml"] = "name = \"bad\"\ntitle = \"x\"\n[roles]\nlong = \"とても長い役割の見出しを書いてしまう\"\n[[skeleton]]\nrole = \"long\"\n"
+	fsys["pagetypes/bad.toml"] = "name = \"bad\"\ntitle = \"x\"\n[roles]\nblank = \" \"\n[[skeleton]]\nrole = \"blank\"\n"
 	if _, err := loadPageTypes(fsys.FS()); err == nil {
-		t.Error("a heading that breaks the heading rule was accepted")
+		t.Error("a role without a heading was accepted")
 	}
 	fsys["pagetypes/bad.toml"] = "name = \"bad\"\ntitle = \"x\"\n[[skeleton]]\nrole = \"summary\"\nrequired = true\n"
 	set, err := loadPageTypes(fsys.FS())
@@ -830,20 +829,7 @@ func TestTextDiff(t *testing.T) {
 	}
 }
 
-func TestHeadingAndPointHeuristics(t *testing.T) {
-	for _, h := range []string{"TLB ミス", "ウォークの方式", "一貫性の維持", "ソフトウェアによる方式", "PFN"} {
-		if w := headingWarning(h); w != "" {
-			t.Errorf("%s: %s", h, w)
-		}
-	}
-	for _, h := range []string{"一言で", "セットを選ぶ", "速いです", "なぜか？", "動かない", strings.Repeat("長", 17)} {
-		if headingWarning(h) == "" {
-			t.Errorf("%s passes", h)
-		}
-	}
-	if headingWarning(strings.Repeat("a", 32)) != "" || headingWarning(strings.Repeat("a", 33)) == "" {
-		t.Error("ASCII counts as half")
-	}
+func TestPointHeuristic(t *testing.T) {
 	for _, p := range []string{"TLB はデータキャッシュより小さくて済む．", "ミスなら再実行する．"} {
 		if w := pointWarning(p); w != "" {
 			t.Errorf("%s: %s", p, w)

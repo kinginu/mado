@@ -23,6 +23,8 @@ const (
 	ingestBackoffMin = 5 * time.Second
 	ingestBackoffMax = 5 * time.Minute
 	ingestStatusMax  = 5 * time.Minute // a status frame at least this often
+	// ingestStatusEvery bounds the progress frames during a scan.
+	ingestStatusEvery = 5 * time.Second
 )
 
 type ingestRunner struct {
@@ -33,6 +35,9 @@ type ingestRunner struct {
 	// hubReady: the hub of this connection asked for transcripts (an ingest_rescan
 	// after hello); an older hub never does, so nothing is sent to it.
 	hubReady atomic.Bool
+	// parts: this hub reassembles long lines sent in pieces.
+	parts        atomic.Bool
+	lastProgress atomic.Int64
 
 	mu    sync.Mutex
 	waits map[string]chan *proto.IngestAck
@@ -73,15 +78,23 @@ func underDir(p, root string) bool {
 
 func newIngestRunner(d *Daemon) *ingestRunner {
 	c := &d.cfg.Ingest
-	rate := int64(c.MaxKBPerSec) << 10
-	if c.MaxKBPerSec < 0 {
-		rate = 0
-	}
+	rate := int64(max(c.MaxKBPerSec, 0)) << 10
 	r := &ingestRunner{d: d, poll: c.PollEvery(), wake: make(chan struct{}, 1), waits: map[string]chan *proto.IngestAck{}}
 	r.sy = transcripts.New(transcripts.Options{Dirs: ingestDirs(d.cfg), Include: c.Include, Exclude: c.Exclude,
 		BackfillDays: c.BackfillDays, StatePath: c.StateFile, BatchBytes: c.BatchKB << 10, BytesPerSec: rate,
+		Auto: c.Pace != "fixed", LiveRecent: d.liveRecent, Parts: r.parts.Load, OnProgress: r.onProgress,
 		Defer: d.ingestDefer, Log: d.log})
 	return r
+}
+
+// onProgress sends a status at most every ingestStatusEvery while a scan ships.
+func (r *ingestRunner) onProgress() {
+	now := time.Now().UnixNano()
+	last := r.lastProgress.Load()
+	if now-last < int64(ingestStatusEvery) || !r.lastProgress.CompareAndSwap(last, now) {
+		return
+	}
+	r.sendStatus()
 }
 
 // ingestDefer holds back the conversation of a live mado session (the hub gets it as
@@ -129,7 +142,7 @@ func (r *ingestRunner) send(ctx context.Context, b *proto.IngestBatch) (*proto.I
 		delete(r.waits, b.ID)
 		r.mu.Unlock()
 	}()
-	if err := r.d.send(b); err != nil {
+	if err := r.d.sendBulk(b); err != nil {
 		return nil, err
 	}
 	t := time.NewTimer(ingestAckTimeout)
@@ -146,7 +159,7 @@ func (r *ingestRunner) send(ctx context.Context, b *proto.IngestBatch) (*proto.I
 
 func (r *ingestRunner) sendStatus() {
 	st := r.sy.Status()
-	_ = r.d.send(&st)
+	_ = r.d.sendBulk(&st)
 }
 
 func (r *ingestRunner) run(ctx context.Context) {
@@ -166,7 +179,22 @@ func (r *ingestRunner) run(ctx context.Context) {
 		if time.Now().Before(until) || !r.d.connected() || !r.hubReady.Load() {
 			continue
 		}
+		// A long scan reports its progress even while a batch waits for its ack.
+		sctx, stop := context.WithCancel(ctx)
+		go func() {
+			tk := time.NewTicker(3 * ingestStatusEvery)
+			defer tk.Stop()
+			for {
+				select {
+				case <-sctx.Done():
+					return
+				case <-tk.C:
+					r.onProgress()
+				}
+			}
+		}()
 		err := r.sy.Scan(ctx, r.send)
+		stop()
 		var se *transcripts.SendError
 		switch {
 		case errors.As(err, &se):
@@ -183,7 +211,7 @@ func (r *ingestRunner) run(ctx context.Context) {
 		changed := st.Shipped != last.Shipped || st.Pending != last.Pending || st.Files != last.Files || st.Deferred != last.Deferred ||
 			len(st.Errors) != len(last.Errors) || st.Backoff != last.Backoff
 		if changed || time.Since(lastStatus) >= ingestStatusMax {
-			_ = r.d.send(&st)
+			_ = r.d.sendBulk(&st)
 			last, lastStatus = st, time.Now()
 		}
 	}

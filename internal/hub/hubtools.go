@@ -11,10 +11,9 @@ import (
 	"time"
 
 	"github.com/kinginu/mado/internal/chat"
-	"github.com/kinginu/mado/internal/inbox"
 	"github.com/kinginu/mado/internal/messages"
 	"github.com/kinginu/mado/internal/proto"
-	"github.com/kinginu/mado/internal/records"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
@@ -77,9 +76,9 @@ type toolProvider struct {
 func toolProviders() []toolProvider {
 	return []toolProvider{
 		{name: "web", kinds: []string{tkChat, tkClaudeChat, tkCode},
-			classes: map[string]timeoutClass{tools.WebSearch: classFast, tools.FetchURL: classNormal, tools.GenerateImage: classSlow},
+			classes: map[string]timeoutClass{toolname.WebSearch: classFast, toolname.FetchURL: classNormal, toolname.GenerateImage: classSlow},
 			// fetch_url asks in a code session, like WebFetch (DESIGN §17.12).
-			ask: func(c toolCtx, n string) bool { return c.Kind == tkCode && n == tools.FetchURL },
+			ask: func(c toolCtx, n string) bool { return c.Kind == tkCode && n == toolname.FetchURL },
 			offer: func(h *Hub, c toolCtx) chat.ToolSet {
 				if h.tools == nil {
 					return nil
@@ -88,28 +87,26 @@ func toolProviders() []toolProvider {
 					return h.tools
 				}
 				// generate_image stores a file and shows it inline: the runner's job only.
-				return filteredSet{h.tools, []string{tools.WebSearch, tools.FetchURL}}
+				return filteredSet{h.tools, []string{toolname.WebSearch, toolname.FetchURL}}
 			}},
 		{name: "concierge", kinds: []string{tkConcierge}, class: classSlow,
 			offer: func(h *Hub, c toolCtx) chat.ToolSet {
 				return conciergeTools{h: h, sessionID: c.S.ID, owner: c.S.OwnerSub}
 			}},
-		{name: "inbox", kinds: []string{tkChat, tkConcierge, tkClaudeChat}, knowledge: true,
+		// The hub tools (DESIGN §35.1); the concierge gets search and read only.
+		{name: "hub", kinds: []string{tkChat, tkConcierge, tkClaudeChat, tkCode}, knowledge: true, class: classNormal,
+			classes: map[string]timeoutClass{toolname.RecordWrite: classFast, toolname.RecordQuery: classFast, toolname.Guide: classFast},
 			offer: func(h *Hub, c toolCtx) chat.ToolSet {
-				if c.Scope.Mode == ScopeRestricted { // its items have no scope of their own
-					return nil
+				ts := h.generalTools(c)
+				if ts != nil && c.Kind == tkConcierge {
+					return filteredSet{ts, []string{toolname.Read, toolname.Search}}
 				}
-				return h.inboxTools(c.S.OwnerSub)
+				return ts
 			}},
-		{name: "records", kinds: []string{tkChat, tkClaudeChat, tkCode}, knowledge: true,
-			classes: map[string]timeoutClass{records.ToolPropose: classNormal},
-			offer:   func(h *Hub, c toolCtx) chat.ToolSet { return h.recordToolSet(c) }}, // access labels: kb_tools_records.go
 		{name: "demo", kinds: []string{tkChat, tkClaudeChat}, class: classNormal,
 			offer: func(h *Hub, c toolCtx) chat.ToolSet { return h.demoTools(c.S) }},
 		{name: "vault", kinds: []string{tkChat}, class: classNormal, // hidden until a browser exists (DESIGN §32.6)
 			offer: func(h *Hub, c toolCtx) chat.ToolSet { return h.vaultTools(c.S) }},
-		{name: "knowledge", kinds: []string{tkChat, tkClaudeChat, tkCode}, knowledge: true, class: classNormal,
-			offer: func(h *Hub, c toolCtx) chat.ToolSet { return h.knowledgeTools(c) }},
 		{name: "digest", kinds: []string{tkJob},
 			offer: func(h *Hub, c toolCtx) chat.ToolSet {
 				if d := h.jobs.get(c.S.ID); d != nil && d.tools != nil {
@@ -217,7 +214,7 @@ func (o *offeredTools) Names() []string {
 func (o *offeredTools) has(name string) bool { _, ok := o.set[name]; return ok }
 
 // MaxToolRounds is the highest limit a member set asks for (DESIGN §31.7).
-func (o *offeredTools) MaxToolRounds() int { return toolSets(o.sets).MaxToolRounds() }
+func (o *offeredTools) MaxToolRounds() int { return maxToolRounds(o.sets) }
 
 // Run runs a call in its set within the tool's timeout class.
 func (o *offeredTools) Run(ctx context.Context, name string, input json.RawMessage) (tools.Result, error) {
@@ -270,6 +267,38 @@ func (f filteredSet) Run(ctx context.Context, name string, input json.RawMessage
 	return f.inner.Run(ctx, name, input)
 }
 
+// aliasSet maps a call of an old tool name to its replacement (tool_alias.go) before
+// the gate, so a light chat whose history shows the old names keeps working.
+type aliasSet struct {
+	h       *Hub
+	c       toolCtx
+	offered *offeredTools
+	inner   chat.ToolSet
+}
+
+func (a aliasSet) Defs() []messages.Tool { return a.inner.Defs() }
+
+func (a aliasSet) MaxToolRounds() int {
+	if rl, ok := a.inner.(chat.RoundLimiter); ok {
+		return rl.MaxToolRounds()
+	}
+	return 0
+}
+
+func (a aliasSet) Run(ctx context.Context, name string, input json.RawMessage) (tools.Result, error) {
+	if !a.offered.has(name) {
+		if n, in, ok, err := a.h.aliasCall(a.c, name, input); ok {
+			if err != nil {
+				return tools.Result{}, tools.Error(err.Error())
+			}
+			if a.offered.has(n) {
+				name, input = n, in
+			}
+		}
+	}
+	return a.inner.Run(ctx, name, input)
+}
+
 // --- frames for Claude Code sessions
 
 // startToolDefs are the hub tools of a session's start_session: the definitions
@@ -279,7 +308,7 @@ func (h *Hub) startToolDefs(s *Session) (defs []proto.ToolDef, names []string) {
 	c := h.sessionToolCtx(s)
 	o := h.toolsFor(c)
 	defs = o.ToolDefs()
-	legacy := map[string][]string{tkCode: {tools.WebSearch, tools.FetchURL}, tkJob: {inbox.ToolProposeTask}}[c.Kind]
+	legacy := map[string][]string{tkCode: {toolname.WebSearch, toolname.FetchURL}, tkJob: {toolname.ProposeTask}}[c.Kind]
 	for _, n := range legacy {
 		if o.has(n) {
 			names = append(names, n)
@@ -332,7 +361,19 @@ func (h *Hub) relayToolCall(ctx context.Context, wc *workerConn, m *proto.ToolCa
 		h.onJobToolCall(ctx, wc, m)
 		return
 	default:
-		o := h.toolsFor(h.sessionToolCtx(s))
+		tc := h.sessionToolCtx(s)
+		o := h.toolsFor(tc)
+		if !o.has(m.Name) { // a session holding the list from before the consolidation
+			if n, args, ok, err := h.aliasCall(tc, m.Name, m.Args); ok {
+				if err != nil {
+					res.Content, res.IsError = "Error: "+m.Name+": "+err.Error(), true
+					break
+				}
+				if o.has(n) {
+					m = &proto.ToolCall{SessionID: m.SessionID, CallID: m.CallID, Name: n, Args: args}
+				}
+			}
+		}
 		if !o.has(m.Name) {
 			res.Content, res.IsError = "mado: the tool "+m.Name+" is not offered to this session", true
 			break

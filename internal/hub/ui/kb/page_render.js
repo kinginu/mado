@@ -4,6 +4,7 @@
 // recreated as Preact nodes, so a checker bug cannot become script in the app's origin.
 import { h } from "../lib.js";
 import { highlight } from "./page_code.js";
+import { t } from "../i18n.js";
 
 /** Elements of the vocabulary and the attributes copied (data-* handled by the walker). */
 export const ELEMENTS = /** @type {Record<string, string[]>} */ ({
@@ -263,7 +264,7 @@ export function renderBody(article, ctx) {
     else if (img) { kind = "pg-imgfig"; ch.push(h("div", { class: "pg-figbox" }, image(img))); }
     if (cap) { const bp = blockProps(cap); ch.push(h("figcaption", bp.props, [...kids(cap, false), bp.extra])); }
     if (desc) {
-      ch.push(h("details", { class: "pg-desc" }, h("summary", null, (tpl ? "対話図" : "図") + "の説明（テキスト）"),
+      ch.push(h("details", { class: "pg-desc" }, h("summary", null, tpl ? t("kb.fig.widget_desc") : t("kb.fig.desc")),
         h("p", { id: descID }, kids(desc, false))));
     }
     const fid = f.getAttribute("id");
@@ -298,7 +299,12 @@ export function renderBody(article, ctx) {
           if (c.nodeType === 3) { if ((c.nodeValue || "").trim()) ch.push(normText(c.nodeValue || "").text); continue; }
           if (c.nodeType !== 1) continue;
           const ce = /** @type {Element} */ (c);
-          if (first && /^h[23]$/.test(ce.localName)) { ch.push(ctx.heading(e, ce.localName, kids(ce, false))); first = false; continue; }
+          if (first && /^h[23]$/.test(ce.localName)) {
+            ch.push(ctx.heading(e, ce.localName, kids(ce, false)));
+            if (ctx.underHeading) { const u = ctx.underHeading(e); if (u) ch.push(u); }
+            first = false;
+            continue;
+          }
           first = false;
           const r = el(ce, false);
           if (r != null) ch.push(r);

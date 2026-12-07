@@ -63,14 +63,15 @@ func ExpandPath(p, cwd, home string) (string, error) {
 	return filepath.Clean(p), nil
 }
 
-// ResolveReadable expands p and checks it against the allowed directories (roots, cwd,
+// resolveAllowed expands p and checks it against the allowed directories (roots, cwd,
 // home): lexically first, so a path outside them is refused before anything is looked
 // up, then again after EvalSymlinks, so no symlink leads out. It returns the resolved
-// path and its FileInfo, a regular file not inside a .git/objects directory.
-func ResolveReadable(p, cwd, home string, roots []string) (string, os.FileInfo, error) {
+// path, not inside a .git/objects directory, the allowed directories resolved, and its
+// FileInfo.
+func resolveAllowed(p, cwd, home string, roots []string) (string, []string, os.FileInfo, error) {
 	full, err := ExpandPath(p, cwd, home)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	var dirs []string
 	for _, r := range roots {
@@ -88,33 +89,43 @@ func ResolveReadable(p, cwd, home string, roots []string) (string, os.FileInfo, 
 			real = append(real, r)
 		}
 	}
-	allowed := func(p string, ds []string) bool {
-		for _, d := range ds {
-			if insideDir(p, d) {
-				return true
-			}
-		}
-		return false
-	}
-	if !allowed(full, dirs) && !allowed(full, real) {
-		return "", nil, readErr(proto.FSCodeForbidden, "outside the allowed directories")
+	if !insideAny(full, dirs) && !insideAny(full, real) {
+		return "", nil, nil, readErr(proto.FSCodeForbidden, "outside the allowed directories")
 	}
 	resolved, err := filepath.EvalSymlinks(full)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return "", nil, readErr(proto.FSCodeNotFound, "no such file")
+			return "", nil, nil, readErr(proto.FSCodeNotFound, "no such file")
 		}
-		return "", nil, readErr(proto.FSCodeForbidden, "cannot read the file")
+		return "", nil, nil, readErr(proto.FSCodeForbidden, "cannot read the file")
 	}
-	if !allowed(resolved, real) {
-		return "", nil, readErr(proto.FSCodeForbidden, "outside the allowed directories")
+	if !insideAny(resolved, real) {
+		return "", nil, nil, readErr(proto.FSCodeForbidden, "outside the allowed directories")
 	}
 	if strings.Contains(resolved+"/", "/.git/objects/") {
-		return "", nil, readErr(proto.FSCodeForbidden, "inside .git/objects")
+		return "", nil, nil, readErr(proto.FSCodeForbidden, "inside .git/objects")
 	}
 	fi, err := os.Stat(resolved)
 	if err != nil {
-		return "", nil, readErr(proto.FSCodeNotFound, "no such file")
+		return "", nil, nil, readErr(proto.FSCodeNotFound, "no such file")
+	}
+	return resolved, real, fi, nil
+}
+
+func insideAny(p string, ds []string) bool {
+	for _, d := range ds {
+		if insideDir(p, d) {
+			return true
+		}
+	}
+	return false
+}
+
+// ResolveReadable is resolveAllowed for a regular file.
+func ResolveReadable(p, cwd, home string, roots []string) (string, os.FileInfo, error) {
+	resolved, _, fi, err := resolveAllowed(p, cwd, home, roots)
+	if err != nil {
+		return "", nil, err
 	}
 	if fi.IsDir() {
 		return "", nil, readErr(proto.FSCodeNotFile, "a directory, not a file")
@@ -154,6 +165,16 @@ func ReadFile(m *proto.FSRead, home string, roots []string) (*proto.FSFile, erro
 		return nil, readErr(proto.FSCodeForbidden, "cannot read the file")
 	}
 	defer f.Close()
+	if m.Download && m.Chunk > 0 { // one piece; Size is the whole file's (DESIGN §40.2)
+		if _, err := f.Seek(m.Offset, io.SeekStart); err != nil || m.Offset < 0 {
+			return nil, readErr(proto.FSCodeForbidden, "cannot read the file")
+		}
+		b, err := io.ReadAll(io.LimitReader(f, min(m.Chunk, proto.FSChunk)))
+		if err != nil {
+			return nil, readErr(proto.FSCodeForbidden, "cannot read the file")
+		}
+		return &proto.FSFile{Path: resolved, Size: fi.Size(), Modified: fi.ModTime().UTC().Format(time.RFC3339Nano), Bytes: b}, nil
+	}
 	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
 		return nil, readErr(proto.FSCodeForbidden, "cannot read the file")

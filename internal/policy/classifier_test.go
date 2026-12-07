@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -136,7 +137,14 @@ func TestClassifierFailuresAsk(t *testing.T) {
 	}
 	for _, c := range cases {
 		f := newFakeUpstream(t, c.replies...)
-		res := f.classifier().Decide(context.Background(), "s1", sampleInput)
+		cl := f.classifier()
+		switch { // only a hang should time out, even under load
+		case !slices.Contains(c.replies, "hang"):
+			cl.Timeout = 10 * time.Second
+		case slices.ContainsFunc(c.replies, func(r string) bool { return r != "hang" }):
+			cl.Timeout = time.Second
+		}
+		res := cl.Decide(context.Background(), "s1", sampleInput)
 		want := Ask
 		if c.name == "retry succeeds" {
 			want = Allow

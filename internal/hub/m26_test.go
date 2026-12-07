@@ -3,13 +3,16 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/records"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // M26a: records (DESIGN §29).
@@ -47,9 +50,9 @@ func TestRecordsChatToolRoundTrip(t *testing.T) {
 		t.Fatalf("set timezone %d", st)
 	}
 	x.script(
-		toolStream("m1", "t1", "record_add", map[string]any{"type": "weight", "data": map[string]any{"kg": "72.4"}}),
-		toolStream("m2", "t2", "record_add", map[string]any{"type": "weight", "data": map[string]any{"kg": 72.4}, "ts": "2026-11-22 07:30"}),
-		toolStream("m3", "t3", "record_query", map[string]any{"type": "weight", "from": "2026-11-22", "to": "2026-11-22"}),
+		toolStream("m1", "t1", toolname.RecordAdd, map[string]any{"type": "weight", "data": map[string]any{"kg": "72.4"}}),
+		toolStream("m2", "t2", toolname.RecordAdd, map[string]any{"type": "weight", "data": map[string]any{"kg": 72.4}, "ts": "2026-11-22 07:30"}),
+		toolStream("m3", "t3", toolname.RecordQuery, map[string]any{"type": "weight", "from": "2026-11-22", "to": "2026-11-22"}),
 		chatStream("m4", "Recorded 72.4 kg."))
 	if err := x.h.kb.store.SetTypeLabel(context.Background(), "local", "weight", "normal"); err != nil { // default ask
 		t.Fatal(err)
@@ -64,7 +67,7 @@ func TestRecordsChatToolRoundTrip(t *testing.T) {
 	for _, tl := range x.llm.req(0)["tools"].([]any) {
 		names = append(names, tl.(map[string]any)["name"].(string))
 	}
-	if slices.ContainsFunc(records.ChatToolNames, func(n string) bool { return !slices.Contains(names, n) }) {
+	if !slices.Contains(names, toolname.RecordWrite) || !slices.Contains(names, toolname.RecordQuery) {
 		t.Errorf("tools offered %v", names)
 	}
 	if u := lastUserText(x.llm.req(1)); !strings.Contains(u, `weight.kg: expected a number, got the string \"72.4\"`) {
@@ -92,10 +95,10 @@ func TestRecordTypeProposalFlow(t *testing.T) {
 		map[string]any{"key": "diastolic", "type": "integer", "required": true}},
 		"summary": "{systolic}/{diastolic} mmHg"}
 	x.script(
-		toolStream("m1", "t1", "propose_record_type", map[string]any{"definition": def}),
+		toolStream("m1", "t1", toolname.ProposeRecordType, map[string]any{"definition": def}),
 		chatStream("m2", "I proposed a type."),
 		// The turn on the approval note records the value.
-		toolStream("m3", "t3", "record_add", map[string]any{"type": "bp", "data": map[string]any{"systolic": 121, "diastolic": 79}}),
+		toolStream("m3", "t3", toolname.RecordAdd, map[string]any{"type": "bp", "data": map[string]any{"systolic": 121, "diastolic": 79}}),
 		chatStream("m4", "Recorded."))
 	sid := x.newChat(t, "glm-5.3", "")
 	x.do(t, "POST", "/api/sessions/"+sid+"/send", map[string]any{"text": "track my blood pressure: 121/79"}, nil)
@@ -148,7 +151,7 @@ func TestRecordTypeProposalFlow(t *testing.T) {
 	}
 	x.waitRequests(t, 4)
 	x.h.runner.Wait(sid)
-	if u := lastUserText(x.llm.req(2)); !strings.Contains(u, "The user approved record type bp (Blood pressure); it is active now.") {
+	if u := lastUserText(x.llm.req(2)); !strings.Contains(u, fmt.Sprintf(prompts.RecordTypeApproved, "bp", "Blood pressure")) {
 		t.Errorf("approval note %s", u)
 	}
 	var types struct {
@@ -178,7 +181,7 @@ func TestRecordTypeProposalFlow(t *testing.T) {
 		t.Errorf("audit %v", auditActions(audit))
 	}
 	// A rejection stores its note without a turn.
-	x.script(toolStream("m5", "t5", "propose_record_type", map[string]any{"definition": map[string]any{"name": "mood", "title": "Mood",
+	x.script(toolStream("m5", "t5", toolname.ProposeRecordType, map[string]any{"definition": map[string]any{"name": "mood", "title": "Mood",
 		"fields": []any{map[string]any{"key": "score", "type": "integer"}}}}), chatStream("m6", "Proposed."))
 	x.do(t, "POST", "/api/sessions/"+sid+"/send", map[string]any{"text": "and my mood"}, nil)
 	x.h.runner.Wait(sid)
@@ -191,7 +194,7 @@ func TestRecordTypeProposalFlow(t *testing.T) {
 		t.Fatalf("reject %d %+v", st, p)
 	}
 	evs, _ := chatHost{x.h}.Events(sid)
-	if last := string(evs[len(evs)-1].Raw); !strings.Contains(last, `"mado_note":"record_type"`) || !strings.Contains(last, "rejected the record type proposal mood") {
+	if last := string(evs[len(evs)-1].Raw); !strings.Contains(last, `"mado_note":"record_type"`) || !strings.Contains(last, fmt.Sprintf(prompts.RecordTypeRejected, "mood")) {
 		t.Errorf("rejection note %s", last)
 	}
 	if x.llm.count() != 6 {
@@ -397,11 +400,13 @@ func TestRecordsDisabled(t *testing.T) {
 			t.Errorf("%s: %d", p, st)
 		}
 	}
+	// The definitions stay the same bytes; a record call says the store is off.
 	sid := x.newChat(t, "glm-5.3", "")
-	var detail struct{ Tools []string }
-	x.getJSON(t, "/api/sessions/"+sid, &detail)
-	if strings.Contains(strings.Join(detail.Tools, ","), "record_") {
-		t.Errorf("records tools while disabled: %v", detail.Tools)
+	s, _ := x.store.Session(sid)
+	ts := &hubTools{h: x.h, c: x.h.sessionToolCtx(s)}
+	if _, err := ts.Run(context.Background(), toolname.RecordWrite, json.RawMessage(`{"op":"add","type":"weight","data":{"kg":1}}`)); err == nil ||
+		!strings.Contains(err.Error(), "not available") {
+		t.Errorf("record_write while records are off: %v", err)
 	}
 }
 

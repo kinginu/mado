@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // M31 (DESIGN §35): hub tool definitions from the hub, the old-hub fallback, and the
@@ -33,7 +34,7 @@ func TestBuildSpawnHubToolDefs(t *testing.T) {
 	p := SpawnParams{ClaudeBin: "/c", ShimBin: "/oc", SocketPath: "/run/x.sock", ClaudeConfigBase: t.TempDir()}
 	f := startFrame(root, proto.Profile{Name: "subscription", Kind: proto.KindSubscription})
 	f.Tools = []string{"web_search"} // what an old worker would read; ignored here
-	f.ToolDefs = []proto.ToolDef{hubDef("web_search", false), hubDef("fetch_url", true), hubDef("record_query", false)}
+	f.ToolDefs = []proto.ToolDef{hubDef(toolname.WebSearch, false), hubDef(toolname.FetchURL, true), hubDef(toolname.RecordQuery, false)}
 	sp, err := BuildSpawn(f, []string{root}, p)
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +99,7 @@ func TestBuildSpawnOldHubNames(t *testing.T) {
 
 func chatFrame(prof proto.Profile) *proto.StartSession {
 	return &proto.StartSession{SessionID: proto.NewID(), Profile: prof, PermissionMode: "default", MainModel: "sonnet",
-		ToolDefs: []proto.ToolDef{hubDef("record_add", false), hubDef("web_search", false)},
+		ToolDefs: []proto.ToolDef{hubDef(toolname.RecordAdd, false), hubDef(toolname.WebSearch, false)},
 		Chat:     &proto.ChatSpec{UserKey: "0123456789abcdef", System: "You are mado, in a chat."}}
 }
 

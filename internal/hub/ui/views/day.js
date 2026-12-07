@@ -192,6 +192,8 @@ export function DayView({ app, date }) {
                   <span class="rec-sum">${v.summary}</span></span>`}
               ${cont && html`<span class="rec-by muted" title=${"began on " + fmtDay(v.date)}>cont.</span>`}
               ${v.editor_kind === "assistant" && html`<span class="rec-by muted" title="written by the assistant">AI</span>`}
+              ${v.type === "chat_digest" && Array.isArray(v.data.verified) && v.data.verified.length > 0 && html`<span class="rec-by rec-verified"
+                title=${v.data.verified.map((/** @type {any} */ e) => `${e.statement} (${e.evidence})`).join("\n")}>✓ ${v.data.verified.length} verified</span>`}
             </button>
             ${v.type === "stay" && !v.data.place && typeof v.data.lat === "number" && (isOpen || sel === v.id) && html`<${NamePlace} key=${"np" + v.id} v=${v} onDone=${load} />`}
             ${isOpen && html`<${RecordEditor} t=${t} v=${v} tz=${tz} onClose=${() => setOpen(0)}

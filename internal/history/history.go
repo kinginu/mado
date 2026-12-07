@@ -90,6 +90,11 @@ func OversizeLine(n int64) []byte {
 // replaced by OversizeLine. A last line without a newline is not returned: the file is
 // probably being written. It returns the offset just past the last complete line.
 func ReadTail(path string, offset int64, maxLine, batchBytes int, emit func([]Line, int64) error) (int64, error) {
+	return ReadTailFunc(path, offset, maxLine, func() int { return batchBytes }, emit)
+}
+
+// ReadTailFunc is ReadTail with a batch size asked again before each batch (adaptive pacing).
+func ReadTailFunc(path string, offset int64, maxLine int, batchBytes func() int, emit func([]Line, int64) error) (int64, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return offset, err
@@ -133,7 +138,7 @@ func ReadTail(path string, offset int64, maxLine, batchBytes int, emit func([]Li
 		if len(strings.TrimSpace(string(line))) == 0 {
 			continue
 		}
-		if size > 0 && size+len(line) > batchBytes {
+		if size > 0 && size+len(line) > batchBytes() {
 			if err := flush(start); err != nil {
 				return start, err
 			}
@@ -184,6 +189,7 @@ type entry struct {
 	Type        string `json:"type"`
 	CWD         string `json:"cwd"`
 	CustomTitle string `json:"customTitle"`
+	AITitle     string `json:"aiTitle"`
 	IsMeta      bool   `json:"isMeta"`
 	Message     *struct {
 		Content json.RawMessage `json:"content"`
@@ -204,6 +210,10 @@ func (m *Meta) Scan(lines []Line) {
 		case "custom-title":
 			if t := cleanTitle(e.CustomTitle); t != "" {
 				m.Title, m.TitleCustom = t, true
+			}
+		case "ai-title":
+			if t := cleanTitle(e.AITitle); t != "" && !m.TitleCustom {
+				m.Title = t
 			}
 		case "user":
 			if m.Title == "" && !e.IsMeta && e.Message != nil {

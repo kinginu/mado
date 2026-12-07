@@ -2,7 +2,6 @@ package hub
 
 import (
 	"context"
-	"strconv"
 
 	"github.com/kinginu/mado/internal/kb"
 )
@@ -65,14 +64,7 @@ func (t *kbToolSet) hideUnseen(stored string) kbKnownFilter {
 			if !ok || hadRecords[ref] {
 				continue
 			}
-			typ := ""
-			if id, err := strconv.ParseInt(ref, 10, 64); err == nil && t.h.records != nil {
-				if r, err := t.h.records.Get(t.user(), id); err == nil {
-					typ = r.Type
-				}
-			} else if m := recordTypeRefRe.FindStringSubmatch(ref); m != nil {
-				typ = m[1]
-			}
+			typ := t.h.recordRefType(t.user(), ref)
 			if d, err := v.RecordType(ctx, typ); err != nil || d.Verdict == kb.Deny {
 				k.Records[ref] = false
 			}

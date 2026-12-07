@@ -11,15 +11,15 @@ import (
 	"github.com/kinginu/mado/internal/approval"
 	"github.com/kinginu/mado/internal/chat"
 	"github.com/kinginu/mado/internal/messages"
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/records"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
 // The tools that ask for approval through the general mechanism (DESIGN §31): the
-// demonstration tool behind [chat.tools.demo_approval], and propose_record_type.
-
-const toolDemoApproval = "demo_approval"
+// demonstration tool behind [chat.tools.demo_approval], and record type proposals.
 
 // demoTools offers demo_approval: it writes one line of text into the demo_lines
 // table, after the owner approves.
@@ -36,16 +36,15 @@ func (h *Hub) demoTools(s *Session) chat.ToolSet {
 }
 
 func (d demoTools) Defs() []messages.Tool {
-	return []messages.Tool{{Name: toolDemoApproval,
-		Description: "Demonstration of mado's approval card: writes one line of text into a scratch table, " +
-			"but only after the user approves it on a card. Use it when the user asks to try the approval card.",
+	return []messages.Tool{{Name: toolname.DemoApproval,
+		Description: prompts.DemoApproval,
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string","description":"the line to write, at most 200 characters"}},"required":["text"],"additionalProperties":false}`)}}
 }
 
 func (d demoTools) MaxToolRounds() int { return d.h.cfg.Chat.Tools.DemoApproval.MaxToolRounds }
 
 func (d demoTools) Run(_ context.Context, name string, input json.RawMessage) (tools.Result, error) {
-	if name != toolDemoApproval {
+	if name != toolname.DemoApproval {
 		return tools.Result{}, tools.Error("unknown tool " + name)
 	}
 	var in struct {
@@ -112,8 +111,6 @@ func (s *Store) demoLines(sessionID string) []string {
 
 // --- propose_record_type on the general mechanism (DESIGN §29.5, §31.6)
 
-const recordTypeTool = records.ToolPropose
-
 // recordTypeRequest is a stored proposal's request: once only, no expiry, inline so
 // the decision route can answer with the saved type (DESIGN §31.6).
 func recordTypeRequest(p *records.Proposal) *approval.Request {
@@ -146,14 +143,14 @@ func (r recordTypeHandler) Resume(_ context.Context, c approval.Call) (approval.
 	if p.State == records.ProposalApproved {
 		h.store.Audit(c.Owner, "record_type_approve", p.Name)
 		return approval.Outcome{Text: "record type " + p.Name + " is active",
-			Note: "The user approved record type " + p.Name + " (" + p.Type.Title + "); it is active now."}, nil
+			Note: fmt.Sprintf(prompts.RecordTypeApproved, p.Name, p.Type.Title)}, nil
 	}
 	if errors.Is(err, records.ErrDecided) {
-		return approval.Outcome{Quiet: true, Note: "The record type proposal " + p.Name + " was already decided."}, err
+		return approval.Outcome{Quiet: true, Note: fmt.Sprintf(prompts.RecordTypeDecided, p.Name)}, err
 	}
 	// Approved, but the definition no longer validates: the proposal is rejected.
 	h.store.Audit(c.Owner, "record_type_reject", p.Name)
-	return approval.Outcome{Quiet: true, Note: "The user approved record type " + p.Name + ", but it could not be saved: " + p.Error},
+	return approval.Outcome{Quiet: true, Note: fmt.Sprintf(prompts.RecordTypeInvalid, p.Name, p.Error)},
 		fmt.Errorf("%w: %s", errProposalInvalid, p.Error)
 }
 
@@ -164,17 +161,18 @@ func (r recordTypeHandler) Closed(c approval.Call, state, _ string) approval.Out
 	}
 	p, err := h.records.DecideProposal(c.Owner, c.Ref, false)
 	if p == nil || err != nil {
-		return approval.Outcome{Quiet: true, Note: "The record type proposal was already decided."}
+		return approval.Outcome{Quiet: true, Note: prompts.RecordTypeDecidedUnnamed}
 	}
 	h.publishProposal(p)
 	h.store.Audit(c.Owner, "record_type_reject", p.Name)
-	return approval.Outcome{Quiet: true, Note: "The user rejected the record type proposal " + p.Name + ". It was not created."}
+	return approval.Outcome{Quiet: true, Note: fmt.Sprintf(prompts.RecordTypeRejected, p.Name)}
 }
 
 // adoptProposals gives proposals still waiting from before M28 their request row.
 func (h *Hub) adoptProposals() {
 	rows, err := h.store.db.Query(`SELECT p.user_id, p.id FROM record_type_proposals p WHERE p.state=?
-		AND NOT EXISTS (SELECT 1 FROM tool_approvals a WHERE a.tool=? AND a.ref=p.id)`, records.ProposalProposed, recordTypeTool)
+		AND NOT EXISTS (SELECT 1 FROM tool_approvals a WHERE a.tool IN (?,?) AND a.ref=p.id)`, records.ProposalProposed,
+		toolname.ProposeRecordType, toolname.Propose)
 	if err != nil {
 		return
 	}
@@ -195,7 +193,7 @@ func (h *Hub) adoptProposals() {
 		}
 		req := recordTypeRequest(p)
 		_ = req.Normalize()
-		a := &toolApproval{ID: proto.NewID(), SessionID: p.SessionID, Owner: x.user, Tool: recordTypeTool, Ref: p.ID, ReplaceKey: p.Name,
+		a := &toolApproval{ID: proto.NewID(), SessionID: p.SessionID, Owner: x.user, Tool: toolname.ProposeRecordType, Ref: p.ID, ReplaceKey: p.Name,
 			Doc: approvalDoc{Title: req.Title, Detail: req.Detail, Risk: req.Risk, Scopes: req.AllowedScopes(), TimedForS: int64(req.TimedFor.Seconds()),
 				TimeoutMS: req.Timeout.Milliseconds(), Inline: true, NoteKind: req.NoteKind},
 			State: apPending, CreatedAt: p.CreatedAt}

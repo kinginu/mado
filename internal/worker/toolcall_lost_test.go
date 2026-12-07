@@ -16,6 +16,7 @@ import (
 
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/shim"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // fakeHub accepts worker connections and hands each one to the test.
@@ -134,9 +135,9 @@ func TestToolCallFailsWhenHubConnectionDrops(t *testing.T) {
 		}
 	}
 
-	sh.Write(proto.Local{T: proto.LToolCall, CallID: "c1", ToolName: "record_add", Input: []byte(`{}`)})
+	sh.Write(proto.Local{T: proto.LToolCall, CallID: "c1", ToolName: toolname.RecordAdd, Input: []byte(`{}`)})
 	hub.toolCall(t, "c1")
-	sh.Write(proto.Local{T: proto.LToolCall, CallID: "c2", ToolName: "web_search", Input: []byte(`{}`)})
+	sh.Write(proto.Local{T: proto.LToolCall, CallID: "c2", ToolName: toolname.WebSearch, Input: []byte(`{}`)})
 	hub.toolCall(t, "c2")
 	b, _ := proto.Encode(&proto.ToolResult{SessionID: sid, CallID: "c2", Content: "ok"})
 	if err := hub.c.Write(ctx, websocket.MessageText, b); err != nil {
@@ -166,7 +167,7 @@ func TestToolCallFailsWhenHubConnectionDrops(t *testing.T) {
 	if m := result("late c1"); m.Text != "late" {
 		t.Fatalf("late %+v", m)
 	}
-	sh.Write(proto.Local{T: proto.LToolCall, CallID: "c3", ToolName: "web_search", Input: []byte(`{}`)})
+	sh.Write(proto.Local{T: proto.LToolCall, CallID: "c3", ToolName: toolname.WebSearch, Input: []byte(`{}`)})
 	hub.toolCall(t, "c3")
 	d.callsMu.Lock()
 	n := len(d.calls)

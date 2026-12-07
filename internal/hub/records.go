@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strconv"
 
-	"github.com/kinginu/mado/internal/chat"
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/records"
 	"github.com/kinginu/mado/internal/render"
@@ -23,7 +25,19 @@ func (h *Hub) setupRecords() error {
 	if !*c.Enabled {
 		return nil
 	}
-	h.records = &records.Store{DB: h.store.db}
+	h.records = &records.Store{DB: h.store.db, CheckProject: h.checkRecordProject}
+	return nil
+}
+
+// checkRecordProject accepts only the id of one of the user's project pages.
+func (h *Hub) checkRecordProject(user, id string) error {
+	if h.kb == nil {
+		return records.Error("projects need the knowledge base")
+	}
+	p, err := h.kb.store.Page(context.Background(), user, id)
+	if err != nil || p.Type != PageTypeProject {
+		return records.Error("project " + strconv.Quote(id) + ": no project page with that id")
+	}
 	return nil
 }
 
@@ -39,12 +53,12 @@ func (h *Hub) userTZ(sub string) string {
 
 // recordTools are the records tools of a chat turn; nil when records are off and for
 // the concierge, whose job is starting sessions.
-func (h *Hub) recordTools(s *Session) chat.ToolSet {
+func (h *Hub) recordTools(s *Session) *records.ChatTools {
 	if h.records == nil || s.Concierge {
 		return nil
 	}
 	sid, owner := s.ID, s.OwnerSub
-	return records.ChatTools{Store: h.records, Owner: owner, SessionID: sid, TZ: h.userTZ(owner),
+	return &records.ChatTools{Store: h.records, Owner: owner, SessionID: sid, TZ: h.userTZ(owner), Project: h.store.SessionProject(sid),
 		Propose: func(_ context.Context, def json.RawMessage) (tools.Result, error) {
 			return h.proposeRecordType(sid, owner, def)
 		}}
@@ -74,8 +88,7 @@ func (h *Hub) proposeRecordType(sessionID, owner string, def json.RawMessage) (t
 		verb = "change of the record type " + p.Name
 	}
 	// The decision runs through the general approval mechanism (DESIGN §31.6).
-	return tools.Result{Text: "proposal_id: " + p.ID + "\nThe " + verb + " is shown to the user as a card with Approve and Reject. " +
-		"It is not active yet: do not record with it until mado tells you the user approved it.", Event: ev,
+	return tools.Result{Text: fmt.Sprintf(prompts.RecordTypeProposed, p.ID, verb), Event: ev,
 		Approval: recordTypeRequest(p)}, nil
 }
 

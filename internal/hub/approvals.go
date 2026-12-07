@@ -15,8 +15,10 @@ import (
 	"github.com/kinginu/mado/internal/approval"
 	"github.com/kinginu/mado/internal/chat"
 	"github.com/kinginu/mado/internal/messages"
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/render"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
@@ -261,8 +263,13 @@ func (h *Hub) setupApprovals() error {
 	if _, err := h.store.db.Exec(approvalSchema); err != nil {
 		return err
 	}
-	h.registerApproval(toolDemoApproval, demoHandler{h})
-	h.registerApproval(recordTypeTool, recordTypeHandler{h})
+	h.registerApproval(toolname.DemoApproval, demoHandler{h})
+	h.registerApproval(toolname.ProposeRecordType, recordTypeHandler{h})
+	h.registerApproval(toolname.SessionStart, sessionStartHandler{h}) // requests stored before propose
+	h.registerApproval(toolname.Propose, proposeHandler{h})
+	if err := h.store.migrateGrantKeys(); err != nil {
+		return err
+	}
 	running, err := h.store.toolApprovals(`state=?`, apRunning)
 	if err != nil {
 		return err
@@ -270,8 +277,7 @@ func (h *Hub) setupApprovals() error {
 	for _, a := range running {
 		if ok, _ := h.store.finishToolApproval(a.ID, apRunning, apFailed, "the hub stopped while this ran; whether it took effect is unknown", nowMS()); ok {
 			h.store.Audit(a.Owner, "approval_fail", approvalAudit(a))
-			h.appendNoteAs(a.SessionID, fmt.Sprintf("Approval %s: the owner approved %q, but the hub stopped while it ran, so whether it took effect is unknown. "+
-				"Do not run it again without asking the owner.", a.ID, a.Doc.Title), a.Doc.NoteKind)
+			h.appendNoteAs(a.SessionID, fmt.Sprintf(prompts.ApprovalInterrupted, a.ID, a.Doc.Title), a.Doc.NoteKind)
 		}
 	}
 	h.adoptProposals()
@@ -369,9 +375,7 @@ func (h *Hub) requestApproval(ctx context.Context, sessionID, owner, tool string
 			"title": a.Doc.Title, "risk": a.Doc.Risk, "session_id": sessionID})
 	}
 	if out.Text == "" {
-		out.Text = "approval_id: " + a.ID + "\nThis action has NOT run. It waits for the owner's decision on a card in mado (" + a.Doc.Title + "). " +
-			"Do not call the tool again for it and do not try to reach the same result another way. " +
-			"End your turn now with one short sentence; mado tells you the outcome when the owner decides."
+		out.Text = fmt.Sprintf(prompts.ApprovalWaiting, a.ID, a.Doc.Title)
 	}
 	h.notifyApproval(a)
 	return out, nil
@@ -413,13 +417,21 @@ func approvalErr(err error) string {
 
 // decideToolApproval is the owner's decision. Approval starts the handler (inline
 // ones finish before it returns); the result is the request after the decision.
-func (h *Hub) decideToolApproval(owner, id, decision string, scope approval.Scope, reason string) (*toolApproval, error) {
+func (h *Hub) decideToolApproval(owner, id, decision string, scope approval.Scope, reason string, edit ...json.RawMessage) (*toolApproval, error) {
 	a, err := h.store.ToolApproval(id)
 	if err != nil || a.Owner != owner {
 		return nil, errApprovalNotFound
 	}
 	if decision != "approve" && decision != "reject" {
 		return nil, userError(`decision must be "approve" or "reject"`)
+	}
+	if len(edit) > 0 && len(edit[0]) > 0 && string(edit[0]) != "null" {
+		if decision != "approve" {
+			return nil, userError("edit goes with approve")
+		}
+		if err := h.editToolApproval(a, edit[0]); err != nil {
+			return nil, err
+		}
 	}
 	reason = strings.TrimSpace(reason)
 	if len(reason) > 500 || !utf8.ValidString(reason) {
@@ -482,6 +494,40 @@ func (h *Hub) decideToolApproval(owner, id, decision string, scope approval.Scop
 		h.runApproved(&run)
 	}()
 	return a, nil
+}
+
+// approvalEditor is a handler whose request the owner may edit before approving it.
+type approvalEditor interface {
+	Edit(owner string, cont, edit json.RawMessage) (*approval.Request, error)
+}
+
+// editToolApproval replaces a pending request's card and continuation with the owner's edit.
+func (h *Hub) editToolApproval(a *toolApproval, edit json.RawMessage) error {
+	ed, ok := h.approvalHandler(a.Tool).(approvalEditor)
+	if !ok {
+		return userError("this request cannot be edited")
+	}
+	if a.State != apPending {
+		return errApprovalDecided
+	}
+	req, err := ed.Edit(a.Owner, a.Doc.Continuation, edit)
+	if err != nil {
+		return err
+	}
+	if err := req.Normalize(); err != nil {
+		return userError(err.Error())
+	}
+	a.Doc.Title, a.Doc.Detail, a.Doc.Continuation = req.Title, req.Detail, req.Continuation
+	doc, _ := json.Marshal(a.Doc)
+	res, err := h.store.db.Exec(`UPDATE tool_approvals SET req=? WHERE id=? AND state=?`, string(doc), a.ID, apPending)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errApprovalDecided
+	}
+	h.store.Audit(a.Owner, "approval_edit", approvalAudit(a))
+	return nil
 }
 
 // runApproved runs the handler of an approved request, stores the outcome and tells
@@ -591,16 +637,16 @@ func (h *Hub) finishClosed(a *toolApproval, why, reason string) {
 		return
 	case "expired":
 		if note == "" {
-			note = fmt.Sprintf("Approval %s: %q expired without a decision from the owner. It did not run.", a.ID, a.Doc.Title)
+			note = fmt.Sprintf(prompts.ApprovalExpired, a.ID, a.Doc.Title)
 		}
 		h.tellModel(a, note, true, false)
 	default:
 		if note == "" {
-			note = fmt.Sprintf("Approval %s: the owner rejected %q.", a.ID, a.Doc.Title)
+			note = fmt.Sprintf(prompts.ApprovalRejected, a.ID, a.Doc.Title)
 			if reason != "" {
-				note += " Their reason: " + reason
+				note += prompts.ApprovalRejectedReason + reason
 			}
-			note += "\nIt did not run. Do not retry it or reach the same result another way unless the owner asks."
+			note += prompts.ApprovalRejectedTail
 		}
 		h.tellModel(a, note, o.Quiet, false)
 	}
@@ -621,15 +667,15 @@ func (h *Hub) expireToolApprovals(now time.Time) {
 
 // approvalView is the card's and the API's JSON (DESIGN §31.5).
 func approvalView(a *toolApproval) map[string]any {
-	kind := "tool"
-	if a.Tool == recordTypeTool {
+	kind, pk := "tool", proposeKind(a.Tool, a.Doc.Continuation)
+	if a.Tool == toolname.ProposeRecordType || pk == proposeRecordType {
 		kind = "record_type"
 	}
 	by := a.DecidedBy
 	if strings.HasPrefix(by, "grant:") {
 		by = "grant"
 	}
-	return map[string]any{"id": a.ID, "session_id": a.SessionID, "tool": a.Tool, "kind": kind, "title": a.Doc.Title,
+	return map[string]any{"id": a.ID, "session_id": a.SessionID, "tool": a.Tool, "kind": kind, "propose_kind": pk, "title": a.Doc.Title,
 		"detail": a.Doc.Detail, "risk": a.Doc.Risk, "scopes": a.Doc.Scopes, "timed_minutes": a.Doc.TimedForS / 60,
 		"grant_key": a.Doc.GrantKey, "state": a.State, "scope": a.Scope, "reason": a.Reason, "outcome": a.Outcome,
 		"decided_by": by, "created_at": a.CreatedAt, "expires_at": a.ExpiresAt, "decided_at": a.DecidedAt, "finished_at": a.FinishedAt}
@@ -675,7 +721,7 @@ func (h *Hub) pendingPlans(owner string) []map[string]any {
 		var d planDoc
 		_ = json.Unmarshal([]byte(js), &d)
 		t, _ := time.Parse(time.RFC3339Nano, created)
-		out = append(out, map[string]any{"id": id, "session_id": sid, "session_title": title, "tool": toolPropose, "kind": "plan",
+		out = append(out, map[string]any{"id": id, "session_id": sid, "session_title": title, "tool": toolname.Propose, "kind": "plan",
 			"title": "Plan: " + render.Abbrev(d.Plan.Summary, 100), "risk": approval.Other, "state": apPending,
 			"created_at": t.UnixMilli(), "expires_at": 0})
 	}

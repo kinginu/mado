@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"golang.org/x/net/html"
+
+	"github.com/kinginu/mado/internal/prompts"
 )
 
 // Seam owned by the pages-backend track (DESIGN §33.12): the vocabulary checker. The
@@ -309,23 +311,6 @@ func (c *pageCheck) sections(art *html.Node, p *Parsed) {
 			c.section(s, nil, 0, p)
 		}
 	}
-	// the heading rule (a warning) on h1 to h3 and on dt outside the header
-	var heads func(n *html.Node)
-	heads = func(n *html.Node) {
-		for _, x := range elems(n) {
-			if isEl(x, "template") {
-				continue
-			}
-			if isEl(x, "h1") || isEl(x, "h2") || isEl(x, "h3") || isEl(x, "dt") && !(x.Parent != nil && x.Parent.Parent != nil && isEl(x.Parent.Parent, "header")) {
-				t := collapse(norm(rawText(x)))
-				if w := headingWarning(t); w != "" {
-					c.warn(x, "heading-style", "heading %q: %s", t, w)
-				}
-			}
-			heads(x)
-		}
-	}
-	heads(art)
 }
 
 func (c *pageCheck) section(s, parent *html.Node, depth int, p *Parsed) {
@@ -419,8 +404,8 @@ func (c *pageCheck) roleRules(s *html.Node, role, label string, own, nested []*h
 	case "summary":
 		if len(own) != 1 || !isEl(own[0], "p") || len(nested) > 0 {
 			c.err(s, "summary-shape", "概要 is exactly one <p>")
-		} else if n := sentenceCount(rawText(own[0])); n > 2 {
-			c.err(own[0], "summary-sentences", "概要 is 1 to 2 sentences (found %d)", n)
+		} else if n := sentenceCount(rawText(own[0])); n > prompts.KBSummarySentencesMax {
+			c.warn(own[0], "summary-sentences", "概要 is 1 to %d sentences (found %d)", prompts.KBSummarySentencesMax, n)
 		}
 	case "checkpoints":
 		if len(own) != 1 || !isEl(own[0], "ul") || len(nested) > 0 {
@@ -428,8 +413,8 @@ func (c *pageCheck) roleRules(s *html.Node, role, label string, own, nested []*h
 			return
 		}
 		lis := elems(own[0])
-		if len(lis) < 3 || len(lis) > 6 {
-			c.err(own[0], "checkpoints-count", "要点 has 3 to 6 points (found %d)", len(lis))
+		if len(lis) < prompts.KBPointsMin || len(lis) > prompts.KBPointsMax {
+			c.warn(own[0], "checkpoints-count", "要点 has %d to %d points (found %d)", prompts.KBPointsMin, prompts.KBPointsMax, len(lis))
 		}
 		for i, li := range lis {
 			t := plainText(li)

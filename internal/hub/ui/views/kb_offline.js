@@ -10,13 +10,15 @@ import * as off from "../kb/offline.js";
 import * as sync from "../kb/offline_sync.js";
 import * as marks from "../kb/marks.js";
 import { useOffline, fmtSync } from "../kb/offline_ui.js";
+import { t } from "../i18n.js";
 
 const MB = (/** @type {number} */ b) => (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + " MB";
-const KIND_JA = /** @type {Record<string, string>} */ ({
-  page: "ページ", records: "記録の表", prov: "履歴", item: "項目", map: "地図", counts: "地図の集計", pages: "ページ一覧", folders: "フォルダ",
-  maps: "地図一覧", unread: "未読数", items: "項目一覧", shared: "共有項目", ksessions: "セッション一覧", ksession: "セッション", sum: "会話の概要",
-  transcript: "会話", attachment: "添付",
-});
+const kindName = (/** @type {string} */ k) => ({
+  page: t("kb.page.title"), records: t("kb.ostore.records"), prov: t("kb.ostore.prov"), item: t("kb.ostore.item"), map: t("kb.page.mapref"),
+  counts: t("kb.ostore.counts"), pages: t("kb.ostore.pages"), folders: t("kb.ostore.folders"), maps: t("kb.ostore.maps"), unread: t("kb.ostore.unread"),
+  items: t("kb.ostore.items"), shared: t("kb.ostore.shared"), ksessions: t("kb.ostore.ksessions"), ksession: t("kb.cite.session"), sum: t("kb.ostore.sum"),
+  transcript: t("kb.ostore.chat"), attachment: t("kb.ostore.attachment"),
+})[k] || k;
 const BUDGETS = [50, 100, 250, 500, 1000];
 
 export function KBOfflineView({ app }) {
@@ -55,86 +57,85 @@ export function KBOfflineView({ app }) {
   const ex = off.exclusions();
   const unpin = (/** @type {any} */ what, /** @type {string} */ id) => off.setPin(what, id, false);
   const wipe = async () => {
-    const msg = n > 0 ? `未送信の印 ${n} 件も消える．この端末の知識ベースのデータをすべて消す？` : "この端末に保存した知識ベースのデータ（ページ・地図・会話・印）をすべて消す？";
+    const msg = n > 0 ? t("kb.offline.wipe_confirm_n", { n }) : t("kb.offline.wipe_confirm");
     if (!confirm(msg)) return;
     const sub = off.currentUser(), me = off.storedMe();
     marks.clearLocal();
     await off.wipe();
     // the app keeps running for this user: an empty store, the identity kept for an offline start
     if (sub) { await off.bindUser(sub, false); if (me) localStorage.setItem("mado.offline.me", JSON.stringify(me)); marks.bindUser(sub); }
-    toast("この端末のデータを消した", "info");
+    toast(t("kb.offline.wiped"), "info");
   };
   const askPersist = async () => {
     const r = await off.persist();
     setPersist(r);
-    toast(r === null ? "このブラウザは永続化を扱えない" : r ? "消されにくい保存が認められた" : "ブラウザが認めなかった（ホーム画面に追加すると認められやすい）", "info");
+    toast(r === null ? t("kb.offline.persist_unsupported") : r ? t("kb.offline.persist_granted") : t("kb.offline.persist_denied"), "info");
   };
   const name = (/** @type {string} */ what, /** @type {string} */ id) => (what === "maps" ? names.maps[id] : what === "pages" ? names.pages[id] : what === "sessions" ? names.sessions[id] : "") || id;
   const href = (/** @type {string} */ what, /** @type {string} */ id) => what === "maps" ? "/kb/maps/" + encodeURIComponent(id) : what === "pages" ? "/kb/pages/" + encodeURIComponent(id)
     : what === "sessions" ? "/s/" + encodeURIComponent(id) : "/kb";
 
-  return html`<${Page} app=${app} title="オフライン">
+  return html`<${Page} app=${app} title=${t("kb.offline")}>
     <div class="kbo">
-      <p class="muted">iPhone ではオフラインのとき，ここに保存したページ・地図・読む順・会話を読み，印・しおり・理解をつけられる（あとで送られる）．
-        開いたページは自動で保存され，「この端末に保存」にした地図・フォルダ・ページ・会話はアプリを開いている間に背景で同期される．</p>
-      ${off.storeWasLost() && html`<p class="kbo-warn">この端末の保存データはシステムに消されていた．オンラインになると同期し直す．</p>`}
+      <p class="muted">${t("kb.offline.intro")}</p>
+      ${off.storeWasLost() && html`<p class="kbo-warn">${t("kb.offline.store_lost")}</p>`}
 
-      <section><h2>状態</h2>
+      <section><h2>${t("kb.offline.state")}</h2>
         <dl class="kbo-dl">
-          <div><dt>ハブ</dt><dd>${offline ? `オフライン${off.offlineSince() ? "（" + fmtSync(off.offlineSince()) + " から）" : ""}` : "接続中"}
-            ${offline && html` <button type="button" class="secondary" onClick=${() => off.retryNow().then((ok) => toast(ok ? "ハブに接続した" : "まだハブに届かない", "info"))}>再接続</button>`}</dd></div>
-          <div><dt>最終同期</dt><dd>${fmtSync(pr.last)}${pr.error ? html` <span class="kbo-warn">（失敗：${pr.error}）</span>` : ""}</dd></div>
-          <div><dt>同期</dt><dd>${pr.running ? html`${pr.phase} ${pr.total ? `${pr.done}/${pr.total}` : ""} <progress max=${pr.total || 1} value=${pr.done}></progress>
-              <button type="button" class="secondary" onClick=${() => sync.stopSync()}>中止</button>`
-            : html`<button type="button" disabled=${offline} onClick=${() => sync.runSync()}>今すぐ同期</button>`}</dd></div>
-          <div><dt>未送信の印</dt><dd>${n} 件 ${n > 0 && !offline && html`<button type="button" class="secondary" onClick=${() => marks.flush().then(() => toast("送った", "info"), (e) => toast(e.message))}>送る</button>`}
-            ${marks.syncError() && n > 0 && html` <small class="muted">（${offline ? "ハブに届かない" : marks.syncError()}）</small>`}</dd></div>
+          <div><dt>${t("kb.offline.hub")}</dt><dd>${offline ? (off.offlineSince() ? t("kb.offline.offline_since", { at: fmtSync(off.offlineSince()) }) : t("kb.offline")) : t("kb.offline.connected")}
+            ${offline && html` <button type="button" class="secondary" onClick=${() => off.retryNow().then((ok) => toast(ok ? t("kb.offline.reconnected") : t("kb.offline.still_off"), "info"))}>${t("kb.offline.reconnect")}</button>`}</dd></div>
+          <div><dt>${t("kb.offline.last_sync")}</dt><dd>${fmtSync(pr.last)}${pr.error ? html` <span class="kbo-warn">${t("kb.offline.sync_failed", { error: pr.error })}</span>` : ""}</dd></div>
+          <div><dt>${t("kb.offline.sync")}</dt><dd>${pr.running ? html`${sync.phaseName(pr.phase)} ${pr.total ? `${pr.done}/${pr.total}` : ""} <progress max=${pr.total || 1} value=${pr.done}></progress>
+              <button type="button" class="secondary" onClick=${() => sync.stopSync()}>${t("kb.offline.stop")}</button>`
+            : html`<button type="button" disabled=${offline} onClick=${() => sync.runSync()}>${t("kb.offline.sync_now")}</button>`}</dd></div>
+          <div><dt>${t("kb.offline.unsent")}</dt><dd>${t("kb.offline.n_marks", { n })} ${n > 0 && !offline && html`<button type="button" class="secondary" onClick=${() => marks.flush().then(() => toast(t("kb.offline.sent"), "info"), (e) => toast(e.message))}>${t("kb.offline.send")}</button>`}
+            ${marks.syncError() && n > 0 && html` <small class="muted">${t("kb.paren", { x: offline ? t("kb.offline.unreachable") : marks.syncError() })}</small>`}</dd></div>
         </dl></section>
 
-      <section><h2>容量</h2>
-        ${u && html`<p><b>${MB(u.total)}</b> / 上限 ${MB(u.budget)}
+      <section><h2>${t("kb.offline.storage")}</h2>
+        ${u && html`<p><b>${MB(u.total)}</b> / ${t("kb.offline.limit")} ${MB(u.budget)}
           <meter min="0" max=${u.budget} value=${u.total}></meter>
-          <select aria-label="上限" value=${String(u.budget / 1048576)} onChange=${(/** @type {any} */ e) => off.setMeta("budget", Number(e.currentTarget.value) * 1048576).then(() => off.evict())}>
+          <select aria-label=${t("kb.offline.limit")} value=${String(u.budget / 1048576)} onChange=${(/** @type {any} */ e) => off.setMeta("budget", Number(e.currentTarget.value) * 1048576).then(() => off.evict())}>
             ${BUDGETS.map((b) => html`<option value=${String(b)}>${b} MB</option>`)}</select></p>
-          <p class="muted">上限を超えると，しばらく開いていないものから消える（保存の指定をしたものは消えない）．
-            ${u.estimate && u.estimate.quota ? `ブラウザの見積もり：このサイト全体で ${MB(u.estimate.usage || 0)} / 使える量 ${MB(u.estimate.quota)}．` : ""}</p>
-          <table class="kbo-table"><tbody>${Object.entries(u.by).sort((a, b) => b[1].bytes - a[1].bytes).map(([k, v]) => html`<tr><th scope="row">${KIND_JA[k] || k}</th><td>${v.n}</td><td>${MB(v.bytes)}</td></tr>`)}</tbody></table>`}
-        <p>消されにくい保存：${persist === undefined ? "…" : persist === null ? "このブラウザは扱えない" : persist ? "認められている" : "認められていない"}
-          ${persist === false && html` <button type="button" class="secondary" onClick=${askPersist}>求める</button>`}</p>
+          <p class="muted">${t("kb.offline.evict_note")}
+            ${u.estimate && u.estimate.quota ? t("kb.offline.estimate", { used: MB(u.estimate.usage || 0), quota: MB(u.estimate.quota) }) : ""}</p>
+          <table class="kbo-table"><tbody>${Object.entries(u.by).sort((a, b) => b[1].bytes - a[1].bytes).map(([k, v]) => html`<tr><th scope="row">${kindName(k)}</th><td>${v.n}</td><td>${MB(v.bytes)}</td></tr>`)}</tbody></table>`}
+        <p>${t("kb.offline.persist")}${persist === undefined ? "…" : persist === null ? t("kb.offline.persist_na") : persist ? t("kb.offline.persist_yes") : t("kb.offline.persist_no")}
+          ${persist === false && html` <button type="button" class="secondary" onClick=${askPersist}>${t("kb.offline.persist_ask")}</button>`}</p>
       </section>
 
-      <section><h2>この端末に保存</h2>
+      <section><h2>${t("kb.offline.pins")}</h2>
         ${pins && (pins.maps.length + pins.folders.length + pins.pages.length + pins.sessions.length === 0)
-          && html`<p class="muted">まだない．地図・フォルダ・ページの「この端末に保存」，会話の「この会話を端末に保存」で加わる．</p>`}
+          && html`<p class="muted">${t("kb.offline.no_pins")}</p>`}
         ${pins && html`<ul class="kbo-list">${["maps", "folders", "pages", "sessions"].flatMap((w) => pins[w].map((/** @type {string} */ id) => html`<li>
-          <span class="kbo-kind">${{ maps: "地図", folders: "フォルダ", pages: "ページ", sessions: "会話" }[w]}</span>
+          <span class="kbo-kind">${{ maps: t("kb.page.mapref"), folders: t("kb.offline.folder"), pages: t("kb.page.title"), sessions: t("kb.ostore.chat") }[w]}</span>
           ${w === "folders" ? html`<span>${id}/</span>` : html`<a href=${href(w, id)}>${name(w, id)}</a>`}
-          <button type="button" class="link" onClick=${() => unpin(w, id)}>外す</button></li>`))}</ul>`}
+          <button type="button" class="link" onClick=${() => unpin(w, id)}>${t("kb.offline.unpin")}</button></li>`))}</ul>`}
       </section>
 
-      <section><h2>この端末に残さない</h2>
-        <p class="muted">ここに挙げたページとフォルダは，開いても保存しない（保存済みの分は消す）．AI 不可のラベルは AI が読むことについての指定で，この端末への保存とは別．</p>
-        <ul class="kbo-list">${ex.prefixes.map((p) => html`<li><span class="kbo-kind">フォルダ</span>${p}/ <button type="button" class="link" onClick=${() => off.setExcluded("prefixes", p, false)}>戻す</button></li>`)}
-          ${ex.pages.map((p) => html`<li><span class="kbo-kind">ページ</span>${name("pages", p)} <button type="button" class="link" onClick=${() => off.setExcluded("pages", p, false)}>戻す</button></li>`)}</ul>
+      <section><h2>${t("kb.offline.excluded")}</h2>
+        <p class="muted">${t("kb.offline.excluded_note")}</p>
+        <ul class="kbo-list">${ex.prefixes.map((p) => html`<li><span class="kbo-kind">${t("kb.offline.folder")}</span>${p}/ <button type="button" class="link" onClick=${() => off.setExcluded("prefixes", p, false)}>${t("kb.offline.restore")}</button></li>`)}
+          ${ex.pages.map((p) => html`<li><span class="kbo-kind">${t("kb.page.title")}</span>${name("pages", p)} <button type="button" class="link" onClick=${() => off.setExcluded("pages", p, false)}>${t("kb.offline.restore")}</button></li>`)}</ul>
         <form class="kbo-add" onSubmit=${(/** @type {Event} */ e) => {
           e.preventDefault();
           const v = exAdd.trim();
           if (!v) return;
           off.setExcluded(names.folders.includes(v) ? "prefixes" : names.pages[v] ? "pages" : v.includes("/") ? "prefixes" : "pages", v, true);
           setExAdd("");
-        }}><input list="kbo-ex-list" placeholder="フォルダのパスかページ ID" value=${exAdd} onInput=${(/** @type {any} */ e) => setExAdd(e.currentTarget.value)} aria-label="残さないフォルダかページ" />
+        }}><input list="kbo-ex-list" placeholder=${t("kb.offline.ex_ph")} value=${exAdd} onInput=${(/** @type {any} */ e) => setExAdd(e.currentTarget.value)} aria-label=${t("kb.offline.ex_label")} />
           <datalist id="kbo-ex-list">${names.folders.map((/** @type {string} */ f) => html`<option value=${f} />`)}</datalist>
-          <button type="submit" class="secondary">加える</button></form>
+          <button type="submit" class="secondary">${t("kb.offline.add")}</button></form>
       </section>
 
-      <section><h2>保存しているページと会話 <small class="muted">${stored.length}</small></h2>
-        <details><summary>一覧</summary><table class="kbo-table"><thead><tr><th scope="col">ページ</th><th scope="col">同期</th><th scope="col">大きさ</th></tr></thead>
-          <tbody>${stored.map((e) => html`<tr><th scope="row"><a href=${e.kind === "page" ? "/kb/pages/" + encodeURIComponent(e.key) : "/s/" + encodeURIComponent(e.key)}>${e.kind === "page" ? name("pages", e.key) : "会話 " + name("sessions", e.key)}</a>${e.pin ? html` <small class="muted">保存指定</small>` : ""}</th>
+      <section><h2>${t("kb.offline.stored")} <small class="muted">${stored.length}</small></h2>
+        <details><summary>${t("kb.offline.list")}</summary><table class="kbo-table"><thead><tr><th scope="col">${t("kb.page.title")}</th><th scope="col">${t("kb.offline.sync")}</th><th scope="col">${t("kb.offline.size")}</th></tr></thead>
+          <tbody>${stored.map((e) => html`<tr><th scope="row"><a href=${e.kind === "page" ? "/kb/pages/" + encodeURIComponent(e.key) : "/s/" + encodeURIComponent(e.key)}>${e.kind === "page" ? name("pages", e.key) : t("kb.offline.chat_named", { name: name("sessions", e.key) })}</a>${e.pin ? html` <small class="muted">${t("kb.offline.pinned")}</small>` : ""}</th>
             <td>${fmtSync(e.synced)}</td><td>${MB(e.size)}</td></tr>`)}</tbody></table></details></section>
 
-      <section><h2>この端末のデータ</h2>
-        <p class="muted">ログアウトすると，この端末の保存データと未送信の印は消える（未送信があれば先に送るか確かめる）．</p>
-        <button type="button" class="danger" onClick=${wipe}>この端末のデータを消す</button></section>
+      <section><h2>${t("kb.offline.data")}</h2>
+        <p class="muted">${t("kb.offline.data_note")}</p>
+        <button type="button" class="danger" onClick=${wipe}>${t("kb.offline.wipe")}</button></section>
     </div>
   </${Page}>`;
 }
@@ -145,19 +146,19 @@ export function KBOfflineTranscript({ app, id }) {
   const [st, setSt] = useState(/** @type {any} */ (undefined));
   const gen = off.generation();
   useEffect(() => { off.getEntry("transcript", id).then(setSt, () => setSt(null)); }, [id, gen]);
-  if (st === undefined) return html`<${Page} app=${app} title="会話"><p class="muted">読み込み中…</p></${Page}>`;
-  if (!st) return html`<${Page} app=${app} title="会話"><div class="kb-error">${off.NOT_HERE}</div></${Page}>`;
+  if (st === undefined) return html`<${Page} app=${app} title=${t("kb.ostore.chat")}><p class="muted">${t("kb.loading")}</p></${Page}>`;
+  if (!st) return html`<${Page} app=${app} title=${t("kb.ostore.chat")}><div class="kb-error">${off.notHereText()}</div></${Page}>`;
   const s = st.data.session || {};
-  return html`<${Page} app=${app} title=${s.title || "会話"} wide=${true}>
-    <p class="muted kbo-trnote">この端末に保存した会話（${fmtSync(st.synced)} に同期，読み取りのみ）</p>
+  return html`<${Page} app=${app} title=${s.title || t("kb.ostore.chat")} wide=${true}>
+    <p class="muted kbo-trnote">${t("kb.offline.tr_note", { at: fmtSync(st.synced) })}</p>
     <${Transcript} sessionID=${id} blocks=${st.data.blocks || []} approvals=${[]} drafts=${{}} running=${false} showNoise=${false} onDecided=${() => {}} />
   </${Page}>`;
 }
 
 /** Any view that needs the hub, while offline. */
 export function OfflineElsewhere({ app }) {
-  return html`<${Page} app=${app} title="オフライン">
-    <div class="kbo"><p>オフライン：この画面はハブにつながっているときだけ使える（チャット・セッション・設定など）．</p>
-      <p><a href="/kb">知識ベース</a>はこの端末に保存した分を読める．<a href="/kb/offline">オフラインの設定</a></p></div>
+  return html`<${Page} app=${app} title=${t("kb.offline")}>
+    <div class="kbo"><p>${t("kb.offline.elsewhere")}</p>
+      <p><a href="/kb">${t("kb.offline.kb_link")}</a>${t("kb.offline.elsewhere_kb")}<a href="/kb/offline">${t("kb.offline.settings")}</a></p></div>
   </${Page}>`;
 }

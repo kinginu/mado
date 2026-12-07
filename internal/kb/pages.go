@@ -435,8 +435,8 @@ func (s *Store) DeletePage(ctx context.Context, user, id string) error {
 		if n, _ := r.RowsAffected(); n == 0 {
 			return notFoundf("no page %s", id)
 		}
-		for _, t := range []string{"kb_page_versions", "kb_sections", "kb_item_links", "kb_refs", "kb_attachments",
-			"kb_read_marks", "kb_positions", "kb_bookmarks"} {
+		for _, t := range append([]string{"kb_page_versions", "kb_sections", "kb_item_links", "kb_refs", "kb_attachments",
+			"kb_read_marks", "kb_positions", "kb_bookmarks"}, BasisPageTables...) {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE user_id=? AND page_id=?`, user, id); err != nil {
 				return err
 			}

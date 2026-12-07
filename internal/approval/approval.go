@@ -185,11 +185,6 @@ type Handler interface {
 	Resume(ctx context.Context, c Call) (Outcome, error)
 }
 
-// HandlerFunc adapts a function.
-type HandlerFunc func(ctx context.Context, c Call) (Outcome, error)
-
-func (f HandlerFunc) Resume(ctx context.Context, c Call) (Outcome, error) { return f(ctx, c) }
-
 // Closer is an optional Handler hook for a request that ends without running
 // ("rejected", "expired", "superseded"); Note and Quiet apply as for Resume.
 type Closer interface {

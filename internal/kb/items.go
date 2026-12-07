@@ -93,20 +93,87 @@ func (s *Store) Items(ctx context.Context, user, q string) ([]Item, error) {
 	return out, rows.Err()
 }
 
-// UpdateItem replaces an item's labels, glosses, home map and meta.
-func (s *Store) UpdateItem(ctx context.Context, user string, it Item) (*Item, error) {
+// UpdateItem replaces an item's labels, glosses, home map and meta. A change of a label
+// or gloss keeps the old values with who made it (ItemEdits): items are shared by every
+// map and page, so nothing about them is overwritten without a trace.
+func (s *Store) UpdateItem(ctx context.Context, user string, it Item, by Author) (*Item, error) {
 	if err := validItem(&it); err != nil {
 		return nil, err
 	}
-	r, err := s.DB.ExecContext(ctx, `UPDATE kb_items SET ja=?, en=?, gloss_ja=?, gloss_en=?, home_map=?, meta=?, updated_at=?
-		WHERE user_id=? AND id=?`, it.Ja, it.En, it.GlossJa, it.GlossEn, it.HomeMap, metaText(it.Meta), s.now(), user, it.ID)
+	if err := checkActor(by.Kind); err != nil {
+		return nil, err
+	}
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		old, err := scanItem(tx.QueryRowContext(ctx, `SELECT `+itemCols+` FROM kb_items WHERE user_id=? AND id=?`, user, it.ID))
+		if errors.Is(err, sql.ErrNoRows) {
+			return notFoundf("no item %s", it.ID)
+		}
+		if err != nil {
+			return err
+		}
+		now := s.now()
+		if _, err := tx.ExecContext(ctx, `UPDATE kb_items SET ja=?, en=?, gloss_ja=?, gloss_en=?, home_map=?, meta=?, updated_at=?
+			WHERE user_id=? AND id=?`, it.Ja, it.En, it.GlossJa, it.GlossEn, it.HomeMap, metaText(it.Meta), now, user, it.ID); err != nil {
+			return err
+		}
+		was, is := labelsOf(old), labelsOf(&it)
+		if was == is {
+			return nil
+		}
+		ob, _ := json.Marshal(was)
+		nb, _ := json.Marshal(is)
+		_, err = tx.ExecContext(ctx, `INSERT INTO kb_item_edits(user_id, item_id, at, actor_kind, model, session_id, old, new)
+			VALUES(?,?,?,?,?,?,?,?)`, user, it.ID, now, by.Kind, by.Model, by.SessionID, string(ob), string(nb))
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	if n, _ := r.RowsAffected(); n == 0 {
-		return nil, notFoundf("no item %s", it.ID)
-	}
 	return s.Item(ctx, user, it.ID)
+}
+
+// ItemLabels are the parts of an item an edit records.
+type ItemLabels struct {
+	Ja      string `json:"ja"`
+	En      string `json:"en"`
+	GlossJa string `json:"gloss_ja"`
+	GlossEn string `json:"gloss_en"`
+}
+
+func labelsOf(it *Item) ItemLabels {
+	return ItemLabels{Ja: it.Ja, En: it.En, GlossJa: it.GlossJa, GlossEn: it.GlossEn}
+}
+
+// ItemEdit is one change of an item's labels or glosses.
+type ItemEdit struct {
+	At        int64      `json:"at"`
+	ActorKind string     `json:"actor_kind"`
+	Model     string     `json:"model,omitempty"`
+	SessionID string     `json:"session_id,omitempty"`
+	Old       ItemLabels `json:"old"`
+	New       ItemLabels `json:"new"`
+}
+
+// ItemEdits lists an item's edits in time order.
+func (s *Store) ItemEdits(ctx context.Context, user, id string) ([]ItemEdit, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT at, actor_kind, model, session_id, old, new FROM kb_item_edits
+		WHERE user_id=? AND item_id=? ORDER BY at, id`, user, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ItemEdit{}
+	for rows.Next() {
+		var e ItemEdit
+		var ob, nb string
+		if err := rows.Scan(&e.At, &e.ActorKind, &e.Model, &e.SessionID, &ob, &nb); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(ob), &e.Old)
+		_ = json.Unmarshal([]byte(nb), &e.New)
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 // ErrInUse: the row is still referenced.
@@ -131,7 +198,7 @@ func (s *Store) DeleteItem(ctx context.Context, user, id string) error {
 			return notFoundf("no item %s", id)
 		}
 		for _, q := range []string{`DELETE FROM kb_understanding WHERE user_id=? AND item_id=?`,
-			`DELETE FROM kb_item_links WHERE user_id=? AND item_id=?`} {
+			`DELETE FROM kb_item_links WHERE user_id=? AND item_id=?`, `DELETE FROM kb_item_edits WHERE user_id=? AND item_id=?`} {
 			if _, err := tx.ExecContext(ctx, q, user, id); err != nil {
 				return err
 			}

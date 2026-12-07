@@ -92,7 +92,8 @@ const (
 	FSCodeNotFile   = "not_file"
 )
 
-// FSRead asks for one file. Download wants the bytes whatever their type.
+// FSRead asks for one file. Download wants the bytes whatever their type; with Chunk
+// (a worker with fs_range) only the Chunk bytes from Offset, Size still the whole file's.
 type FSRead struct {
 	Header
 	RequestID string `json:"request_id"`
@@ -101,6 +102,74 @@ type FSRead struct {
 	CWD       string `json:"cwd"`
 	MaxBytes  int64  `json:"max_bytes"`
 	Download  bool   `json:"download,omitempty"`
+	Offset    int64  `json:"offset,omitempty"`
+	Chunk     int64  `json:"chunk,omitempty"`
+}
+
+// The Files tab (DESIGN §40.2): fs_list lists one directory with fs_read's scope;
+// fs_write creates one new file below the session's cwd, in pieces of FSChunk, each
+// answered by an fs_result. fs_range marks a worker that reads in pieces too.
+const (
+	TFSList    = "fs_list"  // hub -> worker
+	TFSWrite   = "fs_write" // hub -> worker
+	CapFSList  = "fs_list"
+	CapFSWrite = "fs_write"
+	CapFSRange = "fs_range"
+)
+
+const (
+	FSListMax   = 2000      // entries of one listing
+	FSUploadMax = 32 << 20  // one upload
+	FSChunk     = 256 << 10 // the bytes of one fs_write or ranged fs_read frame
+	FSInbox     = ".mado/inbox"
+)
+
+// FSCodeExists refuses an upload whose name is taken.
+const FSCodeExists = "exists"
+
+// FSList asks for the entries of the directory Path.
+type FSList struct {
+	Header
+	RequestID string `json:"request_id"`
+	SessionID string `json:"session_id"`
+	Path      string `json:"path"`
+	CWD       string `json:"cwd"`
+}
+
+// FSEntry is one entry of a listing. Kind is dir, file, link or other; a link has
+// Target dir or file when it resolves inside the allowed directories, else none.
+type FSEntry struct {
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Size     int64  `json:"size,omitempty"`
+	Modified string `json:"modified,omitempty"`
+	Target   string `json:"target,omitempty"`
+}
+
+// FSListing is the data of a successful fs_list: the resolved directory, its entries
+// (directories first, then by name) and whether FSListMax cut them.
+type FSListing struct {
+	Path      string    `json:"path"`
+	Entries   []FSEntry `json:"entries"`
+	Truncated bool      `json:"truncated,omitempty"`
+}
+
+// FSWrite carries one piece of an upload. The first (Off 0) names the target: Dir
+// (absolute, or relative to CWD) or Inbox for FSInbox, and Name; Last ends it and Abort
+// drops it. The answer to the last piece is an FSFile with Path and Size.
+type FSWrite struct {
+	Header
+	RequestID string `json:"request_id"`
+	Upload    string `json:"upload"`
+	SessionID string `json:"session_id"`
+	CWD       string `json:"cwd,omitempty"`
+	Dir       string `json:"dir,omitempty"`
+	Inbox     bool   `json:"inbox,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Off       int64  `json:"off"`
+	Data      []byte `json:"data,omitempty"`
+	Last      bool   `json:"last,omitempty"`
+	Abort     bool   `json:"abort,omitempty"`
 }
 
 // FSFile is the data of a successful fs_read. Text is set for valid UTF-8 text when
@@ -118,7 +187,11 @@ type FSFile struct {
 
 func init() {
 	typeOf[TFSRead] = func() Frame { return &FSRead{} }
-	nameOf[fmt.Sprintf("%T", typeOf[TFSRead]())] = TFSRead
+	typeOf[TFSList] = func() Frame { return &FSList{} }
+	typeOf[TFSWrite] = func() Frame { return &FSWrite{} }
+	for _, name := range []string{TFSRead, TFSList, TFSWrite} {
+		nameOf[fmt.Sprintf("%T", typeOf[name]())] = name
+	}
 }
 
 func init() {

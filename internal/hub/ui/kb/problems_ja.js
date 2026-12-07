@@ -1,5 +1,6 @@
 // Japanese text for the page checker's problem codes (the hub keeps English messages for
 // models and logs). Every code of kb.ProblemCodes has an entry; a hub test checks it.
+import { locale } from "../i18n.js";
 
 /** @type {Record<string, string>} */
 export const PROBLEM_JA = {
@@ -16,6 +17,7 @@ export const PROBLEM_JA = {
   "class-value": "この class は使えない（math と図の class だけ）",
   "clip-ref": "clip-path は同じ図の defs にある clipPath を url(#id) で指す",
   "code-lang": "data-lang は pre の中の code に，言語名で付ける",
+  "basis": "節の根拠の属性: data-basis は settled，observed，hypothesis のどれか．観測の事実は日付，コミット，環境，依存先",
   "comment": "コメントは書けない",
   "control-char": "制御文字が入っている",
   "desc-misplaced": "data-desc の段落は figure の中だけ",
@@ -38,7 +40,6 @@ export const PROBLEM_JA = {
   "heading-empty": "見出しが空",
   "heading-misplaced": "見出しの階層が合わない（h1 は header，h2 は節，h3 は入れ子の節）",
   "heading-missing": "節が見出しで始まっていない",
-  "heading-style": "見出しは短い名詞句で（助詞・述語・句読点で終えない，16 字まで）",
   "heading-text": "この役割の見出しは決まっている",
   "img-alt": "画像には何が写っているかを述べる alt が要る",
   "img-attachment-unknown": "画像がこのページの添付にない（先にアップロードする）",
@@ -129,9 +130,9 @@ function specifics(/** @type {string} */ msg) {
   return out.slice(0, 1); // the name the problem is about comes first; later quotes are the rule's
 }
 
-/** A problem's text for people: the Japanese rule with the names it is about, or the English message for unmapped codes. */
+/** A problem's text for people: in Japanese the rule with the names it is about; otherwise (or for unmapped codes) the hub's English message. */
 export function problemText(/** @type {{code?: string, message?: string}} */ p) {
-  const ja = p.code && PROBLEM_JA[p.code];
+  const ja = locale() === "ja" && p.code && PROBLEM_JA[p.code];
   if (!ja) return p.message || "";
   const s = specifics(p.message || "");
   return s.length ? ja + "：" + s.join("，") : ja;

@@ -2,6 +2,7 @@
 // UIs turn it into the OKLCH tokens of map.css. The CSP forbids style attributes, so a
 // hue is applied as a class (kbh-0 .. kbh-359 set --kb-hue) and depth and display
 // strength as data attributes; hueVars stays for callers that set CSSOM properties.
+import { t } from "../i18n.js";
 
 /** Hues used when a map has none stored yet (the mock-ups' kit order). */
 export const DEFAULT_HUES = [255, 65, 165, 345, 110, 290, 200, 25];
@@ -39,7 +40,11 @@ export function strength(level) {
 }
 
 /** Project node statuses (DESIGN §33.17): verification, and progress for sequence steps. */
-export const STATUS_JA = { unverified: "未検証", verified: "検証済み", refuted: "反証", todo: "未着手", doing: "進行中", done: "完了" };
+export const statusName = (/** @type {string} */ k) => ({ unverified: t("kb.status.unverified"), verified: t("kb.status.verified"), refuted: t("kb.status.refuted"),
+  todo: t("kb.status.todo"), doing: t("kb.status.doing"), done: t("kb.status.done") })[k] || "";
+/** The same names as an object of getters, translated when read (kept for the map views). */
+export const STATUS_JA = Object.defineProperties({}, Object.fromEntries(["unverified", "verified", "refuted", "todo", "doing", "done"]
+  .map((k) => [k, { get: () => statusName(k), enumerable: true }])));
 
 /**
  * A node's display strength: understanding on subject maps; on project maps the status

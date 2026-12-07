@@ -92,46 +92,6 @@ func rawText(n *html.Node) string {
 // collapse trims and collapses all whitespace runs to single spaces.
 func collapse(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// jwidth counts Japanese characters, ASCII as one half.
-func jwidth(t string) float64 {
-	w := 0.0
-	for _, r := range t {
-		if r > 0x2e7f {
-			w++
-		} else {
-			w += 0.5
-		}
-	}
-	return w
-}
-
-// HeadingMax is the heading rule's length limit in Japanese characters.
-const HeadingMax = 16
-
-var headBadEnds = []string{"ない", "ます", "です"}
-
-// headingWarning applies the heading rule; "" when the heading is a noun phrase.
-func headingWarning(text string) string {
-	t := collapse(text)
-	if t == "" {
-		return ""
-	}
-	last, _ := utf8.DecodeLastRuneInString(t)
-	if strings.ContainsRune("はがをにでとのもへやかよねぞ", last) || strings.ContainsRune("るうくすつぬむぶぐ", last) ||
-		last == 'た' || last == 'だ' || strings.ContainsRune("。．、，？！?!:：", last) {
-		return "ends in a particle, a verb ending or punctuation (use a noun phrase)"
-	}
-	for _, e := range headBadEnds {
-		if strings.HasSuffix(t, e) {
-			return "ends in a particle, a verb ending or punctuation (use a noun phrase)"
-		}
-	}
-	if w := jwidth(t); w > HeadingMax {
-		return "longer than 16 Japanese characters"
-	}
-	return ""
-}
-
 var pointTopicEnds = []string{"こと", "理由", "方法", "違い", "か", "とは"}
 var pointCountNouns = []string{"理由", "方法", "違い", "条件", "手順", "特徴", "利点", "欠点"}
 

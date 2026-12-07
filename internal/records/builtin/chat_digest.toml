@@ -33,6 +33,22 @@ type = "list"
 of = "text"
 
 [[fields]]
+key = "verified"
+label = "Verified"
+type = "list"
+description = "Facts the conversation checked, each with what checked it; facts lists what was only stated or inferred."
+
+[[fields.fields]]
+key = "statement"
+type = "text"
+required = true
+
+[[fields.fields]]
+key = "evidence"
+type = "text"
+required = true
+
+[[fields]]
 key = "tasks"
 label = "Tasks"
 type = "list"

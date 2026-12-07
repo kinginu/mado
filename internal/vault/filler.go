@@ -2,7 +2,6 @@ package vault
 
 import (
 	"context"
-	"slices"
 	"sync"
 )
 
@@ -64,21 +63,6 @@ func (r *Registry) Get(user string) Filler {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.m[user]
-}
-
-// Users lists the users with a browser.
-func (r *Registry) Users() []string {
-	if r == nil {
-		return nil
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var out []string
-	for u := range r.m {
-		out = append(out, u)
-	}
-	slices.Sort(out)
-	return out
 }
 
 // OnChange registers the callback run after every Set (the worker resends vault_status).

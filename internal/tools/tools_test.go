@@ -16,6 +16,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 func TestPrivate(t *testing.T) {
@@ -265,7 +267,7 @@ func TestConfigAndRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := New(c, keys)
-	if got := strings.Join(r.Names(), ","); got != "fetch_url" || c.Image.Kind != "none" || c.FetchMaxChars != 20000 {
+	if got := strings.Join(r.Names(), ","); got != toolname.FetchURL || c.Image.Kind != "none" || c.FetchMaxChars != 20000 {
 		t.Fatalf("defaults: %s %+v", got, c)
 	}
 	off := false
@@ -275,11 +277,11 @@ func TestConfigAndRegistry(t *testing.T) {
 	}
 	r = New(c, keys)
 	if got := strings.Join(r.Names(), ","); got != "web_search,generate_image" || c.Image.Model != "gpt-image-1" ||
-		c.Image.BaseURL != "https://api.openai.com" || strings.Join(r.CodeNames(), ",") != "web_search" {
+		c.Image.BaseURL != "https://api.openai.com" || strings.Join(r.CodeNames(), ",") != toolname.WebSearch {
 		t.Fatalf("names %s %+v", got, c)
 	}
 	defs := r.Defs()
-	if len(defs) != 2 || defs[1].Name != "generate_image" || !strings.Contains(string(defs[1].InputSchema), `"enum":["1024x1024","1536x1024","1024x1536","auto"]`) {
+	if len(defs) != 2 || defs[1].Name != toolname.GenerateImage || !strings.Contains(string(defs[1].InputSchema), `"enum":["1024x1024","1536x1024","1024x1536","auto"]`) {
 		t.Fatalf("defs %+v", defs)
 	}
 	for _, d := range defs {
@@ -301,16 +303,16 @@ func TestConfigAndRegistry(t *testing.T) {
 	// Run: unknown tools, bad input and validation errors are tool errors.
 	ctx := context.Background()
 	var te Error
-	if _, err := r.Run(ctx, "fetch_url", json.RawMessage(`{"url":"https://x"}`)); !errors.As(err, &te) {
+	if _, err := r.Run(ctx, toolname.FetchURL, json.RawMessage(`{"url":"https://x"}`)); !errors.As(err, &te) {
 		t.Errorf("disabled tool: %v", err)
 	}
-	if _, err := r.Run(ctx, "web_search", json.RawMessage(`[1]`)); !errors.As(err, &te) {
+	if _, err := r.Run(ctx, toolname.WebSearch, json.RawMessage(`[1]`)); !errors.As(err, &te) {
 		t.Errorf("bad input: %v", err)
 	}
-	if _, err := r.Run(ctx, "web_search", json.RawMessage(`{"query":"  "}`)); !errors.As(err, &te) {
+	if _, err := r.Run(ctx, toolname.WebSearch, json.RawMessage(`{"query":"  "}`)); !errors.As(err, &te) {
 		t.Errorf("empty query: %v", err)
 	}
-	if _, err := r.Run(ctx, "generate_image", json.RawMessage(`{"prompt":"x","size":"1x1"}`)); err == nil || !strings.Contains(err.Error(), "size must be") {
+	if _, err := r.Run(ctx, toolname.GenerateImage, json.RawMessage(`{"prompt":"x","size":"1x1"}`)); err == nil || !strings.Contains(err.Error(), "size must be") {
 		t.Errorf("bad size: %v", err)
 	}
 	var nilReg *Registry

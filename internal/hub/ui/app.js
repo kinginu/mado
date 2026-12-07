@@ -20,6 +20,11 @@ import { TypeView, TypesIndexView } from "./views/records.js";
 import { LocationView } from "./views/location.js";
 import { ApprovalsView } from "./views/approvals.js";
 import { KBHomeView } from "./views/kb_home.js";
+import { HomeView } from "./views/home.js";
+import { Explorer, FolderView } from "./views/explorer.js";
+import { ProjectDock } from "./views/project_dock.js";
+import { listPages } from "./kb/pages_api.js";
+import { getProject, startProjectChat, projectHref } from "./kb/projects_api.js";
 import { KBPageView } from "./views/kb_page.js";
 import { KBMapView } from "./views/kb_map.js";
 import { KBReadingView } from "./views/kb_reading.js";
@@ -33,7 +38,10 @@ import { start as startSync } from "./kb/offline_sync.js";
 import { OfflineBar, finishPendingLogout } from "./kb/offline_ui.js";
 import { bindUser as bindMarks } from "./kb/marks.js";
 import { MachineView } from "./views/machine.js";
-import { cx } from "./util.js";
+import { cx, themePref, setThemePref } from "./util.js";
+import { t, initLocale, setLocale, onLocale } from "./i18n.js";
+
+initLocale();
 
 /** Paths the SPA handles (ui.go serves the shell for the same list). */
 const spaPaths = new Set(["/", "/new", "/usage", "/settings", "/admin/users", "/profiles", "/history", "/audit", "/admin/enroll", "/admin/machines", "/inbox", "/approvals"]);
@@ -43,6 +51,18 @@ function spaRoute(/** @type {string} */ path) {
     path === "/location" || // the location settings (DESIGN §30.12)
     path === "/sessions" || /^\/machines\/[^/]+$/.test(path) || // the session record (DESIGN §34.11)
     /^\/kb(\/(reading|links|access|offline)|\/(pages|maps|sessions)\/[^/]+)?$/.test(path); // the knowledge base (DESIGN §33.12)
+}
+
+/** A project page with its conversations panel beside it (DESIGN §37.5). */
+function ProjectFrame({ app, id, search }) {
+  const sid = new URLSearchParams(search).get("s") || "";
+  const [open, setOpen] = useState(!!sid);
+  const setSid = (/** @type {string} */ v) => { app.navigate(projectHref(id, v) + location.hash, true); if (v) setOpen(true); };
+  return html`<div class=${cx("pc-wrap", open && "dock-open")}>
+    <${KBPageView} key=${id} app=${app} id=${id} />
+    <${ProjectDock} app=${app} project=${id} sid=${sid} onSid=${setSid} open=${open} onClose=${() => setOpen(false)} />
+    <button type="button" class="pc-dockbtn" onClick=${() => setOpen(true)}>${t("dock.title")}</button>
+  </div>`;
 }
 
 /** The knowledge views (DESIGN §33.12); each lives in its own module. */
@@ -65,12 +85,14 @@ function App() {
   const [me, setMe] = useState(null);
   const [bootErr, setBootErr] = useState("");
   const [, setNet] = useState(0); // re-render when the hub comes and goes (DESIGN §33.22)
+  const [lang, setLang] = useState(0); // bumps on a locale change: the whole tree renders again
   const [loc, setLoc] = useState({ path: location.pathname, search: location.search });
   const [sessions, setSessions] = useState([]);
   const [approvals, setApprovals] = useState(/** @type {any[]} */ ([])); // pending, across sessions (DESIGN §31.10)
   const [drawer, setDrawer] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [panel, setPanel] = useState(readPanelPref);
+  const [pageTypes, setPageTypes] = useState(/** @type {Record<string, string>|null} */ (null));
   const refreshTimer = useRef(0);
   const approvalTimer = useRef(0);
 
@@ -107,11 +129,15 @@ function App() {
       if (!off && finishPendingLogout(m.csrf)) return;
       if (!off) setCSRF(m.csrf);
       bindMarks(m.sub);
+      if (m.locale) setLocale(m.locale);
+      if (m.theme && m.theme !== themePref()) setThemePref(m.theme);
       setMe(m);
       startSync();
+      if (m.kb) listPages().then((r) => setPageTypes(Object.fromEntries((r.pages || []).map((/** @type {any} */ p) => [p.id, p.type]))), () => setPageTypes({}));
       if ((off || offline.isOffline()) && m.kb && location.pathname === "/") navigate("/kb", true);
-    }, (e) => setBootErr(e.status === 0 || e.status >= 500 ? "ハブに接続できない（オフラインか，VPN が切れている）" : e.message));
+    }, (e) => setBootErr(e.status === 0 || e.status >= 500 ? t("app.offline_boot") : e.message));
     boot();
+    const offLang = onLocale(() => setLang((n) => n + 1));
     let was = offline.isOffline();
     const offNet = offline.subscribe(() => {
       const now = offline.isOffline();
@@ -142,17 +168,25 @@ function App() {
     };
     if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", onSW);
     return () => {
-      clearInterval(t); offNet(); window.removeEventListener("popstate", onPop); document.removeEventListener("click", onClick);
+      clearInterval(t); offNet(); offLang(); window.removeEventListener("popstate", onPop); document.removeEventListener("click", onClick);
       if ("serviceWorker" in navigator) navigator.serviceWorker.removeEventListener("message", onSW);
     };
   }, []);
+
+  // a page made since the types were read: read them again (the project frame needs its type)
+  useEffect(() => {
+    const k = /^\/kb\/pages\/([^/]+)$/.exec(loc.path);
+    if (k && pageTypes && !(decodeURIComponent(k[1]) in pageTypes) && !offline.isOffline()) {
+      listPages().then((r) => setPageTypes(Object.fromEntries((r.pages || []).map((/** @type {any} */ p) => [p.id, p.type]))), () => {});
+    }
+  }, [loc.path, !!pageTypes]);
 
   useEffect(() => {
     const t = loc.path.startsWith("/s/") ? (sessions.find((s) => "/s/" + s.id === loc.path) || {}).title : null;
     document.title = t ? `${t} · mado` : "mado";
   }, [loc, sessions]);
 
-  if (!me && bootErr) return html`<div class="boot boot-err"><p>${bootErr}</p><button type="button" onClick=${() => location.reload()}>もう一度</button></div>`;
+  if (!me && bootErr) return html`<div class="boot boot-err"><p>${bootErr}</p><button type="button" onClick=${() => location.reload()}>${t("app.retry")}</button></div>`;
   if (!me) return html`<div class="boot">mado</div>`;
 
   const togglePanel = () => {
@@ -161,8 +195,16 @@ function App() {
     try { localStorage.setItem("mado.panel", v ? "open" : "closed"); } catch (e) { /* private mode */ }
   };
   // Opens the right panel (the sheet on phones) without changing the saved preference.
-  const showPanel = () => { setPanel(true); setSheet(true); };
-  const app = { me, navigate, refreshSessions, refreshApprovals, setDrawer, setSheet, togglePanel, showPanel };
+  const app = { me, navigate, refreshSessions, refreshApprovals, setDrawer, setSheet, togglePanel };
+  // "+" beside a project in the recents: a chat with the project's defaults, opened in its panel
+  const newInProject = async (/** @type {string} */ pid) => {
+    try {
+      const d = await getProject(pid);
+      const sid = await startProjectChat(me, pid, d.settings || {});
+      refreshSessions();
+      navigate(projectHref(pid, sid));
+    } catch (e) { toast(/** @type {any} */ (e).message); }
+  };
   const m = /^\/s\/([^/]+)$/.exec(loc.path);
   const hm = /^\/history\/([^/]+)$/.exec(loc.path);
   const params = new URLSearchParams(loc.search);
@@ -171,6 +213,7 @@ function App() {
   const kb = /^\/kb(?:\/(pages|maps|sessions|reading|links|access|offline)(?:\/([^/]+))?)?$/.exec(loc.path);
   const isOff = offline.isOffline();
   let view;
+  let explorer = false;
   if (m && isOff) view = html`<${KBOfflineTranscript} key=${m[1]} app=${app} id=${decodeURIComponent(m[1])} />`;
   else if (isOff && !(kb && me.kb)) view = html`<${OfflineElsewhere} app=${app} />`;
   else if (m) view = html`<${SessionView} key=${m[1]} id=${decodeURIComponent(m[1])} app=${app} />`;
@@ -185,7 +228,16 @@ function App() {
   else if (day && me.records) view = html`<${DayView} app=${app} date=${day[1] || ""} />`;
   else if (rec && me.records) view = rec[1] ? html`<${TypeView} key=${rec[1]} app=${app} name=${decodeURIComponent(rec[1])} />` : html`<${TypesIndexView} app=${app} />`;
   else if (loc.path === "/location" && me.records) view = html`<${LocationView} app=${app} />`;
-  else if (kb && me.kb) view = kbView(kb[1] || "", decodeURIComponent(kb[2] || ""), app);
+  else if (kb && me.kb && kb[1] === "pages" && kb[2] && pageTypes && pageTypes[decodeURIComponent(kb[2])] === "project" && !isOff) {
+    view = html`<${ProjectFrame} key=${kb[2]} app=${app} id=${decodeURIComponent(kb[2])} search=${loc.search} />`;
+  } else if (kb && me.kb && (!kb[1] || (kb[1] === "pages" && kb[2]))) {
+    // the explorer: the folder tree beside a folder listing or a page (DESIGN §37.4)
+    explorer = true;
+    const pid = kb[1] ? decodeURIComponent(kb[2] || "") : "", folder = params.get("folder") || "";
+    view = html`<${Explorer} app=${app} pageID=${pid} folder=${folder}>${(/** @type {any} */ a) => (pid ? kbView("pages", pid, a)
+      : folder ? html`<${FolderView} key=${folder} app=${a} path=${folder} />` : kbView("", "", a))}<//>`;
+  } else if (kb && me.kb) view = kbView(kb[1] || "", decodeURIComponent(kb[2] || ""), app);
+  else if (loc.path === "/" && me.kb && !isOff) view = html`<${HomeView} app=${app} />`;
   else if (loc.path === "/sessions") view = html`<${SessionsView} app=${app} search=${loc.search} />`;
   else if (/^\/machines\/[^/]+$/.test(loc.path)) {
     const name = decodeURIComponent(loc.path.slice("/machines/".length));
@@ -197,8 +249,8 @@ function App() {
   else view = html`<${NewView} app=${app} kind=${params.get("kind") || ""}
     preset=${{ machine: params.get("machine") || "", cwd: params.get("cwd") || "" }} />`;
 
-  return html`<div class=${cx("app", m && !isOff ? "has-panel" : "no-panel", m && !isOff && !panel && "panel-closed", drawer && "drawer-open", sheet && "sheet-open")}>
-    <${Sidebar} me=${me} sessions=${sessions} current=${m ? m[1] : ""} path=${loc.path} approvals=${approvals.length} />
+  return html`<div class=${cx("app", m && !isOff ? "has-panel" : "no-panel", m && !isOff && !panel && "panel-closed", drawer && "drawer-open", sheet && "sheet-open", explorer && "explorer")}>
+    <${Sidebar} me=${me} sessions=${sessions} current=${m ? m[1] : ""} path=${loc.path} approvals=${approvals.length} onNewInProject=${me.kb ? newInProject : null} />
     ${view}
     ${((kb && me.kb) || isOff) && html`<${OfflineBar} />`}
     <div class="scrim" onClick=${() => { setDrawer(false); setSheet(false); }}></div>

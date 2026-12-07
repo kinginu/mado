@@ -8,6 +8,7 @@ import (
 
 	"github.com/kinginu/mado/internal/approval"
 	"github.com/kinginu/mado/internal/kb"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
@@ -16,11 +17,8 @@ import (
 // request, applied in one transaction once the owner approves. A rejected or expired
 // proposal never touches the map.
 
-// kbProposeTool is the tool name the request and its handler are registered under.
-const kbProposeTool = "kb_propose"
-
 func init() {
-	kbSetups = append(kbSetups, func(h *Hub) { h.registerApproval(kbProposeTool, kbProposeHandler{h}) })
+	kbSetups = append(kbSetups, func(h *Hub) { h.registerApproval(toolname.KBPropose, kbProposeHandler{h}) })
 }
 
 // KBProposal is the input of kb_propose.
@@ -46,7 +44,7 @@ type kbProposalCont struct {
 
 // kbProposeStructure is the entry point for the ai-tools track: it validates the
 // proposal against the owner's map, lays it out, and returns the tool result that
-// asks for approval (the approval gate stores it under kbProposeTool). lang ("ja" or
+// asks for approval (the approval gate stores it under toolname.KBPropose). lang ("ja" or
 // "en") is the language of the card. Invalid proposals return a tools.Error naming
 // the problem; nothing is stored either way.
 func (h *Hub) kbProposeStructure(ctx context.Context, owner, sessionID, model string, p KBProposal, lang string) (tools.Result, error) {

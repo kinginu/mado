@@ -14,10 +14,10 @@ of kind `web`, `issue`, `pr` and `paper`, see "References").
 
 | element | attributes | rule | reader view |
 |---|---|---|---|
-| `article` | `data-type` = a page type (§ "Page types"); `data-item` = the id of the item the page describes (optional) | exactly one, the whole page | `# title {#page}` and a line `種類 \| 項目 \| properties` |
+| `article` | `data-type` = a page type (§ "Page types"); `data-item` = the id of the item the page describes (optional); `data-basis` = the page's default label (optional, see "Basis of statements") | exactly one, the whole page | `# title {#page}` and a line `種類 \| 項目 \| properties` |
 | `header` | | first child: `h1`, then at most one `dl` of properties | (in the first two lines) |
 | `dl` in `header` | | `dt` from the page type's property list (`章` for the lecture types); creation and review state are provenance, not page text | `章: 12` |
-| `section` | `id` (required, `[a-z][a-z0-9-]*`, unique in the page); `data-role` (required, list below); `data-item` (optional, space-separated item ids it describes) | first child is its heading; nests one level (nested sections are `part` or `example`) | `## heading {#id role=… item=…}` |
+| `section` | `id` (required, `[a-z][a-z0-9-]*`, unique in the page); `data-role` (required, list below); `data-item` (optional, space-separated item ids it describes); the basis attributes (optional, see "Basis of statements") | first child is its heading; nests one level (nested sections are `part` or `example`) | `## heading {#id role=… item=…}` |
 | `h1` `h2` `h3` | | `h1` in the header, `h2` opens a top-level section, `h3` a nested one; nowhere else | (the `#` lines) |
 
 Roles and their fixed headings (short nouns, 体言止め; the checker requires exactly these):
@@ -36,16 +36,14 @@ Roles and their fixed headings (short nouns, 体言止め; the checker requires 
 A page type may add roles with their fixed headings (a project type adds, for
 example, `requirements` 要件, `design` 設計案, `risks` リスク, `milestones`
 マイルストーン, `references` 参照); the fixed heading of a role is defined once, in the
-type file that introduces it, and must follow the heading rule.
+type file that introduces it, and is a short noun.
 
-`part` is a sub-topic; its heading is written by the author. **Heading rule** (a
-checker warning with the line number, applied to `h1`–`h3` and to `dt` terms outside
-the header): a noun or noun phrase, so no trailing particle (は が を に で と の も へ
-や か よ ね ぞ), no verb or copula ending (う-row kana, た, だ, ない, ます, です), no
-sentence punctuation, and at most 16 Japanese characters (ASCII counts as half). Step
+`part` is a sub-topic; its heading is written by the author, a short noun phrase
+(体言止め) that names the section, since headings are read as the page's outline. Step
 sections are numbered by the renderer, so their headings are bare nouns (発行,
-ディスパッチ, 結果書き込み). `summary` is one `p` of 1 to 2 sentences; `checkpoints`
-(要点) is one `ul` of 3 to 6 points.
+ディスパッチ, 結果書き込み). `summary` is one `p` of 1 to 2 sentences, so it stays a
+summary; `checkpoints` (要点) is one `ul` of 3 to 6 points, enough to carry the topic and
+few enough to remember. Outside these counts the checker warns and the page still saves.
 
 ### 要点 (role `checkpoints`)
 
@@ -122,7 +120,7 @@ the page; it is server data (DESIGN §33.8).
 | `figure` | `id` (optional) | exactly one medium: inline `svg`, image `img`, widget `template`, or record `div`; then `figcaption` (required); then `p data-desc` (required except for records) | `[図: caption] description`, `[画像: caption] description` + a line `（代替テキスト: alt／添付: NAME）`, `[対話図: caption] description`, `[データ: caption]` + its rows as a Markdown table |
 | `img` | `src` = `attachment:NAME` (required); `alt` (required, at most 1000 bytes); `width`, `height` (optional, whole pixels 1 to 9999) | only as the medium of a `figure`; see "Images" | (in the figure line) |
 | `template data-widget` | `data-height` (initial px) | free HTML, CSS and JS; never runs in the page | replaced by caption and description |
-| `div data-record` | `data-record` = record id | placeholder for a live view of a record (DESIGN §29) | the record's rows as a table, subject to the access rules |
+| `div data-record` | `data-record` = a record id, or `type:NAME[@FROM..TO][?query]` (see "Record tables") | placeholder for a live view of records (DESIGN §29) | the records' rows as a table, subject to the access rules |
 
 **Why no spans in tables:** a table must become a Markdown table in the reader view
 and must stay readable on a phone; both break with merged cells. Split the table or use
@@ -140,6 +138,66 @@ page, storage or cookies) with a Content-Security-Policy meta tag (`default-src
 the network. The theme colours arrive as CSS variables `--bg --ink --soft --line
 --accent --accent-ink --tint --warn --font`, and the widget reports its height by
 `postMessage`.
+
+## Record tables
+
+`type:NAME` shows the latest 50 records of a type, `type:NAME@2026-11-01..2026-11-30`
+those of a date range. A query after `?` makes the embed a live table that the page
+view sorts and filters:
+
+```html
+<figure><div data-record="type:issue?status=active,waiting&amp;sort=-updated&amp;cols=number,title,status,blocker"></div>
+<figcaption>Open issues</figcaption></figure>
+```
+
+| key | value |
+|---|---|
+| `project` | a project page id, or `*` for every project; without it a project-scoped type (such as `issue`) shows the records of the page's own project (DESIGN §38.1), any other type every record |
+| `sort` | a top-level field key or `date`, `-` first for descending; default newest first |
+| `cols` | field keys separated by commas (and `date`); default the type's columns |
+| `limit` | 1 to 500 rows; default 200 |
+| `KEY=v1,v2` | keeps records whose field `KEY` is one of the values (a list field: any element) |
+| `KEY!=v1,v2` | keeps the others |
+
+Parts are joined with `&` (written `&amp;` in the HTML source); values have no spaces,
+quotes, commas or `& = < >`. The reader view shows at most 30 rows and the count of the
+rest, with the `record_query` call that reads them. The table is cached with the page for
+offline reading. `type:issue` reads the work items of kind issue (the type `work`, DESIGN §39.2).
+
+## Basis of statements
+
+Each section can say what its statements rest on. `data-basis` is one of `settled`
+(textbook knowledge, a definition, a spec), `observed` (measured or seen in a given
+setting) or `hypothesis` (believed, not checked). A nested section inherits its
+parent's label, a section without one the article's `data-basis`, then the default of
+the nearest folder (a setting, e.g. textbook folders settled, project folders observed).
+
+An `observed` section may carry the facts of the observation:
+
+| attribute | value |
+|---|---|
+| `data-observed` | the date of the observation, `YYYY-MM-DD`; without it the date the section was last written |
+| `data-commit` | the commit or version it was observed at |
+| `data-env` | the environment, one line (a machine, a board, a build) |
+| `data-depends` | space-separated paths, components or versions it depends on |
+
+```html
+<section id="rounding" data-role="part" data-basis="observed" data-observed="2026-11-20"
+  data-commit="9f3c2e1" data-env="P300" data-depends="tt_llk/sfpu_add.h"><h2>丸めの規則</h2>…</section>
+```
+
+What the system knows itself is not page text: which session wrote the section and
+when (provenance), its re-verifications (`page_write op=verify`, with the date and the session),
+and its corrections (`page_write op=correct`: what was believed, what replaced it, the evidence,
+the date and the session). A correction keeps the history and flags every section of
+another page that links to the corrected one (`page:ID#section`) for review. The reader
+view tags each section:
+
+```
+## 丸めの規則 {#rounding role=part v=3} [observed 2026-11-20 9f3c2e1 P300; re-verified 2026-11-28; depends tt_llk/sfpu_add.h] [corrected 2026-11-20: was "add/sub truncate"]
+## リングの同期 {#sync v=2} [observed 2026-11-28 e52c910 qb2] [basis changed: cites ring-hang#cause, corrected 2026-12-03 (was "…")]
+## Blackhole との違い {#bh v=1} [hypothesis]
+```
 
 ## Inline elements
 

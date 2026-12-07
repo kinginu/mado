@@ -2,44 +2,30 @@ package hub
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/kinginu/mado/internal/approval"
-	"github.com/kinginu/mado/internal/chat"
 	"github.com/kinginu/mado/internal/kb"
-	"github.com/kinginu/mado/internal/messages"
+	"github.com/kinginu/mado/internal/prompts"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
-// The knowledge tools for models (DESIGN §33.10, §33.19): constant definitions, every
-// read through kb.Access, every result capped at 16 KB with a handle for the rest,
-// and a read event for every section of a page a model is given.
-
-// Tool names.
-const (
-	toolKBOutline = "kb_outline"
-	toolKBMap     = "kb_map"
-	toolKBRead    = "kb_read"
-	toolKBSearch  = "kb_search"
-	toolKBCreate  = "kb_page_create"
-	toolKBPatch   = "kb_patch"
-	toolKBItem    = "kb_item"
-	toolKBPropose = kbProposeTool
-	toolKBMore    = "kb_more"
-	toolKBGuide   = "kb_guide"
-	toolKBStatus  = "kb_status"
-)
+// The knowledge operations behind the hub tools (DESIGN §33.19, §35.1), under their
+// earlier tool names: every read through kb.Access, every result capped at 16 KB with
+// a handle for the rest, and a read event for every section of a page a model is given.
 
 // kbResultCap is the most a tool result carries; the marker of a cut part fits in
 // kbMarkerRoom.
 const (
-	kbResultCap  = 16 << 10
+	kbResultCap  = prompts.KBResultCap
 	kbMarkerRoom = 96
 )
 
@@ -63,77 +49,14 @@ func kbSchema(props map[string]any, required ...string) json.RawMessage {
 
 var kbPatchItem = map[string]any{"type": "object", "properties": map[string]any{
 	"op":      map[string]any{"type": "string", "enum": []string{"replace", "insert", "delete"}},
-	"id":      strProp("replace, delete: the section id"),
-	"version": intProp("replace, delete: the section's v=N as kb_read showed it"),
-	"after":   strProp("insert: the section id to insert after"),
-	"parent":  strProp("insert: the section to insert into as its first nested section (when after is empty)"),
-	"html":    strProp("replace, insert: exactly one <section id data-role> element in the page vocabulary"),
+	"id":      strProp("replace, delete: the section id."),
+	"version": intProp("replace, delete: the v=N read showed."),
+	"after":   strProp("insert: after this section."),
+	"parent":  strProp("insert: into this section, first (without after)."),
+	"html":    strProp("replace, insert: one <section id data-role> element."),
 }, "required": []string{"op"}, "additionalProperties": false}
 
-// kbToolDefs are the definitions; constants, so the list's bytes never change.
-var kbToolDefs = []messages.Tool{
-	{Name: toolKBOutline, Description: "Start here for the user's knowledge base: an outline of their maps, one line per node " +
-		"(item id, label, how its children relate, flags for pages, unread text and understanding). Then kb_map for a subtree with " +
-		"page links and versions, kb_read for a page, kb_search for text, kb_guide before writing. Hidden content is simply absent.",
-		InputSchema: kbSchema(map[string]any{"budget": intProp("Token budget, 200 to 8000; default 1500. Deeper levels are cut first.")})},
-	{Name: toolKBMap, Description: "One map or a subtree: nodes with labels, group kinds, the page#section describing each node " +
-		"and that section's version, and the cross-links. Use the ids from kb_outline.",
-		InputSchema: kbSchema(map[string]any{"map": strProp("Map id."), "root": strProp("Item id of the subtree's root (optional)."),
-			"depth": intProp("Levels below the root (optional; default all).")}, "map")},
-	{Name: toolKBRead, Description: "Read a page, or one section, in the reader view: Markdown-like text where every section " +
-		"marker carries {#id v=N}; v=N is the version token kb_patch needs. Ends with the generated 関連 block (the page's place " +
-		"on the maps). Pages marked [ask] need the owner's approval; the read becomes a request.",
-		InputSchema: kbSchema(map[string]any{"page": strProp("Page id."), "section": strProp("Section id (optional; default the whole page)."),
-			"cursor": intProp("Byte offset to continue from (optional).")}, "page")},
-	{Name: toolKBSearch, Description: "Full-text search over the pages (terms of 3+ characters by trigram, shorter ones by " +
-		"substring). Hits: page id#section, title, path, the page's first 要点, a snippet. [ask] hits show id and title only.",
-		InputSchema: kbSchema(map[string]any{"q": strProp("Words; every word must occur."),
-			"prefix": strProp("Only pages under this path (optional)."), "map": strProp("Only pages describing items on this map (optional)."),
-			"limit": intProp("Pages, at most 20; default 10.")}, "q")},
-	{Name: toolKBCreate, Description: "Create a page in the fixed vocabulary from its type's skeleton (kb_guide topic=type:<name>). " +
-		"Give the sections you write as HTML, one <section> each with id and data-role; missing required sections start empty. " +
-		"Returns the section ids and versions, or the checker's problems with the rules to fix them.",
-		InputSchema: kbSchema(map[string]any{
-			"type": strProp("Page type: concept, comparison, procedure, project or note."), "id": strProp("New page id [a-z0-9][a-z0-9-]*."),
-			"path": strProp("Folder path and name, segments joined by /."), "title": strProp("Page title (a short noun phrase)."),
-			"item":     strProp("Item id the page describes (optional; find or create it with kb_item)."),
-			"sections": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Section elements in skeleton order."},
-			"summary":  strProp("One line on what you wrote (optional).")}, "type", "id", "path", "title")},
-	{Name: toolKBPatch, Description: "Edit a page by sections, all or nothing: replace or delete a section quoting its version " +
-		"from kb_read (never invent one), insert a new section after another or into a parent. A stale version answers with the " +
-		"current version and text: redo the edit on it. Checker problems come back with section, line, code and the rule.",
-		InputSchema: kbSchema(map[string]any{"page": strProp("Page id."),
-			"patches": map[string]any{"type": "array", "items": kbPatchItem, "description": "Applied in order."},
-			"summary": strProp("One line on what changed and why.")}, "page", "patches", "summary")},
-	{Name: toolKBItem, Description: "Items are the concepts maps place and pages describe. op=find {q}; op=create {id, ja, en, " +
-		"gloss_ja?, gloss_en?}; op=update {id, ja?, en?, gloss_ja?, gloss_en?}; op=link {id, page, section, version}: mark a " +
-		"section as describing the item (data-item), a patch guarded by the section's version.",
-		InputSchema: kbSchema(map[string]any{"op": map[string]any{"type": "string", "enum": []string{"find", "create", "update", "link"}},
-			"q": strProp("find: words in labels, glosses or ids."), "id": strProp("Item id [a-z0-9][a-z0-9-]*."),
-			"ja": strProp("Japanese label."), "en": strProp("English label."), "gloss_ja": strProp("Japanese gloss."),
-			"gloss_en": strProp("English gloss."), "page": strProp("link: page id."), "section": strProp("link: section id."),
-			"version": intProp("link: the section's version.")}, "op")},
-	{Name: toolKBPropose, Description: "Propose structure changes to a map (insert, move, remove nodes, group kinds, reorder, " +
-		"cross-links). The owner approves them on a card; nothing changes before. " +
-		"changes: [{op: insert|move|remove|group|reorder|link|unlink, item, parent?, at?, new?: {id, ja, en}, group?: " +
-		"plain|alternatives|sequence|tradeoff|parts, axis_ja?, trait_ja?, expect?, subtree?, order?, to?, ja?}].",
-		InputSchema: kbSchema(map[string]any{"map": strProp("Map id."),
-			"changes": map[string]any{"type": "array", "items": map[string]any{"type": "object"}, "description": "Structure operations."},
-			"reason":  strProp("Why, in one or two sentences, for the owner.")}, "map", "changes", "reason")},
-	{Name: toolKBMore, Description: "The next part of a result that ended with [more: kb_more handle=… cursor=…]. Handles last one hour.",
-		InputSchema: kbSchema(map[string]any{"handle": strProp("The handle."), "cursor": intProp("The cursor from the marker.")}, "handle")},
-	{Name: toolKBGuide, Description: "The writing guide for pages: the workflow, page types and skeletons, the 要点 rule, headings, " +
-		"links, math, figures, widgets, records, citations, checker problems. Read it before writing; no topic lists the topics.",
-		InputSchema: kbSchema(map[string]any{"topic": strProp("Topic name, e.g. workflow, checkpoints, type:concept (optional).")})},
-	{Name: toolKBStatus, Description: "Set a node's status on a project map (| kind project in kb_outline): verification " +
-		"(unverified, verified, refuted) or, for sequence steps, progress (todo, doing, done). Use it only after a verification " +
-		"result or a milestone change you were told about or saw, never on your own guess. Recorded with your model and session.",
-		InputSchema: kbSchema(map[string]any{"map": strProp("Map id."), "item": strProp("Item id of the node."),
-			"status": map[string]any{"type": "string", "enum": kb.NodeStatusNames()},
-			"note":   strProp("What showed it, in one line (optional; at most 500 characters).")}, "map", "item", "status")},
-}
-
-// kbToolSet is the knowledge tools of one session. approved names the grant key the
+// kbToolSet is the knowledge operations of one session. approved names the grant key the
 // owner approved for this run (an ask read resumed by its approval).
 type kbToolSet struct {
 	h        *Hub
@@ -141,15 +64,6 @@ type kbToolSet struct {
 	approved string
 	r        *kb.Reader
 }
-
-func (h *Hub) kbTools(c toolCtx) chat.ToolSet {
-	if h.kb == nil || c.S == nil {
-		return nil
-	}
-	return &kbToolSet{h: h, c: c}
-}
-
-func (t *kbToolSet) Defs() []messages.Tool { return kbToolDefs }
 
 // kbToolRounds is the round limit of a lightweight turn that offers the knowledge
 // tools: outline, map, read, guide, patch, item and propose take about a dozen.
@@ -212,28 +126,32 @@ func (t *kbToolSet) Run(ctx context.Context, name string, input json.RawMessage)
 	var res tools.Result
 	var err error
 	switch name {
-	case toolKBOutline:
+	case toolname.KBOutline:
 		res, err = t.outline(ctx, input)
-	case toolKBMap:
+	case toolname.KBMap:
 		res, err = t.mapTool(ctx, input)
-	case toolKBRead:
+	case toolname.KBRead:
 		res, err = t.read(ctx, input)
-	case toolKBSearch:
+	case toolname.KBSearch:
 		res, err = t.search(ctx, input)
-	case toolKBCreate:
+	case toolname.KBPageCreate:
 		res, err = t.create(ctx, input)
-	case toolKBPatch:
+	case toolname.KBPatch:
 		res, err = t.patch(ctx, input)
-	case toolKBItem:
+	case toolname.KBItem:
 		res, err = t.item(ctx, input)
-	case toolKBPropose:
+	case toolname.KBPropose:
 		res, err = t.propose(ctx, input)
-	case toolKBMore:
+	case toolname.KBMore:
 		res, err = t.more(ctx, input)
-	case toolKBGuide:
+	case toolname.KBGuide:
 		res, err = t.guide(input)
-	case toolKBStatus:
+	case toolname.KBStatus:
 		res, err = t.status(ctx, input)
+	case toolname.KBVerify:
+		res, err = t.verify(ctx, input)
+	case toolname.KBCorrect:
+		res, err = t.correct(ctx, input)
 	default:
 		return tools.Result{}, tools.Error("unknown tool " + name)
 	}
@@ -259,12 +177,12 @@ func (t *kbToolSet) capText(ctx context.Context, text string, cursor int, pageID
 	return withMarker(part, id, next), next, nil
 }
 
-// withMarker replaces the reader's continuation line with the kb_more marker.
+// withMarker replaces the reader's continuation line with the read marker.
 func withMarker(part, handle string, next int) string {
 	if i := strings.LastIndex(part, "[続き cursor="); i >= 0 {
 		part = part[:i]
 	}
-	return part + fmt.Sprintf("[more: kb_more handle=%s cursor=%d]\n", handle, next)
+	return part + fmt.Sprintf("[more: read handle=more:%s cursor=%d]\n", handle, next)
 }
 
 func (t *kbToolSet) more(ctx context.Context, input json.RawMessage) (tools.Result, error) {
@@ -294,14 +212,15 @@ func (t *kbToolSet) more(ctx context.Context, input json.RawMessage) (tools.Resu
 		part, end = withMarker(part, hd.ID, next), next
 	}
 	if hd.PageID != "" {
-		t.readEvent(ctx, hd.PageID, kb.SectionsIn(hd.Text, in.Cursor, end), "kb_more")
+		t.readEvent(ctx, hd.PageID, kb.SectionsIn(hd.Text, in.Cursor, end), "read: more")
 	}
 	return tools.Result{Text: part}, nil
 }
 
 // --- reads and their audit
 
-// readEvent records the sections a model was given, with its model and provider.
+// readEvent records the sections a model was given, with its model and provider. The
+// summaries are stored keys the UI translates (kb/page_util.js), so they stay literal.
 func (t *kbToolSet) readEvent(ctx context.Context, pageID string, sections []string, summary string) {
 	if len(sections) == 0 {
 		return
@@ -392,25 +311,18 @@ func (t *kbToolSet) sectionVersions(ctx context.Context, pageID string) (map[str
 	return out, nil
 }
 
-// kbTypeGrant is the grant key of an ask record type; page keys are kb_read:<page id>,
-// and page ids hold no colon, so a page named like a type cannot open the type.
-func kbTypeGrant(typ string) string { return "kb_read:type:" + typ }
+// Grant keys of ask reads: read:page:<id>, read:type:<record type>, read:branch:<map>/<item>.
+func kbPageGrant(id string) string  { return "read:page:" + id }
+func kbTypeGrant(typ string) string { return "read:type:" + typ }
+
+const kbBranchGrant = "read:branch:"
 
 // recordEmbed resolves a page's record embeds through the access rules: a hidden
 // type reads as no records, an ask type points at record_query.
-func (t *kbToolSet) recordEmbed(v *kb.AccessView) func(context.Context, string) (string, error) {
+func (t *kbToolSet) recordEmbed(v *kb.AccessView, pageID string) func(context.Context, string) (string, error) {
 	return func(ctx context.Context, ref string) (string, error) {
-		typ := ""
-		if m := recordTypeRefRe.FindStringSubmatch(ref); m != nil {
-			typ = m[1]
-		} else if t.h.records != nil {
-			// parsed exactly as kbRecordTable does, so the checked record is the one shown
-			if id, err := strconv.ParseInt(ref, 10, 64); err == nil {
-				if r, err := t.h.records.Get(t.user(), id); err == nil {
-					typ = r.Type
-				}
-			}
-		}
+		// parsed exactly as kbRecordTable does, so the checked type is the one shown
+		typ := t.h.recordRefType(t.user(), ref)
 		if typ == "" {
 			return "（記録なし）", nil
 		}
@@ -424,7 +336,7 @@ func (t *kbToolSet) recordEmbed(v *kb.AccessView) func(context.Context, string) 
 		case d.Verdict == kb.Ask && t.approved != kbTypeGrant(typ):
 			return "（記録 " + typ + " は承認が必要: record_query type=" + typ + " で読む）", nil
 		}
-		tb := t.h.kbRecordTable(t.user(), ref)
+		tb := t.h.kbRecordTable(t.user(), pageID, ref)
 		if tb.Error != "" {
 			return "", errors.New(tb.Error)
 		}
@@ -457,7 +369,7 @@ func (t *kbToolSet) read(ctx context.Context, input json.RawMessage) (tools.Resu
 	switch {
 	case d.Verdict == kb.Deny:
 		return tools.Result{}, notFound("no page " + in.Page)
-	case d.Verdict == kb.Ask && t.approved != "kb_read:"+p.ID:
+	case d.Verdict == kb.Ask && t.approved != kbPageGrant(p.ID):
 		what := "ページ全体"
 		if in.Section != "" {
 			what = in.Section
@@ -465,14 +377,14 @@ func (t *kbToolSet) read(ctx context.Context, input json.RawMessage) (tools.Resu
 				what = sec.Heading + "（" + sec.ID + "）"
 			}
 		}
-		return t.askResult(ctx, toolKBRead, input, "kb_read:"+p.ID, "AI にページ「"+p.Title+"」を読ませる",
+		return t.askResult(ctx, toolname.KBRead, input, kbPageGrant(p.ID), "AI にページ「"+p.Title+"」を読ませる",
 			[]approval.Field{{Key: "ページ", Value: p.Title + "（" + p.ID + "）"}, {Key: "場所", Value: p.Path}, {Key: "節", Value: what}}, d)
 	}
 	versions, err := t.sectionVersions(ctx, p.ID)
 	if err != nil {
 		return tools.Result{}, err
 	}
-	opt := kb.ReaderOptions{Versions: versions, Record: t.recordEmbed(v)}
+	opt := kb.ReaderOptions{Versions: versions, Record: t.recordEmbed(v, p.ID), Tags: t.h.basisTags(ctx, t.user(), p)}
 	var text string
 	if in.Section != "" {
 		text, err = t.h.kb.reader.Section(ctx, p, in.Section, opt)
@@ -488,7 +400,7 @@ func (t *kbToolSet) read(ctx context.Context, input json.RawMessage) (tools.Resu
 	if err != nil {
 		return tools.Result{}, err
 	}
-	t.readEvent(ctx, p.ID, kb.SectionsIn(full, in.Cursor, end), "kb_read")
+	t.readEvent(ctx, p.ID, kb.SectionsIn(full, in.Cursor, end), "read")
 	return tools.Result{Text: part}, nil
 }
 
@@ -505,8 +417,8 @@ func (t *kbToolSet) mapTool(ctx context.Context, input json.RawMessage) (tools.R
 	if err != nil {
 		return tools.Result{}, err
 	}
-	if in.Root != "" && strings.HasPrefix(t.approved, "kb_read:branch:") {
-		v.ApproveBranch(strings.TrimPrefix(t.approved, "kb_read:branch:"))
+	if in.Root != "" && strings.HasPrefix(t.approved, kbBranchGrant) {
+		v.ApproveBranch(strings.TrimPrefix(t.approved, kbBranchGrant))
 	}
 	vm, err := v.Visible(ctx, in.Map)
 	if err != nil {
@@ -521,8 +433,8 @@ func (t *kbToolSet) mapTool(ctx context.Context, input json.RawMessage) (tools.R
 			return tools.Result{}, notFound("item " + in.Root + " is not on map " + in.Map)
 		}
 		if root.Ask {
-			key := "kb_read:branch:" + in.Map + "/" + in.Root
-			return t.askResult(ctx, toolKBMap, input, key, "AI に地図「"+vm.Map.TitleJa+"」の枝「"+root.Ja+"」を見せる",
+			key := kbBranchGrant + in.Map + "/" + in.Root
+			return t.askResult(ctx, toolname.KBMap, input, key, "AI に地図「"+vm.Map.TitleJa+"」の枝「"+root.Ja+"」を見せる",
 				[]approval.Field{{Key: "地図", Value: vm.Map.TitleJa + "（" + in.Map + "）"}, {Key: "枝", Value: root.Ja + "（" + in.Root + "）"}},
 				kb.Decision{Verdict: kb.Ask, Code: kb.ReasonLabelAsk, Reason: "branch " + in.Root + " on map " + in.Map})
 		}
@@ -616,17 +528,30 @@ func (t *kbToolSet) search(ctx context.Context, input json.RawMessage) (tools.Re
 	if err := kbDecode(input, &in); err != nil {
 		return tools.Result{}, err
 	}
-	if strings.TrimSpace(in.Q) == "" {
-		return tools.Result{}, tools.Error("q: give at least one word")
-	}
-	if in.Limit <= 0 {
-		in.Limit = 10
-	}
-	in.Limit = min(in.Limit, 20)
 	st := t.h.kb.store
-	hits, err := st.SearchSnippets(ctx, t.user(), in.Q, in.Prefix, 200)
-	if err != nil {
-		return tools.Result{}, err
+	var hits []kb.SnippetHit
+	list := strings.TrimSpace(in.Q) == ""
+	if list { // the newest pages, one line each; a long list continues by handle
+		ps, err := st.Pages(ctx, t.user(), in.Prefix)
+		if err != nil {
+			return tools.Result{}, err
+		}
+		slices.SortStableFunc(ps, func(a, b kb.Page) int { return cmp.Compare(b.UpdatedAt, a.UpdatedAt) })
+		for _, p := range ps {
+			hits = append(hits, kb.SnippetHit{SearchHit: kb.SearchHit{PageID: p.ID, Path: p.Path, Title: p.Title, Label: p.Label}})
+		}
+		if in.Limit <= 0 {
+			in.Limit = len(ps)
+		}
+	} else {
+		if in.Limit <= 0 {
+			in.Limit = 10
+		}
+		in.Limit = min(in.Limit, 20)
+		var err error
+		if hits, err = st.SearchSnippets(ctx, t.user(), in.Q, in.Prefix, 200); err != nil {
+			return tools.Result{}, err
+		}
 	}
 	v, err := t.view(ctx)
 	if err != nil {
@@ -669,25 +594,31 @@ func (t *kbToolSet) search(ctx context.Context, input json.RawMessage) (tools.Re
 			pages[hit.PageID] = ph
 			order = append(order, hit.PageID)
 		}
-		if ph.ask || len(ph.lines) >= kbSearchSections {
+		if ph.ask || hit.SectionID == "" || len(ph.lines) >= kbSearchSections {
 			continue
 		}
 		ph.lines = append(ph.lines, fmt.Sprintf(" #%s %s: %s", hit.SectionID, hit.Heading, hit.Snippet))
 		ph.secs = append(ph.secs, hit.SectionID)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d page(s) for %q\n", len(order), in.Q)
+	if list {
+		fmt.Fprintf(&b, "%d page(s), newest first\n", len(order))
+	} else {
+		fmt.Fprintf(&b, "%d page(s) for %q\n", len(order), in.Q)
+	}
 	for _, id := range order {
 		ph := pages[id]
 		if ph.ask {
-			fmt.Fprintf(&b, "%s [ask] %s\n", id, ph.first.Title)
+			fmt.Fprintf(&b, "page:%s [ask] %s\n", id, ph.first.Title)
 			continue
 		}
-		fmt.Fprintf(&b, "%s %s | %s\n", id, ph.first.Title, ph.first.Path)
+		fmt.Fprintf(&b, "page:%s %s | %s\n", id, ph.first.Title, ph.first.Path)
 		if ph.first.Lead != "" {
 			b.WriteString(" 要点1: " + ph.first.Lead + "\n")
 		}
-		b.WriteString(strings.Join(ph.lines, "\n") + "\n")
+		if len(ph.lines) > 0 {
+			b.WriteString(strings.Join(ph.lines, "\n") + "\n")
+		}
 	}
 	part, _, err := t.capText(ctx, b.String(), 0, "")
 	if err != nil {
@@ -695,7 +626,7 @@ func (t *kbToolSet) search(ctx context.Context, input json.RawMessage) (tools.Re
 	}
 	for _, id := range order {
 		if ph := pages[id]; !ph.ask {
-			t.readEvent(ctx, id, ph.secs, "kb_search: lead and snippets")
+			t.readEvent(ctx, id, ph.secs, "search: lead and snippets")
 		}
 	}
 	return tools.Result{Text: part}, nil
@@ -731,9 +662,9 @@ func (t *kbToolSet) writable(ctx context.Context, pageID string) (*kb.Page, erro
 	case kb.Deny:
 		return nil, notFound("no page " + pageID)
 	case kb.Ask:
-		key := "kb_read:" + p.ID
-		if t.approved != key && t.h.store.MatchGrant(t.c.S.ID, toolKBRead, key, string(approval.Other), nowMS()) == nil {
-			return nil, tools.Error("page " + pageID + " is [ask]: read it with kb_read first (the owner approves it for the session)")
+		key := kbPageGrant(p.ID)
+		if t.approved != key && t.h.store.MatchGrant(t.c.S.ID, toolname.Read, key, string(approval.Other), nowMS()) == nil {
+			return nil, tools.Error("page " + pageID + " is [ask]: read it with read page:" + pageID + " first (the owner approves it for the session)")
 		}
 	}
 	return p, nil
@@ -782,7 +713,7 @@ func (t *kbToolSet) saveErr(ctx context.Context, pageID string, err error) error
 				if txt, err := t.h.kb.reader.Section(ctx, p, id, kb.ReaderOptions{Versions: versions}); err == nil {
 					b.WriteString(txt)
 				}
-				t.readEvent(ctx, pageID, []string{id}, "kb_patch: stale")
+				t.readEvent(ctx, pageID, []string{id}, "page_write: stale")
 			}
 		}
 		s, _ := kb.Paginate(b.String(), 0, kbResultCap-kbMarkerRoom)
@@ -794,32 +725,50 @@ func (t *kbToolSet) saveErr(ctx context.Context, pageID string, err error) error
 }
 
 func (t *kbToolSet) patch(ctx context.Context, input json.RawMessage) (tools.Result, error) {
+	text, changed, err := t.patchSave(ctx, input)
+	if err != nil {
+		return tools.Result{}, err
+	}
+	var in struct {
+		Page string `json:"page"`
+	}
+	_ = json.Unmarshal(input, &in)
+	return tools.Result{Text: text + t.h.observedHint(ctx, t.user(), in.Page, changed)}, nil
+}
+
+// patchPlain is a patch without the Observed hint (a correction records itself).
+func (t *kbToolSet) patchPlain(ctx context.Context, input json.RawMessage) (string, error) {
+	text, _, err := t.patchSave(ctx, input)
+	return text, err
+}
+
+func (t *kbToolSet) patchSave(ctx context.Context, input json.RawMessage) (string, []string, error) {
 	var in struct {
 		Page    string            `json:"page"`
 		Patches []kb.SectionPatch `json:"patches"`
 		Summary string            `json:"summary"`
 	}
 	if err := kbDecode(input, &in); err != nil {
-		return tools.Result{}, err
+		return "", nil, err
 	}
 	if len(in.Patches) == 0 {
-		return tools.Result{}, tools.Error("patches: give at least one")
+		return "", nil, tools.Error("patches: give at least one")
 	}
 	for i, pt := range in.Patches {
 		if (pt.Op == kb.PatchReplace || pt.Op == kb.PatchDelete) && pt.Version <= 0 {
-			return tools.Result{}, tools.Error(fmt.Sprintf("patch %d: version is required (the v=N kb_read showed for section %s)", i+1, pt.ID))
+			return "", nil, tools.Error(fmt.Sprintf("patch %d: version is required (the v=N read showed for section %s)", i+1, pt.ID))
 		}
 	}
 	p, err := t.writable(ctx, in.Page)
 	if err != nil {
-		return tools.Result{}, err
+		return "", nil, err
 	}
 	ctx = withKnownFilter(ctx, t.hideUnseen(p.HTML))
 	res, err := t.h.kbPatchPage(ctx, t.user(), in.Page, in.Patches, t.author(in.Summary))
 	if err != nil {
-		return tools.Result{}, t.saveErr(ctx, in.Page, err)
+		return "", nil, t.saveErr(ctx, in.Page, err)
 	}
-	return tools.Result{Text: saveText("saved", res)}, nil
+	return saveText("saved", res), res.Changed, nil
 }
 
 func (t *kbToolSet) create(ctx context.Context, input json.RawMessage) (tools.Result, error) {
@@ -850,7 +799,7 @@ func (t *kbToolSet) create(ctx context.Context, input json.RawMessage) (tools.Re
 	if in.Item != "" {
 		ok, err := v.Item(ctx, in.Item)
 		if err != nil || !ok {
-			return tools.Result{}, notFound("no item " + in.Item + " (create it with kb_item op=create)")
+			return tools.Result{}, notFound("no item " + in.Item + " (create it with map_write op=create)")
 		}
 		ps, _ := t.h.kb.store.ItemPlacements(ctx, t.user(), in.Item)
 		for _, p := range ps {
@@ -931,7 +880,7 @@ func hiddenUnder(kids map[string][]string, vm *kb.VisibleMap, id string) int {
 }
 
 // status sets a node's status on a project map. Hidden and ask nodes read as absent,
-// as in kb_propose; the store refuses subject maps and records the map event.
+// as in a map proposal; the store refuses subject maps and records the map event.
 func (t *kbToolSet) status(ctx context.Context, input json.RawMessage) (tools.Result, error) {
 	var in struct {
 		Map    string `json:"map"`

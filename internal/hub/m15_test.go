@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kinginu/mado/internal/inbox"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/usage"
 )
 
@@ -436,7 +437,7 @@ func TestDigestChatExecutor(t *testing.T) {
 	ids := []int64{its[0].ID, its[1].ID}
 	x.llm.mu.Lock()
 	x.llm.script = []string{
-		toolStream("msg_t", "tu_1", "propose_task", map[string]any{"title": "Review PR #42", "body": "carol asked", "item_ids": ids}),
+		toolStream("msg_t", "tu_1", toolname.ProposeTask, map[string]any{"title": "Review PR #42", "body": "carol asked", "item_ids": ids}),
 		chatStream("msg_d", fmt.Sprintf("## angel\n- carol asks for a review [#%d]\n- release out [#%d, #%d]", ids[1], ids[0], ids[1])),
 	}
 	x.llm.mu.Unlock()
@@ -458,7 +459,7 @@ func TestDigestChatExecutor(t *testing.T) {
 		t.Fatalf("system %q", sys)
 	}
 	toolsJSON, _ := json.Marshal(req["tools"])
-	if !strings.Contains(string(toolsJSON), `"propose_task"`) || strings.Contains(string(toolsJSON), "web_search") || strings.Contains(string(toolsJSON), "search_inbox") {
+	if !strings.Contains(string(toolsJSON), `"propose_task"`) || strings.Contains(string(toolsJSON), toolname.WebSearch) || strings.Contains(string(toolsJSON), `"`+toolname.Search+`"`) {
 		t.Fatalf("tools %s", toolsJSON)
 	}
 	if u := lastUserText(req); !strings.Contains(u, "inbox-items") || !strings.Contains(u, "@carol (angel) Please review PR #42") {
@@ -469,10 +470,10 @@ func TestDigestChatExecutor(t *testing.T) {
 	if len(read) != 2 || read[0].DigestID != started.ID {
 		t.Fatalf("read items %+v", read)
 	}
-	var tr struct{ Tasks []inbox.Task }
-	x.getJSON(t, "/api/inbox/tasks?state=proposed", &tr)
-	if len(tr.Tasks) != 1 || tr.Tasks[0].Title != "Review PR #42" || len(tr.Tasks[0].ItemIDs) != 2 || tr.Tasks[0].DigestID != started.ID {
-		t.Fatalf("tasks %+v", tr.Tasks)
+	// The proposed task is a work item in the inbox, linked to its items.
+	if tk := inboxWork(t, x.chatHub); len(tk) != 1 || tk[0].Data["title"] != "Review PR #42" || tk[0].Data["status"] != "proposed" ||
+		len(tk[0].Data["links"].([]any)) != 2 {
+		t.Fatalf("tasks %+v", tk)
 	}
 	// The session: kind digest, hidden behind a filter in the UI, takes no messages.
 	var sv struct {
@@ -480,7 +481,7 @@ func TestDigestChatExecutor(t *testing.T) {
 		Tools   []string
 	}
 	x.getJSON(t, "/api/sessions/"+d.SessionID, &sv)
-	if sv.Session.Kind != "digest" || len(sv.Tools) != 1 || sv.Tools[0] != "propose_task" {
+	if sv.Session.Kind != "digest" || len(sv.Tools) != 1 || sv.Tools[0] != toolname.ProposeTask {
 		t.Fatalf("session %+v", sv)
 	}
 	if st := x.do(t, "POST", "/api/sessions/"+d.SessionID+"/send", map[string]string{"text": "hi"}, nil); st != 400 {
@@ -536,7 +537,7 @@ func TestChatGetsInboxTools(t *testing.T) {
 	x.ingest(t, "angel", ingestToken, `{"text":"the quarterly numbers are in","author":"dana"}`)
 	x.llm.mu.Lock()
 	x.llm.script = []string{
-		toolStream("m1", "tu_1", "search_inbox", map[string]any{"query": "quarterly"}),
+		toolStream("m1", "tu_1", toolname.Search, map[string]any{"store": "inbox", "q": "quarterly"}),
 		chatStream("m2", "Dana says the numbers are in."),
 	}
 	x.llm.mu.Unlock()
@@ -549,7 +550,7 @@ func TestChatGetsInboxTools(t *testing.T) {
 	}
 	x.h.runner.Wait(sid)
 	toolsJSON, _ := json.Marshal(x.llm.req(0)["tools"])
-	for _, n := range []string{"search_inbox", "get_item", "list_tasks", "create_task", "update_task"} {
+	for _, n := range []string{toolname.Search, toolname.Read, toolname.RecordWrite} {
 		if !strings.Contains(string(toolsJSON), `"`+n+`"`) {
 			t.Fatalf("tool %s missing: %s", n, toolsJSON)
 		}
@@ -560,7 +561,7 @@ func TestChatGetsInboxTools(t *testing.T) {
 	}
 	var sv struct{ Tools []string }
 	x.getJSON(t, "/api/sessions/"+sid, &sv)
-	if !strings.Contains(strings.Join(sv.Tools, ","), "search_inbox") {
+	if !strings.Contains(strings.Join(sv.Tools, ","), toolname.Search) {
 		t.Fatalf("panel tools %v", sv.Tools)
 	}
 }
@@ -585,4 +586,20 @@ func TestDigestHTML(t *testing.T) {
 		strings.Contains(got, `data-item="x"`) {
 		t.Fatal(got)
 	}
+}
+
+// inboxWork is the work items without a project, as the Inbox's Tasks view gets them.
+func inboxWork(t *testing.T, x *chatHub) []struct {
+	ID   int64
+	Data map[string]any
+} {
+	t.Helper()
+	var out struct {
+		Items []struct {
+			ID   int64
+			Data map[string]any
+		}
+	}
+	x.getJSON(t, "/api/inbox/work", &out)
+	return out.Items
 }

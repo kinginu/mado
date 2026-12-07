@@ -3,22 +3,22 @@ package hub
 import (
 	"bytes"
 	"compress/zlib"
-	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
-	"unicode/utf8"
 )
 
-// Economical event storage (DESIGN §34.6). An event above elideEventMin bytes keeps its
-// structure inline, but every long string in it (a tool result, a file a tool wrote, a
-// thinking block) moves to event_blobs: zlib-compressed, keyed by the sha256 of the
+// Economical event storage (DESIGN §34.6), layout 1 (its writer is test-only now, in
+// storage_layout1_test.go). An event above 2 KiB keeps its structure inline, but every
+// long string in it (a tool result, a file a tool wrote, a thinking block) moves to
+// event_blobs: zlib-compressed, keyed by the sha256 of the
 // string, shared by every event that has the same string. The inline row keeps a
 // preview of each moved string and a "mado_elided" list of {p: JSON pointer, h: hash,
 // n: bytes}. User and assistant text stays inline, so the transcript, the session
@@ -26,12 +26,11 @@ import (
 // that need the original get it back with rehydrate; the transcript view pages stubs
 // and loads one event's full body on demand.
 
-const (
-	elideEventMin  = 2048     // events up to this size are stored as they are
-	elideStringMin = 1024     // strings above this size are moved out
-	elideKeepText  = 32 << 10 // user and assistant text up to this size stays inline
-	elidePreview   = 240      // runes of a moved string kept inline
-)
+// elideKeepText: user and assistant text up to this size stays inline.
+const elideKeepText = 32 << 10
+
+// storageCurrent is the storage_v of a session written in the current layout.
+const storageCurrent = 2
 
 const eventBlobSchema = `
 CREATE TABLE IF NOT EXISTS event_blobs(h BLOB PRIMARY KEY, refs INTEGER NOT NULL, size INTEGER NOT NULL,
@@ -58,6 +57,7 @@ type elidedRef struct {
 type elidedPart struct {
 	ref  elidedRef
 	data string
+	enc  int // 1: a base64 string, stored as its bytes (layout 2)
 }
 
 // reTopBlock is the pointer of a message's own content block, where a text block is
@@ -68,13 +68,6 @@ func ptrEscape(s string) string { return strings.NewReplacer("~", "~0", "/", "~1
 
 func ptrUnescape(s string) string { return strings.NewReplacer("~1", "/", "~0", "~").Replace(s) }
 
-func preview(s string) string {
-	if utf8.RuneCountInString(s) <= elidePreview {
-		return s
-	}
-	return string([]rune(s)[:elidePreview]) + "…"
-}
-
 // keepInline: text a person or the model wrote, up to elideKeepText.
 func keepInline(parent map[string]any, ptr, key string, s string) bool {
 	if len(s) > elideKeepText {
@@ -84,35 +77,6 @@ func keepInline(parent map[string]any, ptr, key string, s string) bool {
 		return true // a message whose content is a plain string
 	}
 	return key == "text" && parent["type"] == "text" && reTopBlock.MatchString(ptr)
-}
-
-func elideWalk(v any, ptr string, parts *[]elidedPart) {
-	switch x := v.(type) {
-	case map[string]any:
-		for k, c := range x {
-			p := ptr + "/" + ptrEscape(k)
-			if s, ok := c.(string); ok {
-				if len(s) > elideStringMin && !keepInline(x, ptr, k, s) {
-					x[k] = preview(s)
-					*parts = append(*parts, elidedPart{elidedRef{P: p, N: len(s)}, s})
-				}
-				continue
-			}
-			elideWalk(c, p, parts)
-		}
-	case []any:
-		for i, c := range x {
-			p := ptr + "/" + strconv.Itoa(i)
-			if s, ok := c.(string); ok {
-				if len(s) > elideStringMin {
-					x[i] = preview(s)
-					*parts = append(*parts, elidedPart{elidedRef{P: p, N: len(s)}, s})
-				}
-				continue
-			}
-			elideWalk(c, p, parts)
-		}
-	}
 }
 
 func decodeObject(raw []byte) (map[string]any, bool) {
@@ -133,35 +97,6 @@ func encodeCompact(v any) []byte {
 		return nil
 	}
 	return bytes.TrimRight(buf.Bytes(), "\n")
-}
-
-// elide returns the inline form of an event and the strings it moved out; raw itself
-// when nothing is worth moving.
-func elide(raw []byte) ([]byte, []elidedPart) {
-	if len(raw) <= elideEventMin || bytes.Contains(raw, markElided) {
-		return raw, nil
-	}
-	obj, ok := decodeObject(raw)
-	if !ok {
-		return raw, nil
-	}
-	var parts []elidedPart
-	elideWalk(obj, "", &parts)
-	if len(parts) == 0 {
-		return raw, nil
-	}
-	refs := make([]elidedRef, len(parts))
-	for i := range parts {
-		sum := sha256.Sum256([]byte(parts[i].data))
-		parts[i].ref.H = hex.EncodeToString(sum[:])
-		refs[i] = parts[i].ref
-	}
-	obj["mado_elided"] = refs
-	out := encodeCompact(obj)
-	if out == nil || len(out) >= len(raw) {
-		return raw, nil
-	}
-	return out, parts
 }
 
 // elidedRefs lists the blobs an inline event points to.
@@ -207,8 +142,13 @@ func putBlob(tx execer, p elidedPart) (int64, error) {
 	if err == nil || !errors.Is(err, sql.ErrNoRows) {
 		return z, err
 	}
-	data := zcompress([]byte(p.data))
-	_, err = tx.Exec(`INSERT INTO event_blobs(h, refs, size, zsize, data) VALUES(?,1,?,?,?)`, h, len(p.data), len(data), data)
+	enc, data := 0, zcompress([]byte(p.data))
+	if p.enc == 1 {
+		if b, ok := isBase64(p.data); ok && len(b) < len(data) {
+			enc, data = 1, b // an image: its bytes, which do not compress further
+		}
+	}
+	_, err = tx.Exec(`INSERT INTO event_blobs(h, refs, size, zsize, data, enc) VALUES(?,1,?,?,?,?)`, h, len(p.data), len(data), data, enc)
 	return int64(len(data)), err
 }
 
@@ -268,42 +208,67 @@ func releaseBlobs(tx *sql.Tx, sessionID string) error {
 func (s *Store) blob(hs string) ([]byte, error) {
 	h, err := hex.DecodeString(hs)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errBlobLost, err)
 	}
 	var z []byte
-	if err := s.db.QueryRow(`SELECT data FROM event_blobs WHERE h=?`, h).Scan(&z); err != nil {
+	var enc int
+	if err := s.db.QueryRow(`SELECT data, enc FROM event_blobs WHERE h=?`, h).Scan(&z, &enc); err != nil {
 		return nil, err
 	}
-	return zdecompress(z)
+	if enc == 1 {
+		return []byte(base64.StdEncoding.EncodeToString(z)), nil
+	}
+	b, err := zdecompress(z)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errBlobLost, err)
+	}
+	return b, nil
 }
 
 // rehydrate returns the original form of an inline event (with its keys in sorted
 // order); an event without moved strings comes back as it is. A missing blob leaves
 // its preview.
 func (s *Store) rehydrate(raw []byte) []byte {
+	out, _ := s.rehydrateStrict(raw)
+	return out
+}
+
+// errBlobLost: a row refers to a blob that is gone or does not decompress.
+var errBlobLost = errors.New("blob lost")
+
+// rehydrateStrict is rehydrate that also reports a blob it could not put back: errBlobLost
+// for a missing or broken blob, the database error otherwise.
+func (s *Store) rehydrateStrict(raw []byte) ([]byte, error) {
 	if !bytes.Contains(raw, markElided) {
-		return raw
+		return raw, nil
 	}
 	obj, ok := decodeObject(raw)
 	if !ok {
-		return raw
+		return raw, nil
 	}
 	refs := elidedRefs(raw)
 	if refs == nil {
-		return raw
+		return raw, nil
 	}
+	var first error
 	for _, r := range refs {
 		data, err := s.blob(r.H)
 		if err != nil {
+			if first == nil {
+				first = err
+				if errors.Is(err, sql.ErrNoRows) || errors.Is(err, errBlobLost) {
+					first = errBlobLost
+				}
+			}
 			continue
 		}
 		setPointer(obj, r.P, string(data))
 	}
 	delete(obj, "mado_elided")
 	if out := encodeCompact(obj); out != nil {
-		return out
+		return out, first
 	}
-	return raw
+	return raw, first
 }
 
 // setPointer sets the string at a JSON pointer that exists in v.
@@ -337,19 +302,10 @@ func setPointer(v any, ptr, val string) {
 	}
 }
 
-// insertEventTx stores one event (elided when large) unless its seq exists, and counts
-// its bytes on the session.
-// It returns the inline form, nil when the seq existed.
+// insertEventTx stores one event in the current layout unless its seq exists, and
+// counts its bytes on the session. It returns the inline form, nil when the seq existed.
 func insertEventTx(tx *sql.Tx, sessionID string, seq int64, ts string, raw []byte) ([]byte, error) {
-	inline, parts := elide(raw)
-	res, err := tx.Exec(`INSERT OR IGNORE INTO events(session_id,seq,ts,raw) VALUES(?,?,?,?)`, sessionID, seq, ts, string(inline))
-	if err != nil {
-		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return nil, nil
-	}
-	return inline, storeParts(tx, sessionID, len(inline), len(raw), parts)
+	return storeEventTx(tx, sessionID, seq, ts, raw, nil)
 }
 
 // EventBody is one event in its original form (the transcript's "Show full").
@@ -358,67 +314,132 @@ func (s *Store) EventBody(sessionID string, seq int64) ([]byte, error) {
 	if err := s.db.QueryRow(`SELECT raw FROM events WHERE session_id=? AND seq=?`, sessionID, seq).Scan(&raw); err != nil {
 		return nil, err
 	}
-	return s.rehydrate([]byte(raw)), nil
+	return s.rehydrateEv(nil, sessionID, seq, []byte(raw)), nil
 }
 
-// storageCursor is the background pass's position: the session it works on and the
-// last seq it looked at, per Store.
-var storageCursor = struct {
-	sync.Mutex
-	at map[*Store]struct {
-		sid string
-		seq int64
-	}
-}{at: map[*Store]struct {
-	sid string
-	seq int64
-}{}}
-
-// MigrateStorageStep moves the bodies of up to n events of one session stored before
-// §34.6 into blobs; when that session is done it counts its bytes and marks it. It
-// reports whether there was anything to do. Each step is one short transaction, so the
-// hub never rewrites the events table at start-up.
+// MigrateStorageStep converts up to n events of one session stored in an older layout
+// (0: raw rows, 1: bodies in blobs) to the current one; when the session is done it
+// counts its bytes and marks it. It reports whether there was anything to do. Each
+// step is one short transaction that also records the progress (storage_seq), so the
+// pass can stop anywhere and resumes where it was; nothing rewrites the table at
+// start-up, and every row stays readable in whichever layout it is in. A row it cannot
+// convert without changing it (not a JSON object, invalid UTF-8, NULL, a lost blob) is
+// left as it is and counted in sessions.storage_skipped.
 func (s *Store) MigrateStorageStep(n int) (bool, error) {
-	storageCursor.Lock()
-	cur := storageCursor.at[s]
-	storageCursor.Unlock()
 	var sid string
-	err := s.db.QueryRow(`SELECT id FROM sessions WHERE COALESCE(storage_v,0)=0 ORDER BY (id=?) DESC LIMIT 1`, cur.sid).Scan(&sid)
+	var v, after int64
+	err := s.db.QueryRow(`SELECT id, COALESCE(storage_v,0), COALESCE(storage_seq,0) FROM sessions WHERE COALESCE(storage_v,0)<?
+		ORDER BY COALESCE(storage_seq,0)>0 DESC, rowid LIMIT 1`, storageCurrent).Scan(&sid, &v, &after)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	after := int64(0)
-	if sid == cur.sid {
-		after = cur.seq
-	}
-	rows, err := s.db.Query(`SELECT seq, raw FROM events WHERE session_id=? AND seq>? ORDER BY seq LIMIT ?`, sid, after, n)
+	rows, err := s.db.Query(`SELECT seq, raw IS NULL, COALESCE(raw,'') FROM events WHERE session_id=? AND seq>? ORDER BY seq LIMIT ?`, sid, after, n)
 	if err != nil {
 		return false, err
 	}
-	evs, err := scanEvents(rows)
-	if err != nil {
+	type row struct {
+		seq  int64
+		null bool
+		raw  []byte
+	}
+	var evs []row
+	for rows.Next() {
+		var r row
+		var raw string
+		if err := rows.Scan(&r.seq, &r.null, &raw); err != nil {
+			rows.Close()
+			return false, err
+		}
+		r.raw = []byte(raw)
+		evs = append(evs, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
 		return false, err
+	}
+	// The originals, read before the transaction (the store has one connection).
+	type conv struct {
+		seq       int64
+		old, orig []byte
+	}
+	var todo []conv
+	var origBytes, skipped int64
+	skip := func(seq int64, why string) {
+		skipped++
+		note := fmt.Sprintf("session %s seq %d: %s", sid, seq, why)
+		s.passNote.Store(&note)
+	}
+	for _, e := range evs {
+		after = e.seq
+		if e.null {
+			skip(e.seq, "NULL row")
+			continue
+		}
+		if isLiteRow(e.raw) {
+			continue // converted already (a step that committed before a restart)
+		}
+		orig, err := s.rehydrateStrict(e.raw)
+		if errors.Is(err, errBlobLost) {
+			skip(e.seq, "a blob it refers to is lost")
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		origBytes += int64(len(orig))
+		if !reencodable(orig) {
+			skip(e.seq, "not a JSON object in valid UTF-8")
+			continue
+		}
+		todo = append(todo, conv{e.seq, e.raw, orig})
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	for _, e := range evs {
-		after = e.Seq
-		inline, parts := elide(e.Raw)
-		if len(parts) == 0 {
+	cb := &coldBatch{sid: sid}
+	for _, c := range todo {
+		enc := encodeEvent(c.orig)
+		if enc.cold == nil && bytes.Equal(enc.lite, c.old) {
 			continue
 		}
-		for _, p := range parts {
+		// Only a row still as it was read: a session deleted meanwhile is left alone.
+		res, err := tx.Exec(`UPDATE events SET raw=? WHERE session_id=? AND seq=? AND raw=?`, string(enc.lite), sid, c.seq, string(c.old))
+		if err != nil {
+			return false, err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			continue
+		}
+		for _, p := range enc.parts { // the new references before the old ones go
 			if _, err := putBlob(tx, p); err != nil {
 				return false, err
 			}
 		}
-		if _, err := tx.Exec(`UPDATE events SET raw=? WHERE session_id=? AND seq=?`, string(inline), sid, e.Seq); err != nil {
+		for _, r := range elidedRefs(c.old) {
+			if err := releaseBlob(tx, r.H, 1); err != nil {
+				return false, err
+			}
+		}
+		if enc.cold != nil {
+			cb.add(c.seq, enc.cold)
+		}
+	}
+	if err := cb.flush(tx); err != nil {
+		return false, err
+	}
+	if v == 0 {
+		// Layout 0 kept no counters; the originals are what the transcript held.
+		if _, err := tx.Exec(`UPDATE sessions SET bytes_raw=COALESCE(bytes_raw,0)+? WHERE id=?`, origBytes, sid); err != nil {
+			return false, err
+		}
+	}
+	if skipped > 0 {
+		if _, err := tx.Exec(`UPDATE sessions SET storage_skipped=COALESCE(storage_skipped,0)+? WHERE id=?`, skipped, sid); err != nil {
 			return false, err
 		}
 	}
@@ -426,24 +447,55 @@ func (s *Store) MigrateStorageStep(n int) (bool, error) {
 		if err := countSessionBytes(tx, sid); err != nil {
 			return false, err
 		}
-		after = 0
-	}
-	if err := tx.Commit(); err != nil {
+	} else if _, err := tx.Exec(`UPDATE sessions SET storage_seq=? WHERE id=?`, after, sid); err != nil {
 		return false, err
 	}
-	storageCursor.Lock()
-	storageCursor.at[s] = struct {
-		sid string
-		seq int64
-	}{sid, after}
-	storageCursor.Unlock()
-	return true, nil
+	return true, tx.Commit()
+}
+
+// isLiteRow: a row in layout 2 (a top-level mado_cold), not an older row whose text
+// merely names the marker.
+func isLiteRow(raw []byte) bool {
+	if !bytes.Contains(raw, markCold) {
+		return false
+	}
+	var m struct {
+		Cold json.Number `json:"mado_cold"`
+	}
+	return json.Unmarshal(raw, &m) == nil && m.Cold != ""
+}
+
+// StoragePassSkipped is the number of rows the storage pass left as they were, and the
+// last one this process skipped.
+func (s *Store) StoragePassSkipped() (int64, string) {
+	var n int64
+	_ = s.db.QueryRow(`SELECT COALESCE(SUM(storage_skipped),0) FROM sessions`).Scan(&n)
+	if p := s.passNote.Load(); p != nil {
+		return n, *p
+	}
+	return n, ""
+}
+
+// releaseBlob drops n references to a blob and deletes it when none is left.
+func releaseBlob(tx execer, hs string, n int) error {
+	h, err := hex.DecodeString(hs)
+	if err != nil {
+		return nil
+	}
+	if _, err := tx.Exec(`UPDATE event_blobs SET refs=refs-? WHERE h=?`, n, h); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`DELETE FROM event_blobs WHERE h=? AND refs<=0`, h)
+	return err
 }
 
 // countSessionBytes sets a session's storage counters from its rows and marks it done.
 func countSessionBytes(tx *sql.Tx, sid string) error {
-	var inline int64
+	var inline, cold int64
 	if err := tx.QueryRow(`SELECT COALESCE(SUM(length(CAST(raw AS BLOB))),0) FROM events WHERE session_id=?`, sid).Scan(&inline); err != nil {
+		return err
+	}
+	if err := tx.QueryRow(`SELECT COALESCE(SUM(zsize),0) FROM event_cold WHERE session_id=?`, sid).Scan(&cold); err != nil {
 		return err
 	}
 	rows, err := tx.Query(`SELECT raw FROM events WHERE session_id=? AND instr(raw, '"mado_elided"') > 0`, sid)
@@ -460,15 +512,14 @@ func countSessionBytes(tx *sql.Tx, sid string) error {
 		refs = append(refs, elidedRefs([]byte(raw))...)
 	}
 	rows.Close()
-	var blob, orig int64
+	blob := cold
 	for _, r := range refs {
 		h, _ := hex.DecodeString(r.H)
 		var z int64
 		if tx.QueryRow(`SELECT zsize FROM event_blobs WHERE h=?`, h).Scan(&z) == nil {
 			blob += z
 		}
-		orig += int64(r.N)
 	}
-	_, err = tx.Exec(`UPDATE sessions SET bytes_inline=?, bytes_blob=?, bytes_raw=?, storage_v=1 WHERE id=?`, inline, blob, inline+orig, sid)
+	_, err = tx.Exec(`UPDATE sessions SET bytes_inline=?, bytes_blob=?, storage_v=?, storage_seq=0 WHERE id=?`, inline, blob, storageCurrent, sid)
 	return err
 }

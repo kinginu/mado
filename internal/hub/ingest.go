@@ -46,7 +46,10 @@ const (
 	ingestMaxBytes  = 24 << 20
 	ingestRetryOff  = time.Hour
 	ingestRetryNoOw = 10 * time.Minute
-	recordEvery     = 2 * time.Second // the storage pass's pace while it has work
+	recordEvery     = 2 * time.Second // the first storage pass after start-up
+	recordMinGap    = 100 * time.Millisecond
+	recordIdle      = time.Minute // between looks for work once there is none
+	storagePassStep = 200         // events converted per step
 )
 
 var reClaudeID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -87,24 +90,40 @@ func (h *Hub) recordLoop() {
 	t := time.NewTimer(recordEvery)
 	defer t.Stop()
 	var lastRetention time.Time
+	skipped, _ := h.store.StoragePassSkipped()
 	for {
 		select {
 		case <-h.rec.stop:
 			return
 		case <-t.C:
 		}
-		more, err := h.store.MigrateStorageStep(200)
+		t0 := time.Now()
+		h.store.bg.Lock()
+		more, err := h.store.MigrateStorageStep(storagePassStep)
 		if err != nil {
 			h.log.Warn("storage pass", "err", err)
+			more = false
+		}
+		if n, last := h.store.StoragePassSkipped(); n > skipped {
+			h.log.Warn("storage pass: rows left in their older layout", "count", n, "last", last)
+			skipped = n
+		}
+		merged, err := h.store.CompactColdStep()
+		h.store.bg.Unlock()
+		if err != nil {
+			h.log.Warn("storage compaction", "err", err)
+			merged = false
 		}
 		if time.Since(lastRetention) >= time.Hour {
 			h.retainExternal(time.Now())
 			lastRetention = time.Now()
 		}
-		if more {
-			t.Reset(recordEvery)
-		} else {
-			t.Reset(10 * time.Minute)
+		switch {
+		case more || merged:
+			// Busy at most a fifth of the time: the database stays free for live traffic.
+			t.Reset(max(recordMinGap, 4*time.Since(t0)))
+		default:
+			t.Reset(recordIdle)
 		}
 	}
 }
@@ -176,6 +195,47 @@ func validIngestBatch(m *proto.IngestBatch) error {
 	return nil
 }
 
+// ingestRescan asks a worker for its transcripts and tells it what this hub accepts.
+func ingestRescan() *proto.IngestRescan {
+	return &proto.IngestRescan{Features: []string{proto.IngestFeatureParts}}
+}
+
+// ingestPiece is a long line being received in pieces (IngestBatch.Part).
+type ingestPiece struct {
+	path      string
+	gen       int
+	from, end int64
+	total     int64
+	buf       []byte
+}
+
+// takePiece adds a piece to the connection's line in progress. It reports whether the
+// line is complete (m.Lines then holds the whole line) or an error.
+func (wc *workerConn) takePiece(m *proto.IngestBatch) (bool, error) {
+	p := m.Part
+	if len(m.Lines) != 1 || p.Off < 0 || p.Total <= 0 || p.Total > ingestMaxBytes || p.Off+int64(len(m.Lines[0])) > p.Total {
+		return false, errors.New("bad piece")
+	}
+	wc.pieceMu.Lock()
+	defer wc.pieceMu.Unlock()
+	cur := wc.piece
+	if p.Off == 0 {
+		cur = &ingestPiece{path: m.File.Path, gen: m.Gen, from: m.From, end: m.End, total: p.Total}
+		wc.piece = cur
+	}
+	if cur == nil || cur.path != m.File.Path || cur.gen != m.Gen || cur.from != m.From || cur.end != m.End ||
+		cur.total != p.Total || int64(len(cur.buf)) != p.Off {
+		wc.piece = nil
+		return false, errors.New("piece out of order; send the line again from its start")
+	}
+	cur.buf = append(cur.buf, m.Lines[0]...)
+	if int64(len(cur.buf)) < p.Total {
+		return false, nil
+	}
+	m.Lines[0], m.Part, wc.piece = string(cur.buf), nil, nil
+	return true, nil
+}
+
 // onIngestBatch stores one batch and acknowledges it (DESIGN §34.4). The worker sends
 // the next batch only after the ack, so batches of one machine never overlap.
 func (h *Hub) onIngestBatch(ctx context.Context, wc *workerConn, m *proto.IngestBatch) {
@@ -184,6 +244,21 @@ func (h *Hub) onIngestBatch(ctx context.Context, wc *workerConn, m *proto.Ingest
 	if !h.cfg.Ingest.on() {
 		ack.Error, ack.RetryAfterMS = "ingest is off on this hub", ingestRetryOff.Milliseconds()
 		return
+	}
+	if m.Part != nil {
+		if err := validIngestBatch(m); err != nil {
+			ack.Error = err.Error()
+			return
+		}
+		complete, err := wc.takePiece(m)
+		if err != nil {
+			ack.Error = err.Error()
+			return
+		}
+		if !complete {
+			ack.OK, ack.Partial = true, true
+			return
+		}
 	}
 	if err := validIngestBatch(m); err != nil {
 		ack.Error = err.Error()
@@ -236,10 +311,18 @@ func (h *Hub) ingestDigestBaseline(sid, owner string) {
 		h.log.Warn("ingest: digest state", "err", err)
 		return
 	}
-	if _, err := d.db.Exec(`UPDATE chat_digest_state SET digested_seq=MAX(digested_seq,
-		(SELECT COALESCE(MAX(seq),0) FROM events WHERE session_id=? AND ts<?)) WHERE session_id=?`, sid, cut, sid); err != nil {
+	if _, err := d.db.Exec(`UPDATE chat_digest_state SET digested_seq=MAX(digested_seq, `+digestedBefore("?")+`) WHERE session_id=?`,
+		sid, cut, sid, sid); err != nil {
 		h.log.Warn("ingest: digest baseline", "err", err)
 	}
+}
+
+// digestedBefore is SQL for the last seq of a session's leading run of events older
+// than a cut-off (args: session id, cut, session id). Event times are not monotonic in
+// a transcript, so a stale line late in the file must not mark the newer ones digested.
+func digestedBefore(sid string) string {
+	return `COALESCE((SELECT MIN(seq)-1 FROM events WHERE session_id=` + sid + ` AND ts>=?),
+		(SELECT COALESCE(MAX(seq),0) FROM events WHERE session_id=` + sid + `))`
 }
 
 // --- store helpers

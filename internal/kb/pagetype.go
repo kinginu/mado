@@ -94,8 +94,8 @@ func loadPageTypes(fsys fs.FS) (*pageTypeSet, error) {
 		if !roleNameRe.MatchString(role) || role == RolePart {
 			return fmt.Errorf("%s: bad role name %q", file, role)
 		}
-		if w := headingWarning(heading); w != "" || heading == "" {
-			return fmt.Errorf("%s: heading %q of %s: %s", file, heading, role, w)
+		if strings.TrimSpace(heading) == "" {
+			return fmt.Errorf("%s: role %s has no heading", file, role)
 		}
 		if old, ok := set.headings[role]; ok && old != heading {
 			return fmt.Errorf("%s: role %s already has the heading %q", file, role, old)

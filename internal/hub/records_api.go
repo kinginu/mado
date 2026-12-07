@@ -3,14 +3,16 @@ package hub
 import (
 	"encoding/json"
 	"errors"
-	"github.com/kinginu/mado/internal/approval"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/kinginu/mado/internal/approval"
 	"github.com/kinginu/mado/internal/records"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // The records API (DESIGN §29.6). Everything is the caller's own.
@@ -221,7 +223,10 @@ func (h *Hub) apiDecideProposal(w http.ResponseWriter, r *http.Request, ws *WebS
 		apiError(w, http.StatusNotFound, "no such proposal")
 		return
 	}
-	a, err := h.store.ToolApprovalByRef(recordTypeTool, id)
+	a, err := h.store.ToolApprovalByRef(toolname.Propose, id)
+	if err != nil { // a proposal made before propose took the name
+		a, err = h.store.ToolApprovalByRef(toolname.ProposeRecordType, id)
+	}
 	if err != nil || a.Owner != sub {
 		if p.State != records.ProposalProposed {
 			apiError(w, http.StatusConflict, records.ErrDecided.Error())
@@ -265,6 +270,7 @@ type apiRecord struct {
 	SourceKind      string          `json:"source_kind"`
 	SourceSessionID string          `json:"source_session_id"`
 	SourceRef       string          `json:"source_ref"`
+	Project         string          `json:"project"`
 	CreatedAt       int64           `json:"created_at"`
 	UpdatedAt       int64           `json:"updated_at"`
 	DeletedAt       int64           `json:"deleted_at"`
@@ -283,7 +289,7 @@ func (h *Hub) recordViews(sub string, rs []*records.Record) []apiRecord {
 			types[r.Type] = t
 		}
 		v := apiRecord{ID: r.ID, Type: r.Type, TS: r.TS, Time: r.Time().Format(time.RFC3339), TZ: r.TZ, Date: r.Date, Data: r.Data,
-			SourceKind: r.SourceKind, SourceSessionID: r.SourceSessionID, SourceRef: r.SourceRef, CreatedAt: r.CreatedAt,
+			SourceKind: r.SourceKind, SourceSessionID: r.SourceSessionID, SourceRef: r.SourceRef, Project: r.Project, CreatedAt: r.CreatedAt,
 			UpdatedAt: r.UpdatedAt, DeletedAt: r.DeletedAt, Rev: r.Rev, EditorKind: r.EditorKind}
 		if t != nil {
 			v.Summary = t.RenderSummary(r.Data)
@@ -324,7 +330,7 @@ func (h *Hub) apiRecords(w http.ResponseWriter, r *http.Request, ws *WebSession)
 	}
 	off, _ := strconv.Atoi(q.Get("offset"))
 	query := records.Query{Types: splitList(q.Get("type")), From: q.Get("from"), To: q.Get("to"), Q: q.Get("q"),
-		Limit: min(lim, 500), Offset: max(off, 0), Asc: q.Get("order") == "asc", Deleted: q.Get("deleted") == "1"}
+		Limit: min(lim, 500), Offset: max(off, 0), Asc: q.Get("order") == "asc", Deleted: q.Get("deleted") == "1", Project: q.Get("project")}
 	rs, more, err := h.records.Find(ws.User.Sub, query)
 	if err != nil {
 		recordsError(w, err)
@@ -339,6 +345,7 @@ func (h *Hub) apiCreateRecord(w http.ResponseWriter, r *http.Request, ws *WebSes
 		Data       json.RawMessage `json:"data"`
 		SourceKind string          `json:"source_kind"`
 		SourceRef  string          `json:"source_ref"`
+		Project    string          `json:"project"`
 		records.When
 	}
 	if !decodeBody(w, r, &in) {
@@ -356,7 +363,7 @@ func (h *Hub) apiCreateRecord(w http.ResponseWriter, r *http.Request, ws *WebSes
 		return
 	}
 	rec, err := h.records.Add(ws.User.Sub, h.userTZ(ws.User.Sub), records.NewRecord{Type: in.Type, Data: in.Data, When: in.When,
-		SourceKind: in.SourceKind, SourceRef: in.SourceRef}, ed)
+		SourceKind: in.SourceKind, SourceRef: in.SourceRef, Project: in.Project}, ed)
 	if err != nil {
 		recordsError(w, err)
 		return
@@ -383,7 +390,8 @@ func (h *Hub) apiPatchRecord(w http.ResponseWriter, r *http.Request, ws *WebSess
 		return
 	}
 	var in struct {
-		Data json.RawMessage `json:"data"`
+		Data    json.RawMessage `json:"data"`
+		Project *string         `json:"project"`
 		records.When
 	}
 	if !decodeBody(w, r, &in) {
@@ -392,7 +400,7 @@ func (h *Hub) apiPatchRecord(w http.ResponseWriter, r *http.Request, ws *WebSess
 	if string(in.Data) == "null" {
 		in.Data = nil
 	}
-	rec, err := h.records.Update(ws.User.Sub, id, records.Patch{Data: in.Data, When: in.When}, records.Editor{Kind: records.EditorUser})
+	rec, err := h.records.Update(ws.User.Sub, id, records.Patch{Data: in.Data, When: in.When, Project: in.Project}, records.Editor{Kind: records.EditorUser})
 	if err != nil {
 		recordsError(w, err)
 		return
@@ -482,10 +490,12 @@ func (h *Hub) apiDay(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 	writeJSON(w, http.StatusOK, map[string]any{"date": date, "records": h.recordViews(ws.User.Sub, rs), "prev": prev, "next": next})
 }
 
-// apiPatchMe is PATCH /api/me: the user's own settings, so far the time zone.
+// apiPatchMe is PATCH /api/me: the user's own settings (time zone, language, theme).
 func (h *Hub) apiPatchMe(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 	var in struct {
 		Timezone *string `json:"timezone"`
+		Locale   *string `json:"locale"` // the UI language (DESIGN §37.1)
+		Theme    *string `json:"theme"`  // the colour theme (DESIGN §40)
 	}
 	if !decodeBody(w, r, &in) {
 		return
@@ -504,5 +514,27 @@ func (h *Hub) apiPatchMe(w http.ResponseWriter, r *http.Request, ws *WebSession)
 		}
 		h.store.Audit(ws.User.Sub, "timezone_set", tz)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"timezone": h.userTZ(ws.User.Sub), "timezone_default": h.cfg.Records.Timezone})
+	if in.Locale != nil {
+		l := strings.TrimSpace(*in.Locale)
+		if l != "" && !slices.Contains(uiLocales, l) {
+			apiError(w, http.StatusBadRequest, "locale must be one of "+strings.Join(uiLocales, ", "))
+			return
+		}
+		if err := h.store.SetUserLocale(ws.User.Sub, l); err != nil {
+			apiError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+	}
+	if in.Theme != nil {
+		if !slices.Contains(uiThemes, *in.Theme) {
+			apiError(w, http.StatusBadRequest, "theme must be one of "+strings.Join(uiThemes, ", "))
+			return
+		}
+		if err := h.store.SetUserTheme(ws.User.Sub, *in.Theme); err != nil {
+			apiError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"timezone": h.userTZ(ws.User.Sub), "timezone_default": h.cfg.Records.Timezone,
+		"locale": h.store.UserLocale(ws.User.Sub), "theme": h.store.UserTheme(ws.User.Sub)})
 }

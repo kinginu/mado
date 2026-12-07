@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
 )
 
@@ -28,7 +29,7 @@ const (
 	fsInspectTimeout = 18 * time.Second // the hub waits 20 s
 	fsQuickTimeout   = 18 * time.Second // mkdir, git_init
 	fsGitTimeout     = 10 * time.Minute // clone, worktree
-	fsMaxEntries     = 200
+	fsMaxEntries     = prompts.DirEntriesMax
 	fsReadmeBytes    = 2048
 	fsOutputTail     = 2048
 )

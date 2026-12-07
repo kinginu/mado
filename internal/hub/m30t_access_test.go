@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // The access settings routes (DESIGN §33.19) and an ask branch through kb_map.
@@ -66,8 +67,8 @@ func TestKBAccessRoutesAndBranchAsk(t *testing.T) {
 
 	// The ask branch: the outline shows one line; kb_map asks, approved it shows the subtree.
 	sid, _ := x.createChat(t, map[string]any{"kind": "chat", "backend": "claude", "profile": "subscription"})
-	x.ok(t, sid, "kb_outline", `{"budget":8000}`, "\n mp マルチプロセッサ [ask]\n")
-	r := x.call(t, sid, "kb_map", `{"map":"ca","root":"mp"}`)
+	x.ok(t, sid, toolname.KBOutline, `{"budget":8000}`, "\n mp マルチプロセッサ [ask]\n")
+	r := x.call(t, sid, toolname.KBMap, `{"map":"ca","root":"mp"}`)
 	if !strings.Contains(r.Content, "has NOT run") {
 		t.Fatalf("branch ask %+v", r)
 	}
@@ -77,7 +78,7 @@ func TestKBAccessRoutesAndBranchAsk(t *testing.T) {
 	}
 	// For the router provider ask content is never: the branch is gone.
 	rt, _ := x.createChat(t, map[string]any{"kind": "chat", "backend": "claude", "profile": "r"})
-	if o := x.ok(t, rt, "kb_outline", `{"budget":8000}`); strings.Contains(o, "マルチプロセッサ") {
+	if o := x.ok(t, rt, toolname.KBOutline, `{"budget":8000}`); strings.Contains(o, "マルチプロセッサ") {
 		t.Errorf("router outline shows the ask branch")
 	}
 	var sa map[string]any

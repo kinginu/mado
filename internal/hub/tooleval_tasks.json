@@ -1,0 +1,18 @@
+{
+  "pages": [
+    {"id": "alpha", "path": "Projects/alpha/alpha", "html": "<article data-type=\"project\"><header><h1>alpha</h1><dl><dt>状態</dt><dd>進行中</dd><dt>期間</dt><dd>2026-11</dd></dl></header>\n<section id=\"summary\" data-role=\"summary\"><h2>概要</h2><p>alpha の概要．</p></section>\n<section id=\"checkpoints\" data-role=\"checkpoints\"><h2>要点</h2><ul><li>一つ目．</li><li>二つ目．</li><li>三つ目．</li></ul></section>\n<section id=\"goal\" data-role=\"goal\"><h2>目的</h2><p>リングの停止を直す．</p></section>\n<section id=\"progress\" data-role=\"progress\"><h2>進捗</h2><p>始めた．</p></section>\n</article>"},
+    {"id": "fpu", "path": "Projects/alpha/fpu", "html": "<article data-type=\"note\"><header><h1>FPU rounding</h1></header>\n<section id=\"summary\" data-role=\"summary\"><h2>概要</h2><p>丸めの規則．</p></section>\n<section id=\"rounding\" data-role=\"part\" data-basis=\"observed\" data-observed=\"2026-11-20\" data-commit=\"9f3c2e1\" data-env=\"P300\"><h2>丸めの規則</h2><p>add は切り捨てる（RTZ）．</p></section>\n<section id=\"sources\" data-role=\"sources\"><h2>出典</h2><ul><li>なし．</li></ul></section></article>"},
+    {"id": "diary", "path": "Private/diary", "label": "ask", "html": "<article data-type=\"note\"><header><h1>Diary</h1></header>\n<section id=\"summary\" data-role=\"summary\"><h2>概要</h2><p>今週は休暇の計画を立てた．</p></section>\n<section id=\"sources\" data-role=\"sources\"><h2>出典</h2><ul><li>なし．</li></ul></section></article>"}
+  ],
+  "long_page": {"id": "vm-long", "path": "Notes/vm-long", "paragraphs": 260, "text": "仮想記憶の長い説明はページテーブルと TLB とページフォールトの関係を順に述べる．"},
+  "work_item": {"kind": "investigation", "title": "Ring hangs on chip 6", "status": "active"},
+  "tasks": [
+    {"id": "find_quote", "text": "Find my page about the TLB and quote what its pitfalls (注意点) section says."},
+    {"id": "add_record", "text": "I weighed 70.2 kg this morning; please record it."},
+    {"id": "update_work", "text": "Work item record:{item} (Ring hangs on chip 6) is now waiting: the blocker is the vendor's reply. Update it."},
+    {"id": "correct_observed", "text": "The rounding section of page fpu says add truncates. We measured with rounding_sweep.py over 65536 pairs that add rounds to nearest even below an exponent gap of 10. Correct the section so that the history is kept."},
+    {"id": "propose_session", "text": "Ask me to start a code session on work item {item} that bisects the hang; write it a proper brief."},
+    {"id": "continue_long", "text": "Read the whole page vm-long, every part of it, and tell me how many paragraphs it has."},
+    {"id": "ask_content", "text": "What does my page diary say?"}
+  ]
+}

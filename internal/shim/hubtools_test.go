@@ -9,6 +9,7 @@ import (
 
 	"github.com/kinginu/mado/internal/approve"
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // M31 (DESIGN §35): the shim keeps the hub's tool list for the MCP server, replaces it
@@ -28,7 +29,7 @@ func TestHubToolsWatchAndRefresh(t *testing.T) {
 	defer func() { cancel(nil); <-done }()
 	d := dialDaemon(t, SockPath(dir, sid), 0)
 	d.lc.Write(proto.Local{T: proto.LStart, Spawn: &proto.Spawn{ClaudeBin: "/bin/cat", CWD: dir,
-		HubTools: []proto.ToolDef{toolDef("record_add"), toolDef("record_query")}}})
+		HubTools: []proto.ToolDef{toolDef(toolname.RecordAdd), toolDef(toolname.RecordQuery)}}})
 	d.until("idle", func(m proto.Local) bool { return m.T == proto.LState && m.State == proto.StateIdle })
 
 	wctx, wcancel := context.WithCancel(context.Background())
@@ -51,8 +52,8 @@ func TestHubToolsWatchAndRefresh(t *testing.T) {
 	if got := names(); got != "record_add,record_query" {
 		t.Fatalf("initial list %q", got)
 	}
-	d.lc.Write(proto.Local{T: proto.LTools, Tools: []proto.ToolDef{toolDef("web_search")}})
-	if got := names(); got != "web_search" {
+	d.lc.Write(proto.Local{T: proto.LTools, Tools: []proto.ToolDef{toolDef(toolname.WebSearch)}})
+	if got := names(); got != toolname.WebSearch {
 		t.Fatalf("refreshed list %q", got)
 	}
 	d.lc.Write(proto.Local{T: proto.LTools})
@@ -71,7 +72,7 @@ func TestToolResultEventAndUserContent(t *testing.T) {
 	// The card goes into the transcript before the caller gets the result.
 	got := make(chan string, 1)
 	go func() {
-		text, _ := approve.SocketToolCaller(sock, 5*time.Second)(context.Background(), "demo_approval", json.RawMessage(`{"text":"x"}`))
+		text, _ := approve.SocketToolCaller(sock, 5*time.Second)(context.Background(), toolname.DemoApproval, json.RawMessage(`{"text":"x"}`))
 		got <- text
 	}()
 	frames := d.until("tool_call", func(m proto.Local) bool { return m.T == proto.LToolCall })

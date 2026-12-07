@@ -10,6 +10,8 @@
 // The session view and the history view (/history/{id}) both use it.
 
 import { shortModel } from "../util.js";
+import { MCPPrefix, toolLabel } from "../toolnames.js";
+import { t } from "../i18n.js";
 
 /**
  * @typedef {{seq:number, kind:string, label:string, html?:string, text:string, detail?:string,
@@ -28,7 +30,7 @@ import { shortModel } from "../util.js";
 /** @param {ChunkNode} c */
 export function chunkSummary(c) {
   // mado's own tools read as in a light chat, without Claude Code's MCP prefix
-  const parts = c.order.map((n) => `${n.replace(/^mcp__mado__/, "")} ×${c.counts[n]}`);
+  const parts = c.order.map((n) => `${n.startsWith(MCPPrefix) ? n.slice(MCPPrefix.length) : n} ×${c.counts[n]}`);
   let text = parts.length ? parts.join(", ") : "activity";
   if (c.denied) text += ` · ${c.denied} auto-denied`; // visible while the chunk is closed (DESIGN §18.3)
   return c.label ? `${c.label} · ${text}` : text;
@@ -61,7 +63,7 @@ export function buildTree(blocks, approvals) {
   const add = (/** @type {ChunkNode} */ c, /** @type {Node} */ n) => {
     c.children.push(n);
     if (n.t === "block" && n.b.kind === "tool_use") {
-      const tool = n.b.label;
+      const tool = toolLabel(n.b, t); // a hub tool counts by what it did ("Read page ×2")
       if (!c.counts[tool]) { c.counts[tool] = 0; c.order.push(tool); }
       c.counts[tool]++;
     }

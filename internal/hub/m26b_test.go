@@ -13,23 +13,31 @@ import (
 
 // M26b: the records UI's hub side (DESIGN §29.9).
 
-// A chat's system prompt dates today in the user's zone, not in UTC.
+// A light chat and the concierge date today in the user's zone, in a <context> block of
+// the first message, never in the system prompt (DESIGN §39.8).
 func TestChatPromptDateInUserZone(t *testing.T) {
-	x := newChatHub(t)
+	x := newConciergeHub(t)
 	if st := x.do(t, "PATCH", "/api/me", map[string]any{"timezone": "Pacific/Kiritimati"}, nil); st != 200 {
 		t.Fatalf("set timezone %d", st)
 	}
-	x.script(chatStream("m1", "Hello."))
-	sid := x.newChat(t, "glm-5.3", "")
-	if st := x.do(t, "POST", "/api/sessions/"+sid+"/send", map[string]any{"text": "hi"}, nil); st != 202 {
-		t.Fatalf("send %d", st)
-	}
-	x.h.runner.Wait(sid)
-	x.waitRequests(t, 1)
 	loc, _ := time.LoadLocation("Pacific/Kiritimati") // UTC+14: a different date from UTC for 14 hours a day
-	want := "Today's date is " + time.Now().In(loc).Format("2006-01-02 (Monday)") + " in the user's time zone, Pacific/Kiritimati"
-	if sys, _ := x.llm.req(0)["system"].(string); !strings.Contains(sys, want) {
-		t.Errorf("system prompt %q, want %q", sys, want)
+	want := "<context>\nToday's date is " + time.Now().In(loc).Format("2006-01-02 (Monday)") + " in the user's time zone, Pacific/Kiritimati"
+	for i, sid := range []string{x.newChat(t, "glm-5.3", ""), x.newConcierge(t)} {
+		x.script(chatStream("m1", "Hello."))
+		if st := x.do(t, "POST", "/api/sessions/"+sid+"/send", map[string]any{"text": "hi"}, nil); st != 202 {
+			t.Fatalf("send %d", st)
+		}
+		x.h.runner.Wait(sid)
+		x.waitRequests(t, i+1)
+		req := x.llm.req(i)
+		if sys, _ := req["system"].(string); strings.Contains(sys, "Today's date") {
+			t.Errorf("system prompt carries the date: %q", sys)
+		}
+		msgs, _ := req["messages"].([]any)
+		content, _ := msgs[0].(map[string]any)["content"].([]any)
+		if first, _ := content[0].(map[string]any)["text"].(string); !strings.HasPrefix(first, want) {
+			t.Errorf("session %d: first block %q, want %q", i, first, want)
+		}
 	}
 }
 

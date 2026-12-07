@@ -17,6 +17,7 @@ import (
 
 	"github.com/kinginu/mado/internal/hub"
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // M31 (DESIGN §35): a Claude Code chat end to end with the real hub, daemon, tmux
@@ -24,7 +25,7 @@ import (
 
 // fakeChatClaude is a `claude -p` for a chat: it logs its argv, cwd, environment and
 // the MCP server's tool list, and answers each user message; "record …" calls
-// record_add, "demo …" calls demo_approval, anything else (a note too) gets a reply.
+// record_write, "demo …" calls demo_approval, anything else (a note too) gets a reply.
 func fakeChatClaude() int {
 	args := os.Args[1:]
 	argAt := func(flag string) string {
@@ -142,9 +143,9 @@ func fakeChatClaude() int {
 		var input map[string]any
 		switch {
 		case strings.HasPrefix(text, "record "):
-			tool, input = "record_add", map[string]any{"type": "weight", "data": map[string]any{"kg": 70.5}}
+			tool, input = toolname.RecordWrite, map[string]any{"op": "add", "type": "weight", "data": map[string]any{"kg": 70.5}}
 		case strings.HasPrefix(text, "demo "):
-			tool, input = "demo_approval", map[string]any{"text": strings.TrimPrefix(text, "demo ")}
+			tool, input = toolname.DemoApproval, map[string]any{"text": strings.TrimPrefix(text, "demo ")}
 		}
 		toolText := ""
 		if tool != "" {
@@ -264,7 +265,7 @@ func TestClaudeChatThroughWorker(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	r.say(id, "record again")
 	r.waitFor("refused record", func() bool {
-		return strings.Contains(r.events(id), "reply to record again (tool: mado: the tool record_add is not offered to this session)")
+		return strings.Contains(r.events(id), "reply to record again (tool: mado: the tool record_write is not offered to this session)")
 	})
 
 	// What the CLI was given: no local tools, the isolated config dir, the neutral cwd.
@@ -286,7 +287,7 @@ func TestClaudeChatThroughWorker(t *testing.T) {
 	if filepath.Dir(run.CWD) != filepath.Join(chatDir, "home") {
 		t.Errorf("cwd %s", run.CWD)
 	}
-	if !slices.Contains(run.Tools, "record_add") || !slices.Contains(run.Tools, "demo_approval") || !slices.Contains(run.Tools, "approve") {
+	if !slices.Contains(run.Tools, toolname.RecordWrite) || !slices.Contains(run.Tools, toolname.DemoApproval) || !slices.Contains(run.Tools, "approve") {
 		t.Errorf("MCP tools %v", run.Tools)
 	}
 	if s, _ := r.store.Session(id); s.Kind != hub.KindClaudeChat || s.Title != "hello" {

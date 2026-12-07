@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/kinginu/mado/internal/prompts"
 )
 
 // The compact outline of the user's maps that a model reads first (DESIGN §33.10,
@@ -57,11 +59,7 @@ type outliner struct {
 var NewOutliner = func(s *Store, a Access) Outliner { return outliner{s, a} }
 
 // OutlineLegend is the outline's first line; constant, so it caches.
-const OutlineLegend = "Outline of the user's maps. Each line: item id, label; indent = child of the line above; " +
-	"{alt|seq|parts|A ⇄ B} = how its children relate; p = has a page; u = the person has unread text there; " +
-	"k/v = the person knows / vaguely knows it; [ask] = reading needs the owner's approval; " +
-	"(+N) = N descendants not shown (kb_map map=… root=… shows them); " +
-	"a project map (| kind project) shows status=… per node, none meaning unverified or todo."
+const OutlineLegend = prompts.KBOutlineLegend
 
 type outlineMap struct {
 	vm     *VisibleMap

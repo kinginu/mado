@@ -19,7 +19,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -224,21 +223,6 @@ func TestOIDCLoginFlow(t *testing.T) {
 	if resp, _ := browser().Post(th.srv.URL+"/local-login", "", nil); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("local-login reachable: %s", resp.Status)
 	}
-}
-
-var reCSRF = regexp.MustCompile(`name="csrf" value="([^"]+)"`)
-
-func csrfOf(t *testing.T, c *http.Client, u string) string {
-	resp, err := c.Get(u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := io.ReadAll(resp.Body)
-	m := reCSRF.FindSubmatch(b)
-	if m == nil {
-		t.Fatalf("no csrf in %s", b)
-	}
-	return string(m[1])
 }
 
 // apiCSRF is the X-CSRF-Token value of a logged-in client (GET /api/me).

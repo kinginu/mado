@@ -107,3 +107,15 @@ export function fmtUntil(/** @type {number} */ unix) {
 export function windowName(/** @type {string} */ t) {
   return t === "five_hour" ? "5-hour" : t === "seven_day" ? "7-day" : (t || "usage").replace(/_/g, " ");
 }
+
+/** The colour theme setting (DESIGN §40): light, dark or system, kept where theme_boot.js reads it. */
+export function themePref() {
+  try { return localStorage.getItem("mado.theme") || "system"; } catch (e) { return "system"; }
+}
+
+/** Stores the theme setting on this device and applies it at once. */
+export function setThemePref(/** @type {string} */ p) {
+  try { localStorage.setItem("mado.theme", p); } catch (e) { /* private mode */ }
+  const apply = /** @type {any} */ (window).madoApplyTheme;
+  if (apply) apply();
+}

@@ -1,10 +1,12 @@
-// /inbox (DESIGN §23.8): collected items, digests, tasks and (admins) accounts.
+// /inbox (DESIGN §23.8): collected items, digests, tasks and (admins) accounts. The tasks
+// are work items without a project (DESIGN §39.12), shown with the Work view.
 // Item text is third-party content: it is always rendered as text, never as HTML.
 // Only the digest, which the hub renders and sanitizes like chat answers, is HTML.
 import { html, useState, useEffect, useRef, useCallback } from "../lib.js";
 import { api, get } from "../api.js";
 import { toast } from "../components/toast.js";
 import { Page } from "./page.js";
+import { WorkBlock } from "./work.js";
 import { cx, fmtMoney, fmtTime } from "../util.js";
 
 const tabs = [["items", "Items"], ["digests", "Digests"], ["tasks", "Tasks"], ["accounts", "Accounts"]];
@@ -201,93 +203,6 @@ function DigestsTab({ app }) {
   </div>`;
 }
 
-/** A task's linked inbox items: a link to the source (new tab) when the item has a URL,
- *  plus its #id to open the item in the page. */
-function TaskLinks({ ids, items, onRef }) {
-  return html`<div class="task-links small">
-    ${ids.map((id) => {
-      const it = items[id];
-      const url = it && /^https?:\/\//.test(it.url || "") ? it.url : "";
-      return html`<div key=${id} class="task-link">
-        <button type="button" class="item-ref" onClick=${() => onRef(id)}>#${id}</button>
-        ${url ? html`<a href=${url} target="_blank" rel="noopener noreferrer">${itemHead(it)}</a>`
-          : it ? html`<span class="muted">${itemHead(it)}</span>` : null}
-      </div>`;
-    })}
-  </div>`;
-}
-
-function TaskRow({ t, items, onPatch, onRef }) {
-  const reason = t.state === "proposed" ? firstLine(t.body) : (t.body || "").trim();
-  return html`<li class="task">
-    <div class="task-title">${t.title}${t.due && html` <span class="pill">${t.due}</span>`}
-      ${t.source === "model" && t.state === "proposed" && html` <span class="pill accent">proposed by the digest</span>`}</div>
-    ${reason && html`<div class="muted small task-body">${reason}</div>`}
-    ${t.item_ids.length > 0 && html`<${TaskLinks} ids=${t.item_ids} items=${items} onRef=${onRef} />`}
-    <div class="buttons">
-      ${t.state === "proposed" && html`<button type="button" onClick=${() => onPatch(t, "open")}>Accept</button>
-        <button type="button" class="secondary" onClick=${() => onPatch(t, "dismissed")}>Dismiss</button>`}
-      ${t.state === "open" && html`<button type="button" onClick=${() => onPatch(t, "done")}>Done</button>`}
-      ${(t.state === "done" || t.state === "dismissed") && html`<span class="pill">${t.state}</span>
-        <button type="button" class="link" onClick=${() => onPatch(t, "open")}>Reopen</button>`}
-    </div>
-  </li>`;
-}
-
-function TasksTab() {
-  const [ts, setTs] = useState(null);
-  const [title, setTitle] = useState("");
-  const [ref, setRef] = useState(0);
-  const [items, setItems] = useState(/** @type {Record<number, any>} */ ({}));
-  const asked = useRef(/** @type {Set<number>} */ (new Set()));
-  const load = () => get("/api/inbox/tasks").then((r) => setTs(r.tasks), (e) => toast(e.message));
-  useEffect(() => { load(); }, []);
-  // The linked items of proposed and open tasks (title and URL for the links), each once.
-  useEffect(() => {
-    if (!ts) return;
-    const ids = [...new Set(ts.filter((t) => t.state === "proposed" || t.state === "open").flatMap((t) => t.item_ids))]
-      .filter((id) => !asked.current.has(id)).slice(0, 100);
-    ids.forEach((id) => {
-      asked.current.add(id);
-      get(`/api/inbox/items/${id}`).then((it) => setItems((m) => ({ ...m, [id]: it })), () => {});
-    });
-  }, [ts]);
-  const add = async (e) => {
-    e.preventDefault();
-    if (!title.trim()) return;
-    try {
-      await api("POST", "/api/inbox/tasks", { title });
-      setTitle("");
-      load();
-    } catch (x) { toast(x.message); }
-  };
-  const onPatch = async (t, state) => {
-    try {
-      await api("PATCH", `/api/inbox/tasks/${t.id}`, { state });
-      load();
-    } catch (x) { toast(x.message); }
-  };
-  if (!ts) return html`<div class="muted">Loading…</div>`;
-  const by = (/** @type {string[]} */ ...states) => ts.filter((t) => states.includes(t.state));
-  const section = (/** @type {string} */ label, list) => list.length > 0 && html`<h3 class="section-h">${label} (${list.length})</h3>
-    <ul class="list">${list.map((t) => html`<${TaskRow} key=${t.id} t=${t} items=${items} onPatch=${onPatch} onRef=${setRef} />`)}</ul>`;
-  const closed = by("done", "dismissed");
-  return html`<div class="inbox-tab">
-    <form class="task-add" onSubmit=${add}>
-      <input type="text" placeholder="Add a task" value=${title} maxlength="300" aria-label="New task"
-        onInput=${(e) => setTitle(e.currentTarget.value)} />
-      <button type="submit" disabled=${!title.trim()}>Add</button>
-    </form>
-    ${ref > 0 && html`<${RefItem} id=${ref} onClose=${() => setRef(0)} />`}
-    ${section("Proposed", by("proposed"))}
-    ${section("Open", by("open"))}
-    ${ts.length === 0 && html`<div class="muted">No tasks.</div>`}
-    ${ts.length > 0 && closed.length === ts.length && html`<div class="muted">Nothing to do.</div>`}
-    ${closed.length > 0 && html`<details class="more"><summary>Show done (${closed.length})</summary>
-      <ul class="list">${closed.map((t) => html`<${TaskRow} key=${t.id} t=${t} items=${items} onPatch=${onPatch} onRef=${setRef} />`)}</ul></details>`}
-  </div>`;
-}
-
 function AccountEditor({ me, item, kinds, keys, onSaved, onClose }) {
   const tmpl = (/** @type {string} */ k) => {
     const kind = kinds.find((x) => x.name === k) || kinds[0];
@@ -389,7 +304,7 @@ export function InboxView({ app, search }) {
     </div>
     ${!acc ? html`<div class="muted">Loading…</div>`
       : tab === "digests" ? html`<${DigestsTab} app=${app} />`
-      : tab === "tasks" ? html`<${TasksTab} />`
+      : tab === "tasks" ? html`<${WorkBlock} app=${app} project="" title="Tasks" />`
       : tab === "accounts" ? html`<${AccountsTab} app=${app} data=${acc} reload=${loadAccounts} />`
       : html`<${ItemsTab} app=${app} accounts=${acc.accounts} />`}
   <//>`;

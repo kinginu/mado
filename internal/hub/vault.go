@@ -14,8 +14,10 @@ import (
 	"github.com/kinginu/mado/internal/approval"
 	"github.com/kinginu/mado/internal/chat"
 	"github.com/kinginu/mado/internal/messages"
+	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
 	"github.com/kinginu/mado/internal/render"
+	"github.com/kinginu/mado/internal/toolname"
 	"github.com/kinginu/mado/internal/tools"
 )
 
@@ -23,9 +25,6 @@ import (
 // every release and the only code that sends vault_fill. No secret ever reaches it.
 
 const (
-	toolSiteLogins = "site_logins"
-	toolSiteLogin  = "site_login"
-
 	vaultApprovalTTL = 5 * time.Minute
 	vaultFillTimeout = 90 * time.Second // the request's Timeout; the worker gives up at 60 s
 	vaultFillWait    = 75 * time.Second
@@ -80,7 +79,7 @@ func (h *Hub) setupVault() error {
 	if _, err := h.store.db.Exec(vaultSchema); err != nil {
 		return err
 	}
-	h.registerApproval(toolSiteLogin, vaultHandler{h})
+	h.registerApproval(toolname.SiteLogin, vaultHandler{h})
 	return nil
 }
 
@@ -242,15 +241,11 @@ func (h *Hub) vaultTools(s *Session) chat.ToolSet {
 
 func (v vaultTools) Defs() []messages.Tool {
 	return []messages.Tool{
-		{Name: toolSiteLogins,
-			Description: "Lists the site logins mado can sign in with for the user in their browser, as references: ref, name, " +
-				"the sites (origins) each applies to and whether it has a one-time code. Never usernames or passwords. " +
-				"Give origin to list only the logins for that site.",
+		{Name: toolname.SiteLogins,
+			Description: prompts.SiteLogins,
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"origin":{"type":"string","description":"a site such as https://example.com; omit for all"}},"additionalProperties":false}`)},
-		{Name: toolSiteLogin,
-			Description: "Signs in on the page now open in the user's browser with one of the logins from site_logins: mado types the " +
-				"username, password and one-time code into the page after the user approves it on a card. You never see them. " +
-				"Call it when the page shows the site's login form.",
+		{Name: toolname.SiteLogin,
+			Description: prompts.SiteLogin,
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"ref":{"type":"string","description":"the ref from site_logins"}},"required":["ref"],"additionalProperties":false}`)},
 	}
 }
@@ -263,9 +258,9 @@ func decodeStrict(input json.RawMessage, v any) error {
 
 func (v vaultTools) Run(ctx context.Context, name string, input json.RawMessage) (tools.Result, error) {
 	switch name {
-	case toolSiteLogins:
+	case toolname.SiteLogins:
 		return v.list(ctx, input)
-	case toolSiteLogin:
+	case toolname.SiteLogin:
 		return v.login(ctx, input)
 	}
 	return tools.Result{}, tools.Error("unknown tool " + name)
@@ -414,7 +409,7 @@ func (v vaultHandler) Resume(ctx context.Context, c approval.Call) (approval.Out
 // vaultFillAllowed is the hub's rule for sending a vault_fill: a site_login request
 // the owner approved once, before it expired, and only just now.
 func vaultFillAllowed(a *toolApproval, now int64) bool {
-	return a != nil && a.Tool == toolSiteLogin && a.State == apRunning && a.DecidedBy == "owner" &&
+	return a != nil && a.Tool == toolname.SiteLogin && a.State == apRunning && a.DecidedBy == "owner" &&
 		a.Scope == string(approval.Once) && a.Doc.Risk == approval.Credential &&
 		a.ExpiresAt > 0 && a.DecidedAt > 0 && a.DecidedAt <= a.ExpiresAt && now-a.DecidedAt <= vaultFresh.Milliseconds()
 }
