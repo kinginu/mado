@@ -14,7 +14,7 @@ var KBGuideWorkflow = `Workflow with the hub tools:
 2. read handle=map:<id>/<item>: a subtree with each node's page#section and its version.
 3. read handle=page:<id>#<section>: the reader view; every section marker carries v=N, the version token for edits.
 4. page_write op=patch page=<id> with section operations; quote the v=N you read, never invent one. A stale version answers with the current text: redo the edit on it.
-5. New page: page_write op=create (type, page, path, title, item, sections). Read topic=type:<name> for its skeleton first.
+5. New page: page_write op=create (type, page, path, title, item, sections, props). Read topic=type:<name> for its skeleton first. The header properties (状態 of a project, 日付 of a meeting) change with page_write op=header props={NAME: value}; mado lists them per folder, so keep them current instead of writing status tables.
 6. Items: search store=items before map_write op=create; link a section to an item with map_write op=link.
 7. Map structure (add, move, remove nodes, group kinds, cross-links): propose kind=map (topic=map-changes). The owner approves it; page content needs no approval.
 8. A section's basis (topic=basis): page_write op=verify when you re-checked an observed one; op=correct when you overturn one, so history is kept. ` + RecordsBasis + `
@@ -28,7 +28,8 @@ const KBGuideRecords = "<figure><div data-record=\"REF\"></div><figcaption>capti
 	"REF is a record id (N) or type:NAME[@YYYY-MM-DD..YYYY-MM-DD] (the latest 50 of a type in that range).\n" +
 	"A query after ? makes a live table: type:issue?status=active,waiting&amp;sort=-updated&amp;cols=number,title,status&amp;limit=100\n" +
 	"(project=ID or project=* every project; a project-scoped type defaults to the page's project; KEY=v1,v2 keeps, KEY!=v1,v2 drops).\n" +
-	"The reader view shows the rows, subject to the record type's access label; an unknown REF is a warning.\n"
+	"The reader view shows the rows, subject to the record type's access label; an unknown REF is a warning.\n" +
+	"<div data-pages=\"FOLDER?type=project&amp;sort=status&amp;cols=title,status,updated\"></div> in a figure lists pages with their header properties, live (. = this page's folder; recursive=1 adds sub-folders).\n"
 
 // The counts the page checker warns outside of; the guide quotes them.
 const (
@@ -112,8 +113,8 @@ var KBProblemRules = map[string]string{
 	"header-h1":               "header starts with h1 (topic=page)",
 	"header-dl":               "header properties are one dl (topic=page)",
 	"property-unknown":        "this property is not one of the type's (topic=type:<name>)",
-	"record-misplaced":        "div data-record only as a figure's medium (topic=records)",
-	"record-content":          "div data-record is empty (topic=records)",
+	"record-misplaced":        "div data-record/data-pages only as a figure's medium (topic=records)",
+	"record-content":          "div data-record/data-pages is empty (topic=records)",
 	"record-unknown":          "the record or type does not exist (topic=records)",
 	"widget-misplaced":        "template data-widget only as a figure's medium (topic=widgets)",
 	"parse-mismatch":          "write explicit, properly nested tags (no implied tbody, no p around lists)",

@@ -232,6 +232,8 @@ type Page struct {
 	Item      string `json:"item,omitempty"`
 	CreatedAt int64  `json:"created_at"`
 	UpdatedAt int64  `json:"updated_at"`
+	// Props are the header properties; only the page lists fill them.
+	Props map[string]string `json:"props,omitempty"`
 }
 
 // Section is one row of a page's section index.

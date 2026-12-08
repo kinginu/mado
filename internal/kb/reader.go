@@ -18,6 +18,8 @@ type ReaderOptions struct {
 	// Record renders the record embed with this reference as compact rows (a Markdown
 	// table); nil leaves a placeholder. The caller applies its own access rules.
 	Record func(ctx context.Context, id string) (string, error)
+	// Pages renders a data-pages embed the same way; nil leaves a placeholder.
+	Pages func(ctx context.Context, ref string) (string, error)
 	// MaxBytes caps the output; 0 = no cap. A capped text ends with a marker line
 	// "[続き cursor=N]"; pass N as Cursor for the next part.
 	MaxBytes int
@@ -436,6 +438,21 @@ func (r *reader) figure(f *html.Node) []string {
 	fid := ""
 	if id := attr(f, "id"); id != "" {
 		fid = " {#" + id + "}"
+	}
+	if media != nil && isEl(media, "div") && hasAttr(media, "data-pages") {
+		ref := attr(media, "data-pages")
+		out := "[ページ一覧: " + caption + "]" + fid + "（" + ref + "）"
+		if r.opt.Pages != nil {
+			if t, err := r.opt.Pages(r.ctx, ref); err != nil {
+				out += "（読めない: " + err.Error() + "）"
+			} else if t = strings.TrimRight(t, "\n"); t != "" {
+				out += "\n" + t
+			}
+		}
+		if desc != "" {
+			out += "\n" + desc
+		}
+		return []string{out}
 	}
 	if media != nil && isEl(media, "div") {
 		ref := attr(media, "data-record")

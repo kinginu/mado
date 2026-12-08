@@ -85,7 +85,7 @@ var guideTopics = map[string]guideTopic{
 	"widgets": {"interactive figures in template data-widget", func() string {
 		return excerpt("**Why widgets are", "## Inline elements")
 	}},
-	"records": {"embedding life-log records in a page", func() string {
+	"records": {"embedding records and page lists in a page", func() string {
 		return prompts.KBGuideRecords
 	}},
 	"basis": {"the basis of statements: settled, observed, hypothesis, corrections", func() string {

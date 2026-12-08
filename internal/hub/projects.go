@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/kinginu/mado/internal/kb"
 	"github.com/kinginu/mado/internal/prompts"
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/records"
 )
 
 // Projects (DESIGN §37.3): a project is a knowledge page of type project. A session may
@@ -420,6 +422,7 @@ type projectView struct {
 	LastAt   int64  `json:"last_at"` // the page's last change or a session's last event, ms
 	Sessions int    `json:"sessions"`
 	Running  int    `json:"running"`
+	OpenWork int    `json:"open_work"` // work items proposed, planned, active or waiting
 	MapID    string `json:"map_id,omitempty"`
 	MapTitle string `json:"map_title,omitempty"`
 }
@@ -479,6 +482,7 @@ func (h *Hub) projectViewOf(ctx context.Context, user string, p kb.Page, ss []*S
 	secs, _ := h.kb.store.Sections(ctx, user, p.ID)
 	v.Goal = h.projectGoal(ctx, user, p.ID, secs, p.Lead)
 	v.MapID, v.MapTitle = h.projectMap(ctx, user, &p)
+	v.OpenWork = h.openWork(user, p.ID)
 	for _, s := range ss {
 		if h.sessionView(s).Running {
 			v.Running++
@@ -488,6 +492,27 @@ func (h *Hub) projectViewOf(ctx context.Context, user string, p kb.Page, ss []*S
 		}
 	}
 	return v
+}
+
+// workOpen are the statuses of work still to do (the Work block's "open" filter).
+var workOpen = []string{"proposed", "planned", "active", "waiting"}
+
+// openWork counts a project's open work items.
+func (h *Hub) openWork(user, project string) int {
+	if h.records == nil {
+		return 0
+	}
+	items, _, err := h.records.Find(user, records.Query{Types: []string{workType}, Project: project, Limit: 5000})
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, r := range items {
+		if slices.Contains(workOpen, sOf(dataOf(r), "status")) {
+			n++
+		}
+	}
+	return n
 }
 
 func (h *Hub) apiProjects(w http.ResponseWriter, r *http.Request, ws *WebSession) {

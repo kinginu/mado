@@ -219,6 +219,7 @@ func New(cfg *Config, store *Store, secrets *Secrets, opt Options) (*Hub, error)
 	if err := h.backfillHomes(context.Background()); err != nil {
 		h.log.Warn("session homes", "err", err)
 	}
+	h.backfillPropertyRefs(context.Background())
 	if err := h.setupChatDigest(); err != nil {
 		return nil, err
 	}

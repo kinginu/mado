@@ -22,10 +22,10 @@ const (
 		"records. type work lists work items, by default of this session's project (project * for all). For words " +
 		"across everything prefer search."
 	PageWrite = "Write a page. op=create from its type's skeleton (guide topic=type:NAME); op=patch edits sections " +
-		"(replace, insert, delete; all or nothing), quoting the v=N read showed: a stale version answers with the current " +
-		"text to redo the edit on; op=verify records that an observed section still holds; op=correct overturns what a " +
-		"section said, keeping history and flagging pages that cite it (a wording fix is a patch). Call guide " +
-		"topic=workflow before the first write."
+		"(all or nothing), quoting the v=N read showed: a stale version answers with the current text to redo the " +
+		"edit on; op=header sets title, properties (状態, 期間…), basis; op=verify records that an observed " +
+		"section still holds; op=correct overturns what a section said, keeping history and flagging pages that cite " +
+		"it (a wording fix is a patch). Call guide topic=workflow before the first write."
 	MapWrite = "Change map items and node status: op=create or update an item (the concept maps place and pages " +
 		"describe), op=link a page section to the item it describes, op=status of a node on a project map, only after " +
 		"a result or a milestone you saw, never a guess. Find items with search store=items; structure changes of a " +

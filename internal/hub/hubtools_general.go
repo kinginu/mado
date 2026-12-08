@@ -84,12 +84,14 @@ var hubToolDefs = []messages.Tool{
 				"field": strProp("A numeric field, or list.field (items.kcal); not for count."),
 				"group": enumProp("", records.AggGroups()...)}, "required": []string{"fn"}, "additionalProperties": false}})},
 	{Name: toolname.PageWrite, Description: prompts.PageWrite, InputSchema: kbSchema(map[string]any{
-		"op":       enumProp("", "create", "patch", "verify", "correct"),
+		"op":       enumProp("", "create", "patch", "header", "verify", "correct"),
 		"page":     strProp("The page id (create: the new id, [a-z0-9][a-z0-9-]*)."),
-		"summary":  strProp("create, patch: one line on what changed and why."),
-		"type":     strProp("create: concept, comparison, procedure, project or note."),
-		"path":     strProp("create: folder path and name, joined by /."),
-		"title":    strProp("create: a short noun phrase."),
+		"summary":  strProp("One line on what changed and why."),
+		"type":     strProp("create: a page type (guide topic=types)."),
+		"path":     strProp("create: folders and name, joined by /."),
+		"title":    strProp("create, header: a short noun phrase."),
+		"props":    objProp("create, header: {name: value} from the type's list; \"\" removes one."),
+		"basis":    strProp("create, header: the page's default basis."),
 		"item":     strProp("create: the item the page describes."),
 		"sections": strList("create: <section id data-role> elements in skeleton order; missing ones start empty."),
 		"patches":  map[string]any{"type": "array", "description": "patch: applied in order.", "items": kbPatchItem},
@@ -756,21 +758,23 @@ func withWhere(w map[string]any, k string, v any) map[string]any {
 // --- pages and maps
 
 type pageWriteIn struct {
-	Op       string            `json:"op"`
-	Page     string            `json:"page"`
-	Summary  string            `json:"summary"`
-	Type     string            `json:"type"`
-	Path     string            `json:"path"`
-	Title    string            `json:"title"`
-	Item     string            `json:"item"`
-	Sections []string          `json:"sections"`
-	Patches  []json.RawMessage `json:"patches"`
-	Section  string            `json:"section"`
-	Evidence string            `json:"evidence"`
-	Was      string            `json:"was"`
-	Now      string            `json:"now"`
-	HTML     string            `json:"html"`
-	Version  int64             `json:"version"`
+	Op       string             `json:"op"`
+	Page     string             `json:"page"`
+	Summary  string             `json:"summary"`
+	Type     string             `json:"type"`
+	Path     string             `json:"path"`
+	Title    string             `json:"title"`
+	Item     string             `json:"item"`
+	Sections []string           `json:"sections"`
+	Patches  []json.RawMessage  `json:"patches"`
+	Section  string             `json:"section"`
+	Evidence string             `json:"evidence"`
+	Was      string             `json:"was"`
+	Now      string             `json:"now"`
+	HTML     string             `json:"html"`
+	Version  int64              `json:"version"`
+	Props    map[string]*string `json:"props"`
+	Basis    *string            `json:"basis"`
 }
 
 func (t *hubTools) pageWrite(ctx context.Context, input json.RawMessage) (tools.Result, error) {
@@ -784,8 +788,25 @@ func (t *hubTools) pageWrite(ctx context.Context, input json.RawMessage) (tools.
 	}
 	switch in.Op {
 	case "create":
-		return ks.Run(ctx, toolname.KBPageCreate, sub(map[string]any{"type": in.Type, "id": in.Page, "path": in.Path, "title": in.Title,
-			"item": in.Item, "sections": in.Sections, "summary": in.Summary}))
+		m := map[string]any{"type": in.Type, "id": in.Page, "path": in.Path, "title": in.Title,
+			"item": in.Item, "sections": in.Sections, "summary": in.Summary}
+		if in.Props != nil {
+			m["props"] = in.Props
+		}
+		if in.Basis != nil {
+			m["basis"] = *in.Basis
+		}
+		return ks.Run(ctx, toolname.KBPageCreate, sub(m))
+	case "header":
+		var title *string
+		if in.Title != "" {
+			title = &in.Title
+		}
+		res, err := ks.header(ctx, in.Page, in.Summary, kb.HeaderEdit{Title: title, Props: in.Props, Basis: in.Basis})
+		if err != nil {
+			return tools.Result{}, kbToolErr(err)
+		}
+		return res, nil
 	case "patch":
 		m := map[string]any{"page": in.Page, "patches": in.Patches, "summary": in.Summary}
 		if in.Patches == nil {
@@ -798,7 +819,7 @@ func (t *hubTools) pageWrite(ctx context.Context, input json.RawMessage) (tools.
 		return ks.Run(ctx, toolname.KBCorrect, sub(map[string]any{"page": in.Page, "section": in.Section, "was": in.Was, "now": in.Now,
 			"evidence": in.Evidence, "html": in.HTML, "version": in.Version}))
 	}
-	return tools.Result{}, tools.Error("op: create, patch, verify or correct")
+	return tools.Result{}, tools.Error("op: create, patch, header, verify or correct")
 }
 
 type mapWriteIn struct {

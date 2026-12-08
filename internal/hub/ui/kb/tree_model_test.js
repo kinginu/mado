@@ -1,6 +1,6 @@
 // Checks of the explorer's tree model (tree_model.js). Run in a browser by importing this
 // module from the hub's /ui/<version>/kb/ path and calling run() → [{name, ok, detail}].
-import { buildTree, visibleRows, keyMove, findFolder, pagesUnder, ancestors, viewNodes, projectFolders, orderTop } from "./tree_model.js";
+import { buildTree, visibleRows, keyMove, findFolder, pagesUnder, ancestors, viewNodes, projectFolders, orderTop, indexPage, listRows, sortRows, shownCols } from "./tree_model.js";
 
 const FOLDERS = [
   { path: "Knowledge", parent: "" }, { path: "Knowledge/Hardware", parent: "Knowledge" },
@@ -87,5 +87,23 @@ export function run() {
   check("orderTop on paths", orderTop(paths, ["Projects", "Knowledge"], (p) => p).join() === "Projects,Projects/flash-comm,Knowledge,Knowledge/Hardware,Life,Zeta",
     orderTop(paths, ["Projects", "Knowledge"], (p) => p).join());
   check("orderTop without an order", orderTop(paths, [], (p) => p).join() === paths.join());
+
+  // folder listings: index pages, properties, sorting with empty cells last
+  const LP = [
+    { id: "a", path: "P/a/a", title: "a", type: "project", props: { "状態": "進行中" }, updated_at: 5 },
+    { id: "b", path: "P/b/b", title: "b", type: "note", updated_at: 9 },
+    { id: "n1", path: "P/n1", title: "n1", type: "project", props: { "状態": "完了", "期間": "2026-12" }, updated_at: 3 },
+    { id: "n2", path: "P/n2", title: "n2", type: "note", updated_at: 7 },
+    { id: "n3", path: "P/n3", title: "n3", type: "project", props: { "状態": "中断" }, updated_at: 1 },
+  ];
+  const lt = buildTree([], LP, { n2: { unread: 2 } }, [], []);
+  const pf = /** @type {any} */ (findFolder(lt, "P"));
+  check("index page", (indexPage(/** @type {any} */ (findFolder(lt, "P/a"))) || {}).id === "a" && (indexPage(/** @type {any} */ (findFolder(lt, "P/b"))) || {}).id === "b");
+  const lr = listRows(pf, { n2: { unread: 2 } }, { a: 4 });
+  check("folder rows", lr.folders.map((r) => r.title + ":" + ((r.props || {})["状態"] || "") + ":" + r.work + ":" + r.pages).join() === "a:進行中:4:1,b:::1",
+    JSON.stringify(lr.folders));
+  check("sort by status", sortRows(lr.pages, "status").map((r) => r.id).join() === "n3,n1,n2" && sortRows(lr.pages, "status", true).map((r) => r.id).join() === "n1,n3,n2");
+  check("sort by updated", sortRows(lr.pages, "updated", true).map((r) => r.id).join() === "n2,n1,n3");
+  check("shown columns", shownCols(lr.pages, ["title", "status", "period", "date", "unread"]).join() === "title,status,period,unread");
   return out;
 }

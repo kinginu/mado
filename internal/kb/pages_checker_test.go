@@ -542,7 +542,7 @@ func TestProjectAndNotePages(t *testing.T) {
 	if p == nil || len(probs) != 0 {
 		t.Fatalf("project: %+v", probs)
 	}
-	if len(p.Refs) != 2 || p.Refs[0].Kind != "pr" || p.Refs[1].Ref != "session:s-1" {
+	if len(p.Refs) != 4 || p.Refs[0] != (Ref{Kind: RefProperty, Ref: "状態", Title: "進行中"}) || p.Refs[2].Kind != "pr" || p.Refs[3].Ref != "session:s-1" {
 		t.Errorf("refs %+v", p.Refs)
 	}
 	// project roles out of order and the concept's properties

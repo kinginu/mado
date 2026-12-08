@@ -46,10 +46,19 @@ func (h *Hub) kbPagesRoutes(mux *http.ServeMux) {
 func person(summary string) kb.Author { return kb.Author{Kind: kb.ActorPerson, Summary: summary} }
 
 func (h *Hub) apiKBPages(w http.ResponseWriter, r *http.Request, ws *WebSession) {
-	ps, err := h.kb.store.Pages(r.Context(), ws.User.Sub, r.URL.Query().Get("prefix"))
+	prefix := r.URL.Query().Get("prefix")
+	ps, err := h.kb.store.Pages(r.Context(), ws.User.Sub, prefix)
 	if err != nil {
 		kbError(w, err)
 		return
+	}
+	props, err := h.kb.store.PageProps(r.Context(), ws.User.Sub, prefix)
+	if err != nil {
+		kbError(w, err)
+		return
+	}
+	for i := range ps {
+		ps[i].Props = props[ps[i].ID]
 	}
 	// the home tree lists pages in this order: 2 before 10, as the folders
 	slices.SortStableFunc(ps, func(a, b kb.Page) int { return kb.ComparePaths(a.Path, b.Path) })
@@ -437,16 +446,21 @@ func (h *Hub) apiKBPageLabel(w http.ResponseWriter, r *http.Request, ws *WebSess
 	writeJSON(w, http.StatusOK, map[string]string{"own": p.Label, "effective": label, "reason": reason, "reason_ja": h.kbLabelReasonJa(ctx, sub, label, reason)})
 }
 
-// apiKBPageRecords resolves every record embed of a page for the person.
+// apiKBPageRecords resolves every record and page list embed of a page for the person;
+// a page list's key is "pages:" and its reference, so both are cached together offline.
 func (h *Hub) apiKBPageRecords(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 	p, err := h.kb.store.Page(r.Context(), ws.User.Sub, r.PathValue("id"))
 	if err != nil {
 		kbError(w, err)
 		return
 	}
-	out := map[string]RecordTable{}
-	for _, ref := range kb.CollectTargets(p.HTML).Records {
+	out := map[string]any{}
+	t := kb.CollectTargets(p.HTML)
+	for _, ref := range t.Records {
 		out[ref] = h.kbRecordTable(ws.User.Sub, p.ID, ref)
+	}
+	for _, ref := range t.Lists {
+		out["pages:"+ref], _ = h.kbPageList(r.Context(), ws.User.Sub, p, ref, nil)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"records": out})
 }

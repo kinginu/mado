@@ -11,7 +11,7 @@ export const ELEMENTS = /** @type {Record<string, string[]>} */ ({
   article: ["data-type", "data-item"], header: [], section: ["id", "data-role", "data-item"],
   h1: [], h2: [], h3: [], p: ["data-desc"], ul: [], ol: [], li: [], dl: [], dt: [], dd: [],
   pre: [], code: ["data-lang"], table: [], caption: [], thead: [], tbody: [], tr: [], th: ["scope"], td: [],
-  aside: ["data-kind"], div: ["class", "data-record"], figure: ["id"], figcaption: [], img: ["src", "alt", "width", "height"],
+  aside: ["data-kind"], div: ["class", "data-record", "data-pages"], figure: ["id"], figcaption: [], img: ["src", "alt", "width", "height"],
   template: ["data-widget", "data-height"], strong: [], em: [], a: ["href"], span: ["class"],
   cite: ["data-kind", "data-ref"],
 });
@@ -254,12 +254,14 @@ export function renderBody(article, ctx) {
     const descID = "kbfig-desc-" + k;
     const tpl = f.querySelector(":scope > template[data-widget]");
     const rec = f.querySelector(":scope > div[data-record]");
+    const pl = f.querySelector(":scope > div[data-pages]");
     const sv = f.querySelector(":scope > svg");
     const img = f.querySelector(":scope > img");
     const ch = [];
     let kind = "pg-svgfig";
     if (tpl) { kind = "pg-widget"; ch.push(ctx.widget(tpl, capText, descText ? descID : "")); }
     else if (rec) { kind = "pg-record"; ch.push(ctx.record(rec.getAttribute("data-record") || "")); }
+    else if (pl) { kind = "pg-record"; ch.push(ctx.pages ? ctx.pages(pl.getAttribute("data-pages") || "") : null); }
     else if (sv) ch.push(h("div", { class: "pg-figbox" }, svgFigure(sv, capText, descText, k)));
     else if (img) { kind = "pg-imgfig"; ch.push(h("div", { class: "pg-figbox" }, image(img))); }
     if (cap) { const bp = blockProps(cap); ch.push(h("figcaption", bp.props, [...kids(cap, false), bp.extra])); }
@@ -328,6 +330,7 @@ export function renderBody(article, ctx) {
         const cls = (e.getAttribute("class") || "").trim();
         if (cls === "math") return ctx.math(e.textContent || "", tag === "div");
         if (tag === "div" && e.hasAttribute("data-record")) return ctx.record(e.getAttribute("data-record") || "");
+        if (tag === "div" && e.hasAttribute("data-pages")) return ctx.pages ? ctx.pages(e.getAttribute("data-pages") || "") : null;
         return kids(e, pre);
       }
       case "aside": {

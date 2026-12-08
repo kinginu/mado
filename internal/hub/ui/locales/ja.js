@@ -114,7 +114,6 @@ export default {
   "explorer.path": "場所",
   "explorer.no_folder": "このフォルダはない．",
   "explorer.folder_meta": "{n} ページ，未読の節 {u}",
-  "explorer.subfolders_only": "サブフォルダ {n}",
   "explorer.here": "このフォルダ",
   "explorer.loose": "フォルダの外",
   "glyph.concept": "概",

@@ -230,3 +230,49 @@ export function loadState() {
 export function saveState(/** @type {any} */ s) {
   try { localStorage.setItem(LS, JSON.stringify(s)); } catch (e) { /* private mode */ }
 }
+
+/** The index page of a folder (DESIGN §41.2): its one project page, else the page named like it. */
+export function indexPage(/** @type {TNode} */ f) {
+  const pr = f.pages.filter((p) => p.type === "project");
+  return pr.length === 1 ? pr[0] : f.pages.find((p) => p.path === f.path + "/" + f.name) || null;
+}
+
+/** The header properties a list column reads (DESIGN §41.6); free text, sorted as text. */
+const LIST_PROPS = /** @type {Record<string, string>} */ ({ status: "状態", period: "期間", date: "日付" });
+
+/** A list row's value for a column key. */
+export function cellOf(/** @type {any} */ row, /** @type {string} */ key) {
+  if (LIST_PROPS[key]) return (row.props || {})[LIST_PROPS[key]] || "";
+  const v = row[{ updated: "updated_at" }[key] || key];
+  return v === undefined || v === null ? "" : v;
+}
+
+/** Rows sorted by a key: numbers by value, text naturally, empty cells last either way; stable. */
+export function sortRows(/** @type {any[]} */ rows, /** @type {string} */ key, desc = false) {
+  return rows.map((r, i) => [r, i]).sort((a, b) => {
+    const x = cellOf(a[0], key), y = cellOf(b[0], key);
+    if ((x === "") !== (y === "")) return x === "" ? 1 : -1;
+    const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true });
+    return (desc ? -c : c) || a[1] - b[1];
+  }).map((e) => e[0]);
+}
+
+/**
+ * A folder listing's rows (DESIGN §41.6): sub-folders with their index page's properties,
+ * page and unread counts and open work (`work` maps project ids to counts), then the folder's pages.
+ */
+export function listRows(/** @type {TNode} */ f, /** @type {Record<string, any>} */ unread = {}, /** @type {Record<string, number>} */ work = {}) {
+  const newest = (/** @type {TNode} */ n) => Math.max(0, ...pagesUnder(n).map((p) => p.updated_at || 0));
+  const folders = f.folders.map((c) => {
+    const ix = indexPage(c);
+    return { kind: "f", path: c.path, title: c.title || c.name, props: ix ? ix.props : undefined, pages: c.total, unread: c.unread,
+      work: ix && ix.type === "project" && work[ix.id] !== undefined ? work[ix.id] : "", updated_at: newest(c) };
+  });
+  const pages = f.pages.map((p) => ({ kind: "p", ...p, unread: (unread[p.id] || {}).unread || 0 }));
+  return { folders, pages };
+}
+
+/** The keys among `keys` some row has a value for; `keep` always stays. */
+export function shownCols(/** @type {any[]} */ rows, /** @type {string[]} */ keys, /** @type {string[]} */ keep = ["title"]) {
+  return keys.filter((k) => keep.includes(k) || rows.some((r) => { const v = cellOf(r, k); return v !== "" && v !== 0; }));
+}

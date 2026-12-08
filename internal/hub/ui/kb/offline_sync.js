@@ -46,7 +46,7 @@ export async function prefetchPage(/** @type {string} */ id) {
   const [views, , , prov] = await Promise.all([
     Promise.all(mapIDs.map((m) => F.getMap(m).catch(() => null))).then((vs) => vs.filter(Boolean)),
     item ? F.getItem(item).catch(() => null) : null,
-    /data-record=/.test(html) ? F.pageRecords(id).catch(() => null) : null,
+    /data-(record|pages)=/.test(html) ? F.pageRecords(id).catch(() => null) : null,
     F.pageProvenance(id).catch(() => ({ events: [] })),
   ]);
   const refs = [...html.matchAll(/href="item:([a-z0-9][a-z0-9-]*)"/g)].map((m) => m[1]);
