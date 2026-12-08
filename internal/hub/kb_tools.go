@@ -384,7 +384,7 @@ func (t *kbToolSet) read(ctx context.Context, input json.RawMessage) (tools.Resu
 	if err != nil {
 		return tools.Result{}, err
 	}
-	opt := kb.ReaderOptions{Versions: versions, Record: t.recordEmbed(v, p.ID), Tags: t.h.basisTags(ctx, t.user(), p)}
+	opt := kb.ReaderOptions{Versions: versions, Record: t.recordEmbed(v, p.ID), Pages: t.pageListEmbed(v, p), Tags: t.h.basisTags(ctx, t.user(), p)}
 	var text string
 	if in.Section != "" {
 		text, err = t.h.kb.reader.Section(ctx, p, in.Section, opt)
@@ -773,13 +773,15 @@ func (t *kbToolSet) patchSave(ctx context.Context, input json.RawMessage) (strin
 
 func (t *kbToolSet) create(ctx context.Context, input json.RawMessage) (tools.Result, error) {
 	var in struct {
-		Type     string   `json:"type"`
-		ID       string   `json:"id"`
-		Path     string   `json:"path"`
-		Title    string   `json:"title"`
-		Item     string   `json:"item"`
-		Sections []string `json:"sections"`
-		Summary  string   `json:"summary"`
+		Type     string             `json:"type"`
+		ID       string             `json:"id"`
+		Path     string             `json:"path"`
+		Title    string             `json:"title"`
+		Item     string             `json:"item"`
+		Sections []string           `json:"sections"`
+		Summary  string             `json:"summary"`
+		Props    map[string]*string `json:"props"`
+		Basis    *string            `json:"basis"`
 	}
 	if err := kbDecode(input, &in); err != nil {
 		return tools.Result{}, err
@@ -813,6 +815,11 @@ func (t *kbToolSet) create(ctx context.Context, input json.RawMessage) (tools.Re
 	src, err := composePage(pt, in.Title, in.Item, in.Sections)
 	if err != nil {
 		return tools.Result{}, err
+	}
+	if in.Props != nil || in.Basis != nil {
+		if src, err = headerOf(pt, src, kb.HeaderEdit{Props: in.Props, Basis: in.Basis}); err != nil {
+			return tools.Result{}, err
+		}
 	}
 	ctx = withKnownFilter(ctx, t.hideUnseen(""))
 	res, err := t.h.kbCreatePage(ctx, t.user(), kb.NewPage{ID: in.ID, Path: in.Path, Title: in.Title, Type: in.Type, HTML: src}, in.Item, t.author(in.Summary))
@@ -921,4 +928,47 @@ func sortStrings(xs []string) {
 			xs[j], xs[j-1] = xs[j-1], xs[j]
 		}
 	}
+}
+
+// headerOf applies a header edit after checking the property names against the type.
+func headerOf(pt *kb.PageType, src string, e kb.HeaderEdit) (string, error) {
+	for k := range e.Props {
+		if !slices.Contains(pt.Properties, k) {
+			return "", tools.Error(fmt.Sprintf("props: %q is not a property of the type %s (%s)", k, pt.Name, strings.Join(pt.Properties, ", ")))
+		}
+	}
+	out, err := kb.SetHeader(src, pt.Properties, e)
+	if err != nil {
+		return "", kbToolErr(err)
+	}
+	return out, nil
+}
+
+// header changes a page's title, header properties or default basis as a new version.
+func (t *kbToolSet) header(ctx context.Context, pageID, summary string, e kb.HeaderEdit) (tools.Result, error) {
+	if e.Title == nil && e.Props == nil && e.Basis == nil {
+		return tools.Result{}, tools.Error("header: give title, props or basis")
+	}
+	p, err := t.writable(ctx, pageID)
+	if err != nil {
+		return tools.Result{}, err
+	}
+	pt, ok := kb.LookupPageType(p.Type)
+	if !ok {
+		return tools.Result{}, tools.Error("page " + pageID + " has no known type")
+	}
+	src, err := headerOf(pt, p.HTML, e)
+	if err != nil {
+		return tools.Result{}, err
+	}
+	ctx = withKnownFilter(ctx, t.hideUnseen(p.HTML))
+	res, err := t.h.kbReplacePage(ctx, t.user(), p.ID, p.Version, src, t.author(summary))
+	if err != nil {
+		return tools.Result{}, t.saveErr(ctx, p.ID, err)
+	}
+	text := saveText("saved", res)
+	if res.Page.Version != p.Version && len(res.Changed) == 0 {
+		text = strings.Replace(text, "changed: nothing (the page already had this content)", "changed: header", 1)
+	}
+	return tools.Result{Text: text}, nil
 }

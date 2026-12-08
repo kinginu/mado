@@ -115,7 +115,6 @@ export default {
   "explorer.path": "Path",
   "explorer.no_folder": "No such folder.",
   "explorer.folder_meta": "{n} pages · {u} unread sections",
-  "explorer.subfolders_only": "{n} subfolders",
   "explorer.here": "In this folder",
   "explorer.loose": "Not in a folder",
   "glyph.concept": "Cn",

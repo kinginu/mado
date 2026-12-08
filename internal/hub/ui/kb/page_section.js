@@ -49,7 +49,7 @@ function SectionView({ pageId, sectionId, root, onReady, onError }) {
       if (!art) throw new Error(t("kb.page.no_article"));
       const refs = [...art.querySelectorAll("a[href^='item:']")].map((a) => (a.getAttribute("href") || "").slice(5));
       const [targets, records] = await Promise.all([itemTargets([], d.links, refs),
-        /data-record=/.test(d.page.html) ? pageRecords(pageId).then((r) => r.records || {}, () => ({})) : Promise.resolve({})]);
+        /data-(record|pages)=/.test(d.page.html) ? pageRecords(pageId).then((r) => r.records || {}, () => ({})) : Promise.resolve({})]);
       setSt({ d, items, targets, records, title: headerOf(art).title || d.page.title });
     })().catch((e) => { setSt({ error: e.message || t("kb.section.load_failed") }); onError(e); });
   }, [pageId]);

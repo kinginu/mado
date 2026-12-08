@@ -507,5 +507,5 @@ func (h *Hub) kbPersonReader(user, pageID string) kb.ReaderOptions {
 			return "", errors.New(t.Error)
 		}
 		return t.markdown(), nil
-	}}
+	}, Pages: h.kbPersonPages(user, pageID)}
 }

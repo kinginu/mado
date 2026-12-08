@@ -6,6 +6,7 @@ import * as marks from "./marks.js";
 import { MathTeX } from "./page_math.js";
 import { Widget } from "./page_widget.js";
 import { RecordTable, Cite } from "./page_parts.js";
+import { PageListEmbed } from "./page_list.js";
 import { attachmentURL, pageHref, mapHref, getItem } from "./pages_api.js";
 import { itemLabel, fmtMin } from "./page_util.js";
 import { t } from "../i18n.js";
@@ -70,6 +71,8 @@ export function contentContext(/** @type {{id: string, items: Map<string, any>, 
     math: (/** @type {string} */ tex, /** @type {boolean} */ display) => html`<${MathTeX} tex=${tex} display=${display} />`,
     widget: (/** @type {Element} */ tpl, /** @type {string} */ cap, /** @type {string} */ descID) => html`<${Widget} tpl=${tpl} caption=${cap} descID=${descID} />`,
     record: (/** @type {string} */ rid) => html`<${RecordTable} id=${rid} rec=${o.records === undefined ? undefined : (o.records || {})[rid] || null} />`,
+    // a page list shares the records response under "pages:" and its reference
+    pages: (/** @type {string} */ ref) => html`<${PageListEmbed} refv=${ref} list=${o.records === undefined ? undefined : (o.records || {})["pages:" + ref] || null} />`,
     cite: (/** @type {string} */ kind, /** @type {string} */ ref, /** @type {any[]} */ kids) => html`<${Cite} kind=${kind} refv=${ref} kids=${kids} />`,
   };
 }

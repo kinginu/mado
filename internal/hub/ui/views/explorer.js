@@ -10,7 +10,8 @@ import { listProjects, startProjectChat, getProject, projectHref } from "../kb/p
 import { NodeView, NodeChips, NodeGlyph, MountBlock, nodeHref, nodeLabel, nodeOffline } from "./tree_nodes.js";
 import { toast } from "../components/toast.js";
 import { onFresh } from "../kb/offline.js";
-import { buildTree, visibleRows, keyMove, findFolder, ancestors, loadState, saveState, viewNodes, projectFolders } from "../kb/tree_model.js";
+import { buildTree, visibleRows, keyMove, findFolder, ancestors, loadState, saveState, viewNodes, projectFolders, listRows, shownCols } from "../kb/tree_model.js";
+import { PageTable, useSort } from "../kb/page_list.js";
 import { TypeGlyph, folderHref } from "../kb/nav_parts.js";
 import { IconMenu } from "../components/icons.js";
 import { PinButton } from "../kb/offline_ui.js";
@@ -41,7 +42,8 @@ function useTreeData(/** @type {string} */ routeKey) {
   return d;
 }
 
-/** The view nodes' data: sessions (the app's list), maps and projects' maps, the mounts. */
+/** The view nodes' data: sessions (the app's list), maps and projects' maps, the mounts; with
+ * each project's open work for the folder listings. */
 function useNodes(/** @type {any} */ app, /** @type {any[]} */ pages) {
   const [maps, setMaps] = useState(/** @type {any[]} */ ([]));
   const [pmaps, setPmaps] = useState(/** @type {Record<string, any>} */ ({}));
@@ -51,8 +53,9 @@ function useNodes(/** @type {any} */ app, /** @type {any[]} */ pages) {
   }, []);
   useEffect(() => onFresh(["maps"], () => listMaps().then((r) => setMaps(r.maps || []), () => {})), []);
   const me = app.me || {};
-  return useMemo(() => viewNodes({ pages, sessions: app.sessions || [], maps, mounts: me.mounts || [], projectMaps: pmaps,
-    feats: { inbox: !!me.inbox, records: !!me.records } }), [pages, app.sessions, maps, pmaps, me.mounts]);
+  return useMemo(() => ({ ...viewNodes({ pages, sessions: app.sessions || [], maps, mounts: me.mounts || [], projectMaps: pmaps,
+    feats: { inbox: !!me.inbox, records: !!me.records } }), work: Object.fromEntries(Object.values(pmaps).map((p) => [p.id, p.open_work || 0])) }),
+  [pages, app.sessions, maps, pmaps, me.mounts]);
 }
 
 /**
@@ -132,7 +135,7 @@ export function Explorer({ app, pageID = "", folder = "", view = "", viewID = ""
   const curKey = view ? "v:" + folder + ":" + view + (nodeKeyed(view) && viewID ? ":" + viewID : "") : "";
   const pf = useMemo(() => projectFolders(d.pages || []), [d.pages]);
   const projectOf = (/** @type {string} */ path) => Object.keys(pf).find((id) => pf[id] === path) || "";
-  const inner = { ...app, setDrawer: (/** @type {boolean} */ v) => setDrawer(v), nodes: nodes.views, mounts: nodes.mounts, projectOf };
+  const inner = { ...app, setDrawer: (/** @type {boolean} */ v) => setDrawer(v), nodes: nodes.views, mounts: nodes.mounts, work: nodes.work, projectOf };
   const kids = view ? html`<${NodeView} key=${curKey} app=${inner} folder=${folder} view=${view} id=${viewID} project=${projectOf(folder)} />`
     : typeof children === "function" ? children(inner) : children;
 
@@ -180,7 +183,8 @@ export function Explorer({ app, pageID = "", folder = "", view = "", viewID = ""
   </div>`;
 }
 
-/** The centre for a folder: its subfolders with their pages, then its own pages. */
+/** The centre for a folder (DESIGN §41.6): its sub-folders with their index page's status and
+ * counts, then its own pages with their header properties; a header click sorts. */
 export function FolderView({ app, path }) {
   const [d, setD] = useState({ pages: /** @type {any[]|null} */ (null), folders: /** @type {any[]} */ ([]), unread: /** @type {Record<string, any>} */ ({}) });
   const [newIn, setNewIn] = useState(false);
@@ -193,6 +197,7 @@ export function FolderView({ app, path }) {
   const mount = app.mounts ? app.mounts.get(path) : "";
   const project = app.projectOf ? app.projectOf(path) : "";
   const [busy, setBusy] = useState(false);
+  const [sort, onSort] = useSort();
   // a chat that belongs to this folder (DESIGN §41.2)
   const chatHere = async () => {
     setBusy(true);
@@ -205,10 +210,9 @@ export function FolderView({ app, path }) {
   };
   const name = path.split("/").pop() || t("nav.pages");
   useEffect(() => { document.title = name + " · mado"; }, [name]);
-  const list = (/** @type {any[]} */ ps) => html`<ul class="ex-fl">${ps.map((p) => html`<li key=${p.id}><a href=${pageHref(p.id)}>
-    <${TypeGlyph} type=${p.type} /><span class="ft">${p.title}</span>
-    ${(d.unread[p.id] || {}).unread > 0 ? html`<span class="nv-dot" title=${t("explorer.unread_sections")}></span>` : html`<span></span>`}
-    ${p.lead && html`<span class="fs">${p.lead}</span>`}</a></li>`)}</ul>`;
+  const lr = f ? listRows(f, d.unread, app.work || {}) : null;
+  const table = (/** @type {any[]} */ rows, /** @type {string[]} */ keys, /** @type {string[]} */ keep) =>
+    html`<${PageTable} rows=${rows} cols=${shownCols(rows, keys, keep)} sort=${sort} onSort=${onSort} />`;
   const crumbs = path.split("/");
   return html`<${Page} app=${app} title=${name} wide=${true}>
     <div class="ex-folder">
@@ -225,9 +229,10 @@ export function FolderView({ app, path }) {
       ${mount && html`<${MountBlock} app=${app} view=${mount} path=${path} />`}
       ${!tree ? html`<p class="muted">${t("common.loading")}</p>` : !f ? html`<p class="muted">${t("explorer.no_folder")}</p>` : html`
         <div class="meta muted">${t("explorer.folder_meta", { n: f.total, u: f.unread })}</div>
-        ${f.folders.map((c) => html`<h2 key=${c.path}><a href=${folderHref(c.path)}>${c.title || c.name}</a> <span class="nv-n">${c.total}</span></h2>
-          ${c.pages.length ? list(c.pages) : html`<p class="muted small">${t("explorer.subfolders_only", { n: c.folders.length })}</p>`}`)}
-        ${f.pages.length > 0 && html`${f.folders.length > 0 && html`<h2>${t("explorer.here")}</h2>`}${list(f.pages)}`}`}
+        ${lr && lr.folders.length > 0 && html`<h2>${t("pages.folders")}</h2>
+          ${table(lr.folders, ["title", "status", "period", "pages", "work", "updated", "unread"], ["title", "pages", "updated"])}`}
+        ${lr && lr.pages.length > 0 && html`${lr.folders.length > 0 && html`<h2>${t("explorer.here")}</h2>`}
+          ${table(lr.pages, ["title", "status", "period", "date", "updated", "unread"], ["title", "updated"])}`}`}
     </div>
   </${Page}>`;
 }

@@ -7774,6 +7774,24 @@ calling `kb_read` and `work_items` got their new calls' results; the inbox's Tas
 shows the work items without a project. Screenshots in
 `mado-map-mockups/shots/tools-impl/`.
 
+### 35.14 Header properties through the tools (2026-12-08)
+
+`page_write op=create` takes `props` (property name → value, names from the page type's
+list) and `basis` (the article's default `data-basis`); `op=header` changes `title`,
+`props` and `basis` of an existing page: given properties replace, `""` or null removes
+one, the others stay; order follows the type's list; a value is the `dd`'s inline HTML, so
+a meeting's people stay `record:N` links. It saves the whole page under its version as a
+new version (the header-only save of §41.4), reports `changed: header`, and an unknown
+property is refused with the type's list. The definitions grew from 12 071 to 12 285 bytes
+for a code session (budget 12 288): `patch`'s op list moved to its item schema, `type` points
+at guide topic=types. Guide topic=workflow says to keep header properties current instead of
+writing status tables; topic=records shows the `data-pages` embed.
+
+`record_query` with `project` keeps that project's records with or without other filters
+(`TestRecordQueryProjectFilter`). Without `type` it lists every allowed type of the project,
+work items and attempts alike; `type=work` without `project` in a session that has no
+project lists every project's items.
+
 ## 37. Navigation: home, explorer, projects and the UI's languages (M33, decided 2026-12-03)
 
 The approved mock-ups (home variant A, the three-column explorer, and on project pages the
@@ -8685,3 +8703,33 @@ hub: shown disabled (and the centre says so) while offline.
 * Checked with the hub tests, the tree model checks in Firefox and on the scratch hub in
   headless Firefox at 1440 px and 500 px, English and Japanese; offline behaviour of the view
   nodes was not exercised, nor a real phone.
+
+### 41.6 Page lists and header properties (2026-12-08)
+
+The owner: progress and status tables should not be pasted into pages as text; mado shows
+them itself. So the status lives once, in each page's header (状態, 期間, a meeting's 日付),
+and mado lists it.
+
+* **The index.** At every save the header's `dt`/`dd` pairs go into `kb_refs` (kind
+  `property`, section "", ref the name, title the value text), beside the record links of
+  §41.4, so listing a folder's statuses is one query, not a parse per page. No new table or
+  column. Pages saved before are filled at start (`BackfillPropertyRefs`, logged as `kb:
+  header properties backfill pages=N`; pages already indexed are skipped). The home's
+  project cards still read 状態 from the page's HTML (one page each).
+* **Values are free text** and sort as text with empty values last; no page type defines an
+  order of statuses, so there is none (a smarter model writes consistent words; no enum).
+* **The folder listing** (`FolderView`) is a table: the sub-folders first, each with its
+  index page's 状態 and 期間, its page count, the open work items when the index page is a
+  project (`open_work` in `GET /api/kb/projects`: proposed, planned, active, waiting), the
+  newest change and the unread count; then the folder's pages with type glyph, title and
+  lead, 状態, 期間, 日付, last change and unread. Empty columns are hidden; a header click
+  sorts both tables. `GET /api/kb/pages` carries each page's `props`, so the listing works
+  offline from the stored list. The model is `listRows`, `sortRows`, `shownCols` in
+  `kb/tree_model.js` (checked in `tree_model_test.js`), the table `kb/page_list.js`.
+* **The embed.** `<figure><div data-pages="FOLDER?type=…&amp;sort=…&amp;cols=…"></div>
+  <figcaption>…</figcaption></figure>` (docs/page-vocabulary.md, "Page lists"): FOLDER is
+  `.` for the page's own folder, `./SUB` or a path; `recursive=1` adds sub-folders; the page
+  itself is left out. The checker validates the reference; `GET …/records` resolves it under
+  the key `pages:REF`, so it is cached offline with the record tables; the page view renders
+  a sortable table of links. A model's reader view gets a compact table (at most 30 rows and
+  the count, `page:ID` per row): `never` pages are absent, `ask` pages show their title only.

@@ -226,7 +226,8 @@ func (c *pageCheck) header(art *html.Node, p *Parsed) {
 		}
 	}
 	h := e[0]
-	c.refs(h, "", p) // record links in the properties
+	p.Refs = append(p.Refs, headerPropRefs(h)...) // indexed for folder listings and page lists
+	c.refs(h, "", p)                              // record links in the properties
 	he := elems(h)
 	if len(he) == 0 || !isEl(he[0], "h1") {
 		c.err(h, "header-h1", "<header> starts with <h1>")

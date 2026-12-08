@@ -43,7 +43,7 @@ function usePageData(/** @type {string} */ id) {
       const [views, info, records, prov] = await Promise.all([
         Promise.all(mapIDs.map((m) => getMap(m).catch(() => null))).then((vs) => vs.filter(Boolean)),
         item ? getItem(item).catch(() => null) : Promise.resolve(null),
-        /data-record=/.test(d.page.html) ? pageRecords(id).then((r) => r.records || {}, () => ({})) : Promise.resolve({}),
+        /data-(record|pages)=/.test(d.page.html) ? pageRecords(id).then((r) => r.records || {}, () => ({})) : Promise.resolve({}),
         pageProvenance(id).catch(() => ({ events: [], sessions: {} })),
       ]);
       const basis = isOffline() ? null : await getBasis(id).catch(() => null); // DESIGN §39.7

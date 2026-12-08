@@ -16,7 +16,7 @@ of kind `web`, `issue`, `pr` and `paper`, see "References").
 |---|---|---|---|
 | `article` | `data-type` = a page type (§ "Page types"); `data-item` = the id of the item the page describes (optional); `data-basis` = the page's default label (optional, see "Basis of statements") | exactly one, the whole page | `# title {#page}` and a line `種類 \| 項目 \| properties` |
 | `header` | | first child: `h1`, then at most one `dl` of properties | (in the first two lines) |
-| `dl` in `header` | | `dt` from the page type's property list (`章` for the lecture types); creation and review state are provenance, not page text | `章: 12` |
+| `dl` in `header` | | `dt` from the page type's property list (`章` for the lecture types); values are free text; creation and review state are provenance, not page text | `章: 12` |
 | `section` | `id` (required, `[a-z][a-z0-9-]*`, unique in the page); `data-role` (required, list below); `data-item` (optional, space-separated item ids it describes); the basis attributes (optional, see "Basis of statements") | first child is its heading; nests one level (nested sections are `part` or `example`) | `## heading {#id role=… item=…}` |
 | `h1` `h2` `h3` | | `h1` in the header, `h2` opens a top-level section, `h3` a nested one; nowhere else | (the `#` lines) |
 
@@ -117,10 +117,11 @@ the page; it is server data (DESIGN §33.8).
 | `table` `caption` `thead` `tbody` `tr` `th` `td` | `th`: `scope` = `col` \| `row` (required) | every row has the same number of cells; no `colspan`/`rowspan` | `表: caption` + Markdown table |
 | `aside` | `data-kind` = `caution` \| `tip` \| `note` | callout of `p`/`ul`/`ol` | `> 注意: …` / `> ヒント: …` / `> メモ: …` |
 | `div class="math"` | | display math, TeX source as text content | `$$ TeX $$` |
-| `figure` | `id` (optional) | exactly one medium: inline `svg`, image `img`, widget `template`, or record `div`; then `figcaption` (required); then `p data-desc` (required except for records) | `[図: caption] description`, `[画像: caption] description` + a line `（代替テキスト: alt／添付: NAME）`, `[対話図: caption] description`, `[データ: caption]` + its rows as a Markdown table |
+| `figure` | `id` (optional) | exactly one medium: inline `svg`, image `img`, widget `template`, or record or page list `div`; then `figcaption` (required); then `p data-desc` (required except for records) | `[図: caption] description`, `[画像: caption] description` + a line `（代替テキスト: alt／添付: NAME）`, `[対話図: caption] description`, `[データ: caption]` + its rows as a Markdown table |
 | `img` | `src` = `attachment:NAME` (required); `alt` (required, at most 1000 bytes); `width`, `height` (optional, whole pixels 1 to 9999) | only as the medium of a `figure`; see "Images" | (in the figure line) |
 | `template data-widget` | `data-height` (initial px) | free HTML, CSS and JS; never runs in the page | replaced by caption and description |
 | `div data-record` | `data-record` = a record id, or `type:NAME[@FROM..TO][?query]` (see "Record tables") | placeholder for a live view of records (DESIGN §29) | the records' rows as a table, subject to the access rules |
+| `div data-pages` | `data-pages` = `FOLDER[?query]` (see "Page lists") | placeholder for a live list of pages with their header properties | `[ページ一覧: caption]` + the pages as a table, subject to the access rules |
 
 **Why no spans in tables:** a table must become a Markdown table in the reader view
 and must stay readable on a phone; both break with merged cells. Split the table or use
@@ -163,6 +164,32 @@ Parts are joined with `&` (written `&amp;` in the HTML source); values have no s
 quotes, commas or `& = < >`. The reader view shows at most 30 rows and the count of the
 rest, with the `record_query` call that reads them. The table is cached with the page for
 offline reading. `type:issue` reads the work items of kind issue (the type `work`, DESIGN §39.2).
+
+## Page lists
+
+A page list shows the pages of a folder with their header properties, so a project page
+can show its children's 状態 without a table written by hand (DESIGN §41.6):
+
+```html
+<figure><div data-pages=".?type=project&amp;sort=status&amp;cols=title,status,period,updated"></div>
+<figcaption>Sub-projects</figcaption></figure>
+```
+
+`FOLDER` is `.` (or empty) for the page's own folder, `./SUB` for one below it, or a
+folder path. The page itself is never listed.
+
+| key | value |
+|---|---|
+| `type` | page types separated by commas; default every type |
+| `sort` | `title`, `type`, `status` (状態), `period` (期間), `date` (日付), `updated` or `folder`, `-` first for descending; default path order |
+| `cols` | the same keys separated by commas; default `title,type,status,updated` |
+| `recursive` | `1` adds the pages of sub-folders |
+| `limit` | 1 to 500 rows; default 200 |
+
+Property values are free text and sort as text, empty last. The page view sorts by a
+header click; the reader view shows at most 30 rows and the count, leaves out pages a
+model may not read and shows only the title of an `ask` page. The list is cached with the
+page for offline reading.
 
 ## Basis of statements
 

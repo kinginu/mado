@@ -146,11 +146,12 @@ var htmlAttrs = map[string]map[string]attrRule{
 	"section": {"id": {}, "data-role": {}, "data-item": {}, "data-basis": {check: checkBasis, code: "basis"},
 		"data-observed": {check: checkBasisDate, code: "basis"}, "data-commit": {check: checkBasisCommit, code: "basis"},
 		"data-env": {check: checkBasisEnv, code: "basis"}, "data-depends": {check: checkBasisDepends, code: "basis"}},
-	"figure":   {"id": {}},
-	"th":       {"scope": {values: setOf("col", "row")}},
-	"a":        {"href": {}},
-	"span":     {"class": {values: setOf("math"), class: true}},
-	"div":      {"class": {values: setOf("math"), class: true}, "data-record": {check: checkRecordRef}},
+	"figure": {"id": {}},
+	"th":     {"scope": {values: setOf("col", "row")}},
+	"a":      {"href": {}},
+	"span":   {"class": {values: setOf("math"), class: true}},
+	"div": {"class": {values: setOf("math"), class: true}, "data-record": {check: checkRecordRef},
+		"data-pages": {check: checkPagesRef}},
 	"p":        {"data-desc": {values: setOf("")}},
 	"aside":    {"data-kind": {values: setOf("caution", "tip", "note")}},
 	"template": {"data-widget": {values: setOf("")}, "data-height": {}},
@@ -344,7 +345,7 @@ func (c *pageCheck) textAllowed(parent *html.Node) bool {
 	if _, known := htmlChildren[parent.Data]; !known {
 		return true // the unknown element itself is reported
 	}
-	if parent.Data == "div" && hasAttr(parent, "data-record") {
+	if parent.Data == "div" && (hasAttr(parent, "data-record") || hasAttr(parent, "data-pages")) {
 		return false
 	}
 	return htmlChildren[parent.Data][textChild]
@@ -478,6 +479,18 @@ func (c *pageCheck) element(n, parent *html.Node) {
 	switch name {
 	case "span", "div":
 		isMath := attr(n, "class") == "math"
+		if name == "div" && hasAttr(n, "data-pages") {
+			if isMath || hasAttr(n, "data-record") {
+				c.err(n, "class-value", "a page list embed has no class or data-record")
+			}
+			if !isEl(parent, "figure") {
+				c.err(n, "record-misplaced", "a page list embed must sit in a <figure>")
+			}
+			if nonBlank(rawText(n)) || len(elems(n)) > 0 {
+				c.err(n, "record-content", "a page list embed is an empty <div>")
+			}
+			break
+		}
 		if name == "div" && hasAttr(n, "data-record") {
 			if isMath {
 				c.err(n, "class-value", "a record embed has no class")
@@ -489,7 +502,7 @@ func (c *pageCheck) element(n, parent *html.Node) {
 			break
 		}
 		if !isMath {
-			c.err(n, "math-class", "<%s> needs class=\"math\" (or data-record on <div>)", name)
+			c.err(n, "math-class", "<%s> needs class=\"math\" (or data-record or data-pages on <div>)", name)
 			break
 		}
 		tex := rawText(n)
@@ -624,7 +637,7 @@ func (c *pageCheck) figure(f *html.Node) {
 	e := elems(f)
 	for _, x := range e {
 		switch {
-		case x.Data == "svg" && x.Namespace == "svg", isEl(x, "img"), isEl(x, "template"), isEl(x, "div") && hasAttr(x, "data-record"):
+		case x.Data == "svg" && x.Namespace == "svg", isEl(x, "img"), isEl(x, "template"), isEl(x, "div") && (hasAttr(x, "data-record") || hasAttr(x, "data-pages")):
 			media = append(media, x)
 		case isEl(x, "figcaption"):
 			caps = append(caps, x)
@@ -635,7 +648,7 @@ func (c *pageCheck) figure(f *html.Node) {
 		}
 	}
 	if len(media) != 1 {
-		c.err(f, "figure-media", "a figure holds exactly one of: inline <svg>, image <img>, widget <template>, record <div>")
+		c.err(f, "figure-media", "a figure holds exactly one of: inline <svg>, image <img>, widget <template>, record or page list <div>")
 	}
 	if len(caps) != 1 || !nonBlank(rawText(caps[0])) {
 		c.err(f, "figure-caption", "figure without <figcaption>")

@@ -23,6 +23,7 @@ type Targets struct {
 	Pages       []string
 	Attachments []string
 	Records     []string
+	Lists       []string // data-pages references
 }
 
 // CollectTargets lists the targets named in pages or patch fragments (no checks).
@@ -51,6 +52,9 @@ func CollectTargets(htmls ...string) Targets {
 				}
 				if isEl(x, "div") && hasAttr(x, "data-record") {
 					add(&t.Records, "r", attr(x, "data-record"))
+				}
+				if isEl(x, "div") && hasAttr(x, "data-pages") {
+					add(&t.Lists, "l", attr(x, "data-pages"))
 				}
 				if isEl(x, "a") {
 					href := attr(x, "href")

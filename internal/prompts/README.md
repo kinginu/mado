@@ -28,7 +28,7 @@ appears in the module's Go code outside this package, unless it is on its short 
 non-model texts and schema hints. `TestIndexListsEveryText` fails when an exported name
 is missing below.
 
-Sizes are bytes with sample arguments (as of 2026-12-07).
+Sizes are bytes with sample arguments (as of 2026-12-08).
 
 
 ## Rules shared by several prompts (`rules.go`)
@@ -78,7 +78,7 @@ session.
 | `Read` | same | 528 |  |
 | `RecordWrite` | chats and code sessions with the hub tools | 394 | plus the zone note |
 | `RecordQuery` | same | 342 | plus the zone note |
-| `PageWrite` | same | 460 |  |
+| `PageWrite` | same | 496 |  |
 | `MapWrite` | same | 335 |  |
 | `Propose` | same | 355 | the concierge's `propose` is `ConciergePropose` |
 | `Guide` | same | 283 |  |
@@ -98,10 +98,10 @@ session.
 
 | text | received by | bytes | note |
 |---|---|---:|---|
-| `KBGuideWorkflow` | guide topic=workflow | 1661 | quotes `KBResultCap`; ends with `RecordsBasis` |
-| `KBGuideRecords` | guide topic=records | 545 |  |
+| `KBGuideWorkflow` | guide topic=workflow | 1870 | quotes `KBResultCap`; ends with `RecordsBasis` |
+| `KBGuideRecords` | guide topic=records | 751 | record tables and page lists |
 | `KBGuideEmptyPage` | guide topic=type:<name> | 120 | quotes `KBSummarySentencesMax`, `KBPointsMin`, `KBPointsMax`, the checker's counts |
-| `KBProblemRules` | page_write results, guide topic=problems | 8034 | size of all rules joined; each names its guide topic |
+| `KBProblemRules` | page_write results, guide topic=problems | 8056 | size of all rules joined; each names its guide topic |
 | `KBOutlineLegend` | read handle=outline, first line | 441 |  |
 | `GuideWork` | guide topic=work | 1799 | work items, attempts, the session brief |
 | `GuideDefineRecordType` | guide topic=define-record-type | 606 | the definition grammar |
