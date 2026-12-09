@@ -157,6 +157,7 @@ view sorts and filters:
 | `sort` | a top-level field key or `date`, `-` first for descending; default newest first |
 | `cols` | field keys separated by commas (and `date`); default the type's columns |
 | `limit` | 1 to 500 rows; default 200 |
+| `view` | `table` (default) or `map`: the page view pins the rows on a map by their number fields `lat`,`lon` or `start_lat`,`start_lon` (to `end_lat`,`end_lon`), with the table one tap away; the reader view shows the table |
 | `KEY=v1,v2` | keeps records whose field `KEY` is one of the values (a list field: any element) |
 | `KEY!=v1,v2` | keeps the others |
 
@@ -185,6 +186,7 @@ folder path. The page itself is never listed.
 | `cols` | the same keys separated by commas; default `title,type,status,updated` |
 | `recursive` | `1` adds the pages of sub-folders |
 | `limit` | 1 to 500 rows; default 200 |
+| `view` | `table` (default) or `map`: the page view pins the rows on a map by their number fields `lat`,`lon` or `start_lat`,`start_lon` (to `end_lat`,`end_lon`), with the table one tap away; the reader view shows the table |
 
 Property values are free text and sort as text, empty last. The page view sorts by a
 header click; the reader view shows at most 30 rows and the count, leaves out pages a

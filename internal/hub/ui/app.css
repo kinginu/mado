@@ -879,6 +879,10 @@ button.link:disabled { color: var(--muted); }
 .map-stay.named { border-color: var(--fg); }
 .map-stay.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); width: 32px; height: 32px; z-index: 2; }
 .maplibregl-ctrl-attrib { font-size: 11px; }
+.map-fetch { display: flex; align-items: center; gap: 6px; padding: 2px 6px; max-width: 260px; background: var(--bg-elev); color: var(--fg); font-size: 12.5px; }
+.map-fetch[hidden], .map-fetch [hidden] { display: none; }
+.maplibregl-ctrl-group .map-fetch-btn { width: auto; height: auto; padding: 4px 6px; font-size: 12.5px; color: var(--accent); background: none; }
+.map-fetch-msg:empty { display: none; }
 .rec.loc.sel > .rec-head { box-shadow: inset 3px 0 0 var(--accent); }
 .loc-num {
   width: 24px; height: 24px; line-height: 20px; border-radius: 50%; border: 2px solid var(--muted); font-size: 12px; font-weight: 700;

@@ -77,6 +77,7 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/sessions/{id}/auto_resume", h.requireAPI(h.writable(h.apiAutoResume)))
 	// The location history (DESIGN §30.9).
 	h.locationRoutes(mux)
+	h.basemapRoutes(mux) // DESIGN §30.12
 	// Chat digests as records (DESIGN §29.10).
 	h.chatDigestRoutes(mux)
 	// Approvals for chat tools and Web Push (DESIGN §31.5).

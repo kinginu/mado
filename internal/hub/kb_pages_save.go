@@ -164,6 +164,43 @@ type RecordTable struct {
 	Total   int      `json:"total,omitempty"`
 	Project string   `json:"project,omitempty"`
 	Query   bool     `json:"query,omitempty"`
+	// With view=map, the rows that have coordinates as pins (the rows stay the table).
+	View   string        `json:"view,omitempty"`
+	Points []RecordPoint `json:"points,omitempty"`
+}
+
+// RecordPoint places Rows[Row] at lat/lon; Lat2/Lon2 is a trip's end, drawn as a line.
+type RecordPoint struct {
+	Row  int      `json:"row"`
+	ID   int64    `json:"id"`
+	Lat  float64  `json:"lat"`
+	Lon  float64  `json:"lon"`
+	Lat2 *float64 `json:"lat2,omitempty"`
+	Lon2 *float64 `json:"lon2,omitempty"`
+}
+
+// recordPoint reads a position by key convention (there is no geo field kind): lat/lon,
+// else start_lat/start_lon with end_lat/end_lon as the line's end; false without a pair.
+func recordPoint(data map[string]json.RawMessage) (p RecordPoint, ok bool) {
+	pair := func(a, b string) (float64, float64, bool) {
+		var lat, lon float64
+		if json.Unmarshal(data[a], &lat) != nil || json.Unmarshal(data[b], &lon) != nil {
+			return 0, 0, false
+		}
+		return lat, lon, lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180
+	}
+	if lat, lon, ok := pair("lat", "lon"); ok {
+		return RecordPoint{Lat: lat, Lon: lon}, true
+	}
+	lat, lon, ok := pair("start_lat", "start_lon")
+	if !ok {
+		return p, false
+	}
+	p = RecordPoint{Lat: lat, Lon: lon}
+	if lat2, lon2, ok := pair("end_lat", "end_lon"); ok {
+		p.Lat2, p.Lon2 = &lat2, &lon2
+	}
+	return p, true
 }
 
 // recordRefType is the record type an embed shows, "" when unknown.
@@ -295,6 +332,14 @@ func (h *Hub) kbRecordQuery(user, pageID, ref string, rr kb.RecordRef) RecordTab
 			return out
 		}
 	}
+	if rr.View == "map" {
+		num := func(k string) bool { return fields[k].Type == "number" }
+		if !(num("lat") && num("lon") || num("start_lat") && num("start_lon")) {
+			out.Error = "no number fields lat,lon or start_lat,start_lon in " + t.Name + " for view=map"
+			return out
+		}
+		out.View, out.Points = "map", []RecordPoint{}
+	}
 	type row struct {
 		r    *records.Record
 		data map[string]json.RawMessage
@@ -350,6 +395,12 @@ func (h *Hub) kbRecordQuery(user, pageID, ref string, rr kb.RecordRef) RecordTab
 				cells = append(cells, x.r.Date)
 			} else {
 				cells = append(cells, tableCell(x.data[c]))
+			}
+		}
+		if out.View == "map" {
+			if p, ok := recordPoint(x.data); ok {
+				p.Row, p.ID = len(out.Rows), x.r.ID
+				out.Points = append(out.Points, p)
 			}
 		}
 		out.Rows = append(out.Rows, cells)

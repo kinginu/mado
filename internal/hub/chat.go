@@ -58,12 +58,16 @@ func (h *Hub) Close() {
 	h.rl.close()
 	h.closeInbox()
 	h.closeLocation()
+	h.closeBasemap()
 	h.closeChatDigest()
 	h.closePush()
 	h.closeSessionRecord()
 	if h.planCancel != nil {
 		h.planCancel()
 		h.planWG.Wait()
+	}
+	if h.basemap != nil && h.basemap.set != nil {
+		h.basemap.set.Close()
 	}
 	if h.runner != nil {
 		h.runner.Close()

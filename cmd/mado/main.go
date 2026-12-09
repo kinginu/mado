@@ -48,6 +48,11 @@ const usage = `usage:
   mado hub project list|plan|archive|restore|delete … --user <sub> [--config hub.toml]
                                                  archive, restore or delete a project (DESIGN §38)
   mado hub compact [--config hub.toml]           VACUUM the database once (hub stopped)
+  mado hub tiles fetch --bbox W,S,E,N [--max-zoom N] [--name NAME] [--source URL|PATH] [--dry-run] [--max-bytes N]
+                                                 add a basemap area to the tiles directory (downloads from Protomaps)
+  mado hub tiles list [--config hub.toml]        the basemap files: name, zooms, bounds, size
+  mado hub tiles base [--world-zoom 8] [--dry-run]
+                                                 fetch the world at low zoom and Japan at every zoom (several GB)
   mado hub tooleval --profile <p> | --chat-model <m> [--tasks a,b] [--repeat N] [--json] [--config hub.toml]
                                                  score a model on the hub tools (throwaway hub; calls the model)
   mado enroll --hub <url> --name <name> --code <code> [--token-file path]
@@ -77,6 +82,7 @@ func main() {
 		os.Exit(2)
 	}
 	worker.Version = version
+	hub.Version = version
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var err error
@@ -133,6 +139,9 @@ func runHub(ctx context.Context, args []string) error {
 	}
 	if len(args) > 0 && args[0] == "compact" {
 		return runHubCompact(ctx, args[1:], os.Stdout)
+	}
+	if len(args) > 0 && args[0] == "tiles" {
+		return runHubTiles(ctx, args[1:], os.Stdout, os.Stderr)
 	}
 	if len(args) > 0 && args[0] == "tooleval" {
 		return runHubToolEval(ctx, args[1:], os.Stdout)

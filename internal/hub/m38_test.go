@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kinginu/mado/internal/proto"
+	"github.com/kinginu/mado/internal/records"
 	"github.com/kinginu/mado/internal/transcripts"
 )
 
@@ -460,4 +461,76 @@ func dbstat(t *testing.T, db *sql.DB) string {
 		fmt.Fprintf(&b, "  %-28s %9d\n", n, s)
 	}
 	return b.String()
+}
+
+// A records table shown as a map: pins by the lat/lon or start/end key convention.
+func TestRecordMapView(t *testing.T) {
+	x := newChatHub(t)
+	num := func(k string) records.Field { return records.Field{Key: k, Label: k, Type: records.TNumber} }
+	spot := &records.Type{Name: "spot", Title: "Spot", Summary: "{name}", Views: records.Views{Columns: []string{"name"}},
+		Fields: []records.Field{{Key: "name", Label: "Name", Type: records.TText}, num("lat"), num("lon")}}
+	if err := x.h.records.PutUserType("local", spot, true); err != nil {
+		t.Fatal(err)
+	}
+	add := func(typ, data string) int64 {
+		r, err := x.h.records.Add("local", "UTC", records.NewRecord{Type: typ, Data: json.RawMessage(data),
+			When: records.When{Date: "2026-11-30"}, SourceKind: records.SourceUI}, records.Editor{Kind: records.EditorUser})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.ID
+	}
+	add("spot", `{"name":"a","lat":35.6,"lon":139.7}`)
+	add("spot", `{"name":"b"}`)
+	c := add("spot", `{"name":"c","lat":34.7,"lon":135.5}`)
+	trip := add("trip", `{"mode":"walking","start_lat":35.0,"start_lon":139.0,"end_lat":35.1,"end_lon":139.1,"end":"2026-11-30T10:00:00Z","duration":600}`)
+	add("trip", `{"mode":"walking","start_lat":35.0,"start_lon":139.0,"end":"2026-11-30T11:00:00Z","duration":600}`)
+	add("stay", `{"lat":35.6,"lon":139.7,"end":"2026-11-30T12:00:00Z","duration":60}`)
+
+	// The coordinates are read whether or not cols lists them.
+	spotMap := "type:spot?view=map&amp;sort=name&amp;cols=name"
+	body := `<figure><div data-record="` + spotMap + `"></div><figcaption>m</figcaption></figure>` +
+		`<figure><div data-record="type:spot?view=table&amp;sort=name&amp;cols=name"></div><figcaption>t</figcaption></figure>` +
+		`<figure><div data-record="type:trip?view=map&amp;sort=end"></div><figcaption>trips</figcaption></figure>` +
+		`<figure><div data-record="type:stay?view=map"></div><figcaption>stays</figcaption></figure>` +
+		`<figure><div data-record="type:weight?view=map"></div><figcaption>w</figcaption></figure>`
+	x.mustDo(t, "POST", "/api/kb/pages", map[string]any{"id": "places", "path": "Notes/places", "html": noteHTML("Places", body)}, nil, 201)
+	var out struct {
+		Records map[string]RecordTable `json:"records"`
+	}
+	x.mustDo(t, "GET", "/api/kb/pages/places/records", nil, &out, 200)
+	m := out.Records["type:spot?view=map&sort=name&cols=name"]
+	if m.Error != "" || m.View != "map" || len(m.Rows) != 3 || m.Rows[1][0] != "b" || len(m.Points) != 2 ||
+		m.Points[1].Row != 2 || m.Points[1].ID != c || m.Points[1].Lat != 34.7 || m.Points[1].Lon != 135.5 || m.Points[0].Lat2 != nil {
+		t.Fatalf("spot map %+v", m)
+	}
+	tb := out.Records["type:spot?view=table&sort=name&cols=name"]
+	if tb.View != "" || tb.Points != nil || !slices.EqualFunc(tb.Rows, m.Rows, slices.Equal) {
+		t.Fatalf("spot table %+v", tb)
+	}
+	tr := out.Records["type:trip?view=map&sort=end"]
+	if tr.Error != "" || len(tr.Points) != 2 || tr.Points[0].ID != trip || tr.Points[0].Lat != 35 || tr.Points[0].Lat2 == nil ||
+		*tr.Points[0].Lat2 != 35.1 || *tr.Points[0].Lon2 != 139.1 || tr.Points[1].Lat2 != nil {
+		t.Fatalf("trip map %+v", tr)
+	}
+	if st := out.Records["type:stay?view=map"]; st.Error != "" || len(st.Points) != 1 || st.Points[0].Lon != 139.7 {
+		t.Fatalf("stay map %+v", st)
+	}
+	if w := out.Records["type:weight?view=map"]; !strings.Contains(w.Error, "no number fields lat,lon or start_lat,start_lon in weight for view=map") {
+		t.Fatalf("weight map %+v", w)
+	}
+	// The reader view is the table, with the reference as written.
+	var rd struct{ Text string }
+	x.mustDo(t, "GET", "/api/kb/pages/places/reader", nil, &rd, 200)
+	mapPart := rd.Text[strings.Index(rd.Text, "[データ: m]"):strings.Index(rd.Text, "[データ: t]")]
+	tablePart := rd.Text[strings.Index(rd.Text, "[データ: t]"):strings.Index(rd.Text, "[データ: trips]")]
+	if !strings.Contains(mapPart, "（記録 type:spot?view=map&sort=name&cols=name から生成）") ||
+		strings.ReplaceAll(strings.ReplaceAll(mapPart, "view=map", "view=table"), "[データ: m]", "[データ: t]") != tablePart {
+		t.Fatalf("reader map part %q, table part %q", mapPart, tablePart)
+	}
+	// Any other view is refused by the checker.
+	bad := `<figure><div data-record="type:spot?view=pins"></div><figcaption>x</figcaption></figure>`
+	if st := x.do(t, "POST", "/api/kb/pages", map[string]any{"id": "bad", "path": "Notes/bad", "html": noteHTML("bad", bad)}, nil); st != 422 {
+		t.Fatalf("bad view saved: %d", st)
+	}
 }

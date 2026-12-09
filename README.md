@@ -716,6 +716,21 @@ The day page shows a map of the day when the hub has location data for it. Tiles
 through the hub (`GET /api/loc/tiles/…`), which caches them on disk for at least 7 days
 (300 MB at most by default), so phones never talk to a tile server.
 
+**Vector basemap.** With Protomaps files in the tiles directory (`tiles` beside the
+database, or `[basemap] dir`) the maps switch to a labelled vector basemap served
+entirely by the hub; it also works with `[location]` off (record maps on pages). Run on
+the hub, as the hub's user:
+
+    mado hub tiles base --dry-run          # sizes: the world to z8 (~0.5 GB), Japan at all zooms (~3.5 GB)
+    mado hub tiles base                    # fetch both from the newest Protomaps build
+    mado hub tiles fetch --bbox 2.2,48.8,2.45,48.92 --name paris   # a destination, all zooms
+    mado hub tiles list
+
+Each tile comes from the most detailed file that has it. Where the files are shallow
+the map shows the low zoom enlarged, and an admin sees **Fetch this area**, which fetches
+the visible area in the background (at most 500 MB; use the CLI for more). Nothing is
+fetched from Protomaps except on these commands and that button.
+
 ```toml
 [location]
 enabled = true            # default; needs [records]
