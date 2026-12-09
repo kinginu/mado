@@ -39,8 +39,8 @@ func loadUIApp() {
 			switch path.Ext(p) {
 			case ".js", ".mjs", ".css", ".png", ".svg":
 				// KaTeX (vendor/katex.mjs) is kept so math renders offline (DESIGN §33.22); MapLibre
-				// (vendor/maplibre-gl.*) is fetched only when a location map is shown, never offline.
-				if p != "sw.js" && !strings.HasPrefix(p, "vendor/maplibre-") {
+				// and the basemap style, sprites and fonts are fetched only when a map is shown.
+				if p != "sw.js" && !strings.HasPrefix(p, "vendor/maplibre-") && !strings.HasPrefix(p, "vendor/protomaps-") {
 					shell = append(shell, p)
 				}
 			}

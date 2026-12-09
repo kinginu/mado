@@ -6,6 +6,8 @@ import { levelName, fmtMD, fmtMin } from "./page_util.js";
 import { statusName } from "./colors.js";
 import { t } from "../i18n.js";
 import { readerView } from "./pages_api.js";
+import { isOffline } from "./offline.js";
+import { RecordMap, loadMapConfig } from "../components/map.js";
 
 const LEVELS = ["unknown", "vague", "known"];
 
@@ -88,7 +90,7 @@ export function RecordTable({ id, rec }) {
   if (rec === undefined) return html`<div class="pg-recmeta muted">${t("kb.parts.rec_loading", { id })}</div>`;
   if (!rec) return html`<div class="pg-recmeta">${t("kb.parts.rec_missing", { id })}</div>`;
   if (rec.error) return html`<div class="pg-recmeta">${t("kb.parts.rec_error", { id, error: rec.error })}</div>`;
-  if (rec.query) return html`<${QueryTable} rec=${rec} />`;
+  if (rec.query) return rec.view === "map" ? html`<${MapTable} rec=${rec} />` : html`<${QueryTable} rec=${rec} />`;
   const num = (rec.columns || []).map((/** @type {string} */ _, /** @type {number} */ i) =>
     i > 0 && (rec.rows || []).length > 0 && (rec.rows || []).every((/** @type {string[]} */ r) => r[i] === "" || /^-?[\d.,]+%?$/.test(r[i] || "")));
   return html`<div class="pg-tablewrap"><table>
@@ -100,6 +102,43 @@ export function RecordTable({ id, rec }) {
 }
 
 const isNum = (/** @type {string} */ v) => /^-?[\d.,]+%?$/.test(v);
+
+/**
+ * A records query with view=map (DESIGN §38.2): pins over the hub's basemap, toggled with
+ * the table; the table alone when the map is off, offline, without points or on failure.
+ */
+function MapTable({ rec }) {
+  const points = rec.points || [];
+  const [cfg, setCfg] = useState(/** @type {any} */ (undefined));
+  const [asTable, setAsTable] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [sel, setSel] = useState(-1);
+  useEffect(() => {
+    if (!points.length || isOffline()) { setCfg(null); return; }
+    let gone = false;
+    // The hub's basemap, whether or not the location history is on: null when there is none.
+    loadMapConfig().then((st) => { if (!gone) setCfg((st && st.map) || null); }, () => { if (!gone) setCfg(null); });
+    return () => { gone = true; };
+  }, [rec]);
+  if (cfg === undefined) return html`<div class="pg-recmeta muted">${t("kb.loading")}</div>`;
+  if (!cfg || failed) return html`<${QueryTable} rec=${rec} />`;
+  const rows = rec.rows || [], cols = rec.columns || [];
+  const missing = rows.length - points.length;
+  const toggle = html`<button type="button" class="link pg-recmap-toggle" onClick=${() => setAsTable(!asTable)}>${asTable ? t("kb.parts.rmap_show_map") : t("kb.parts.rmap_show_table")}</button>`;
+  if (asTable) return html`<div class="pg-recmap-wrap"><${QueryTable} rec=${rec} /><p class="pg-recmeta">${toggle}</p></div>`;
+  const row = sel >= 0 ? rows[sel] : null;
+  return html`<div class="pg-recmap-wrap">
+    ${rec.title && html`<p class="pg-recmap-title">${rec.title}</p>`}
+    <${RecordMap} cfg=${cfg} points=${points} labelOf=${(/** @type {number} */ i) => String((rows[i] || [])[0] || "")} selected=${sel}
+      onSelect=${setSel} onFail=${() => setFailed(true)} label=${t("kb.parts.rmap_label", { type: rec.title || rec.type || "" })} />
+    ${row && html`<div class="pg-recmap-card" role="status">
+      <b>${row[0]}</b>
+      ${cols.length > 1 && html`<dl>${cols.slice(1).map((/** @type {string} */ c, /** @type {number} */ i) => html`<dt>${c}</dt><dd>${row[i + 1]}</dd>`)}</dl>`}
+      ${rec.type && html`<a href=${"/records/" + encodeURIComponent(rec.type)}>${t("kb.parts.rmap_open")}</a>`}
+      <button type="button" class="link pg-recmap-x" aria-label=${t("kb.close")} onClick=${() => setSel(-1)}>×</button></div>`}
+    <p class="pg-recmeta">${missing > 0 && html`${t("kb.parts.rmap_count", { n: rows.length, m: missing })} `}${toggle}</p>
+    <p class="pg-recmeta">${t("kb.parts.rq_live", { type: rec.type || "" })}${rec.project ? t("kb.paren", { x: rec.project }) : ""}${rec.more ? t("kb.parts.rq_more") : ""}</p></div>`;
+}
 
 /** A records query table (DESIGN §38.2): sorted by a header click, filtered by text. */
 function QueryTable({ rec }) {

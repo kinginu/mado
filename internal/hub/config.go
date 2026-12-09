@@ -41,6 +41,7 @@ type Config struct {
 	Inbox       InboxConfig     `toml:"inbox"`
 	Records     RecordsConfig   `toml:"records"`
 	Location    LocationConfig  `toml:"location"`
+	Basemap     BasemapConfig   `toml:"basemap"` // DESIGN §30.12
 	Push        PushConfig      `toml:"push"`
 	Vault       VaultConfig     `toml:"vault"`
 	Ingest      IngestConfig    `toml:"ingest"`    // DESIGN §34
@@ -397,6 +398,9 @@ func loadConfig(path string, defaults func(*Config) error) (*Config, error) {
 		return nil, err
 	}
 	if err := c.Location.applyDefaults(); err != nil {
+		return nil, err
+	}
+	if err := c.Basemap.validate(); err != nil {
 		return nil, err
 	}
 	if err := c.Push.applyDefaults(c.BaseURL); err != nil {

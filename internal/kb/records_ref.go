@@ -31,7 +31,8 @@ type RecordRef struct {
 	Cols    []string
 	Limit   int // 0 = the default
 	Filters []RecordFilter
-	Query   bool // the reference has a query part
+	Query   bool   // the reference has a query part
+	View    string // "map" shows the rows as pins; "" (or view=table) a table
 }
 
 // MaxRecordRefRows caps a type embed's rows.
@@ -76,7 +77,7 @@ func ParseRecordRef(ref string) (RecordRef, error) {
 			return r, fmt.Errorf("query key %q twice", k)
 		}
 		seen[k] = true
-		special := k == "project" || k == "sort" || k == "cols" || k == "limit"
+		special := k == "project" || k == "sort" || k == "cols" || k == "limit" || k == "view"
 		if not && special {
 			return r, fmt.Errorf("%s does not take !=", k)
 		}
@@ -105,6 +106,13 @@ func ParseRecordRef(ref string) (RecordRef, error) {
 				return r, fmt.Errorf("limit: 1 to %d", MaxRecordRefRows)
 			}
 			r.Limit = n
+		case "view":
+			if v != "table" && v != "map" {
+				return r, fmt.Errorf("view: table or map")
+			}
+			if v == "map" {
+				r.View = v
+			}
 		default:
 			f := RecordFilter{Key: k, Not: not}
 			for _, x := range strings.Split(v, ",") {

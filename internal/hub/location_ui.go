@@ -15,12 +15,16 @@ func init() {
 	shellRoutes = append(shellRoutes, "GET /location")
 }
 
-// mapView is the "map" of GET /api/loc/status; nil when the map is off.
+// mapView is the "map" of GET /api/loc/status and /api/tiles/status: the vector
+// basemap when the tiles directory holds one, else the raster proxy; nil when neither.
 func (h *Hub) mapView() map[string]any {
-	tc := h.loc.tiles
-	if tc == nil {
+	if v := h.vectorMapView(); v != nil {
+		return v
+	}
+	if h.loc == nil || h.loc.tiles == nil {
 		return nil
 	}
+	tc := h.loc.tiles
 	return map[string]any{"kind": "raster", "tiles": "/api/loc/tiles/{z}/{x}/{y}.png", "max_zoom": tc.cfg.MaxZoom,
 		"attribution": tc.cfg.Attribution, "tile_size": 256}
 }

@@ -76,6 +76,7 @@ type Hub struct {
 	kb            *kbState           // the knowledge base (DESIGN §33)
 	archiver      *Archiver          // project archives (DESIGN §38)
 	loc           *locState          // nil: [location] off (DESIGN §30)
+	basemap       *basemapState      // nil: no tiles directory (DESIGN §30.12)
 	digests       *chatDigester      // nil: chat digests off (DESIGN §29.10)
 	jobs          jobState           // running digest jobs (DESIGN §23.6)
 	modes         modeWaiters        // set_permission_mode requests (DESIGN §25.3)
@@ -213,6 +214,9 @@ func New(cfg *Config, store *Store, secrets *Secrets, opt Options) (*Hub, error)
 		return nil, err
 	}
 	if err := h.setupLocation(); err != nil {
+		return nil, err
+	}
+	if err := h.setupBasemap(); err != nil {
 		return nil, err
 	}
 	h.setupKB() // DESIGN §33

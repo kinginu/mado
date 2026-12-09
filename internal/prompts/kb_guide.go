@@ -27,7 +27,7 @@ A result over ` + strconv.Itoa(KBResultCap>>10) + ` KB ends with a marker: read 
 const KBGuideRecords = "<figure><div data-record=\"REF\"></div><figcaption>caption</figcaption></figure>\n" +
 	"REF is a record id (N) or type:NAME[@YYYY-MM-DD..YYYY-MM-DD] (the latest 50 of a type in that range).\n" +
 	"A query after ? makes a live table: type:issue?status=active,waiting&amp;sort=-updated&amp;cols=number,title,status&amp;limit=100\n" +
-	"(project=ID or project=* every project; a project-scoped type defaults to the page's project; KEY=v1,v2 keeps, KEY!=v1,v2 drops).\n" +
+	"(project=ID or project=* every project; a project-scoped type defaults to the page's project; KEY=v1,v2 keeps, KEY!=v1,v2 drops; view=map pins rows with number fields lat,lon or start_lat,start_lon).\n" +
 	"The reader view shows the rows, subject to the record type's access label; an unknown REF is a warning.\n" +
 	"<div data-pages=\"FOLDER?type=project&amp;sort=status&amp;cols=title,status,updated\"></div> in a figure lists pages with their header properties, live (. = this page's folder; recursive=1 adds sub-folders).\n"
 

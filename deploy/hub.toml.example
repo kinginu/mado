@@ -273,6 +273,16 @@ classifier = "glm-5.3-flash"             # a [[chat.models]] name; omit = rules 
 # cache_ttl = "168h"                     # at least 168h for tile.openstreetmap.org
 # concurrency = 2                        # parallel requests to the tile server
 # user_agent = "mado-tile-proxy/1.0 (self-hosted personal hub; on-disk tile cache)"
+# The vector basemap (DESIGN §30.12): Protomaps PMTiles files in a directory, shown on the
+# day page and on record maps whether or not [location] is on; it replaces the raster map
+# once the directory holds a file. Fill it with `mado hub tiles base` (the world to z8 and
+# Japan, about 4 GB) and `mado hub tiles fetch`; an admin may fetch a small area from a map.
+# [basemap]
+# dir = ""                               # default "tiles" beside the database
+# source = ""                            # default the newest Protomaps build; or a URL or a local .pmtiles
+# index_url = "https://build-metadata.protomaps.dev/builds.json"
+# fetch_max_mb = 500                     # cap of one fetch from the browser (the CLI has none)
+# fetch_timeout = "1h"
 
 # The inbox (DESIGN §23): read-only collection of feeds, chat, mail and notifications
 # into mado, with scheduled digests and task proposals. Items are visible to the

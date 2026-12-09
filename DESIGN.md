@@ -4475,9 +4475,107 @@ Notes (2026-11-22):
   The map code (layers, markers, selection) still needs a look on a phone.
 * Three real OpenStreetMap tiles were fetched through the proxy from the scratch hub to
   check the upstream path and the cache; the screenshots used a local fake tile server.
-* Left out: a map picker for places, a map on `/location` and on the type pages, labels
-  on the map (they would need a glyph source), a self-hosted PMTiles source, offline tiles
-  in the service worker.
+* Left out: a map picker for places, a map on `/location` and on the type pages, offline
+  tiles in the service worker. (Labels and a self-hosted source came with the vector
+  basemap below.)
+
+**Vector basemap (2026-12-09).** Protomaps basemap tiles (OpenStreetMap data, schema v4)
+stored on the hub as PMTiles files, so the maps have labels and viewing never contacts a
+third party. It sits beside the raster proxy and does not depend on `[location]`.
+
+* **Files.** `*.pmtiles` in the tiles directory (`tiles/` beside the database, or
+  `[basemap] dir`); a missing or empty directory changes nothing (the raster proxy stays
+  the answer). The intended content: the world at z0-8 (about 0.54 GB) and Japan
+  (122,20,154,46) at every zoom (about 3.5 GB), both from `mado hub tiles base`, plus a
+  file per destination. The hub opens them as a `pmtiles.Set` at start and reloads when
+  the directory's mtime changed (looked at, at most every 3 s, on status and tile
+  requests), so files the CLI adds while the hub runs show up; names not ending in
+  `.pmtiles` (an extract's `.part`) are ignored.
+* **Per-tile selection.** `GET /api/tiles/{z}/{x}/{y}[.mvt]` (session cookie, like every
+  GET under `/api`) answers the tile from the deepest file whose zoom range and bounds
+  cover it and that holds it: 200 with `application/vnd.mapbox-vector-tile`, the stored
+  gzip as `Content-Encoding` (decompressed for a client without gzip), an ETag and
+  `Cache-Control: private, max-age=86400`. The status puts a generation (a hash of the
+  file list) into the tile URL template, so a new file is never masked by a cached tile. A
+  miss (outside every file, too deep, bad z/x/y) is 404 with `no-store`.
+* **Misses draw the low zoom.** MapLibre 6.19 treats a 404 vector tile as an empty tile
+  (`VectorTileSource.loadTile` swallows 404; 204 likewise), not as a cue to draw the
+  parent, so the hub's answer alone would leave blank areas. The client therefore sets the
+  source's `maxzoom` to the shallowest "deepest zoom that has data" over nine points of
+  the view (a file holds every tile touching its bounds, which the computation follows)
+  and lets MapLibre overscale from there; it restyles only when that zoom changes. A view
+  half over a destination file shows the shallower detail everywhere rather than a blank
+  half.
+* **Status.** `GET /api/tiles/status` answers `{map, coverage: [{name, min_zoom,
+  max_zoom, bounds, size}], job, can_fetch}` whether or not location is on; its `map` is
+  `mapView()`, the same object `GET /api/loc/status` carries. With a file: `{"kind":
+  "vector", "tiles": "/api/tiles/{z}/{x}/{y}.mvt?g=…", "min_zoom", "max_zoom", "glyphs":
+  "/api/tiles/glyphs/{fontstack}/{range}.pbf", "attribution", "coverage"}`; without, the
+  raster object or null as before. Record maps on pages read this route; the day page
+  keeps reading the location status.
+* **Style.** `mapStyle(cfg)` in `components/map.js` builds it with the vendored
+  `@protomaps/basemaps` 5.7.2 (`layers("protomaps", namedFlavor(light|dark), {lang})`):
+  the flavour follows the app theme, `lang` the UI locale (ja or en). Overlays (paths,
+  trips, record lines) are added above every basemap layer, markers are DOM. The
+  attribution reads "Protomaps © OpenStreetMap" with plain links to the two projects.
+* **Glyphs and sprites.** The style references `Noto Sans Regular`, `Medium` and
+  `Italic` (and `Noto Sans Devanagari Regular v1` for Devanagari names). Vendored from
+  `protomaps/basemaps-assets`: the three stacks' ranges 0-255, 256-511, 512-767,
+  8192-8447, 12288-12543 and 65280-65535 (1.2 MB, OFL) and the v4 `light`/`dark` sprites
+  at 1x and 2x (110 KB). `GET /api/tiles/glyphs/{fontstack}/{range}.pbf` answers the
+  first vendored font of the stack, and an empty body (a valid empty glyph set) for any
+  other font or range, so MapLibre neither logs errors nor drops a label for want of a
+  range. The Protomaps fonts have no kana or kanji: Japanese labels are drawn by the
+  browser's own fonts through `localIdeographFontFamily` (a Japanese sans-serif stack),
+  which is also why no CJK ranges are vendored. Sprites are static files under
+  `/ui/<version>/vendor/protomaps-sprites/`. The service worker precaches none of
+  `vendor/protomaps-*`; the binary grows by 1.6 MB.
+* **Fetch.** `FetchTiles` (`basemap_fetch.go`) serves the HTTP job and the CLI: the
+  source is `[basemap] source` (a fixed URL or local path) or else the newest build in
+  `index_url` (default `https://build-metadata.protomaps.dev/builds.json`; the greatest
+  `key`, read from `https://build.protomaps.com/<key>`); a schema major other than 4 is
+  refused (from the index entry, a local file's metadata, or a fixed URL's metadata after
+  the copy, which is then removed). `pmtiles.Extract` writes
+  `area_<w>_<s>_<e>_<n>_z<min>-<max>_<build>.pmtiles` (or `<name>.pmtiles`) through a
+  `.part` file and a rename, so a fetch replaces a same-named file atomically, and an
+  older build of the same area and zooms is removed afterwards. User-Agent: `mado-hub/<version>
+  (self-hosted; on-demand basemap extract)`.
+* **From the browser.** `POST /api/tiles/fetch {"bbox": [w,s,e,n], "max_zoom"?}` (admins:
+  it writes to the hub's disk on everyone's behalf) checks the bbox (finite, west < east,
+  south < north, inside ±180/±85.0511, no antimeridian crossing; above 200,000 tiles at the
+  deepest zoom it is refused at once), starts one background job (409 while one runs)
+  under the hub's job context with `fetch_timeout` (default 1 h), capped at `fetch_max_mb`
+  (default 500): a larger plan fails before any tile data moves, with the planned size and
+  a pointer to the CLI. `DELETE /api/tiles/fetch` cancels (the `.part` file is removed).
+  Progress (bytes done of total), the state, the error and the file are in the status; the
+  job is in memory only, and the end is audited (`tiles_fetch`). The map shows **この範囲を
+  取得 / Fetch this area** to admins when the view is at least one zoom deeper than the data
+  at its centre and that data stops before z15; pressing sends the view's bounds padded by
+  10 %, polls the status every 1.5 s, then restyles with the new tile URL. The tooltip says
+  the data comes from Protomaps/OSM on the press. Nothing is fetched without it.
+* **CLI.** `mado hub tiles fetch --bbox W,S,E,N [--max-zoom N] [--min-zoom N] [--name NAME]
+  [--source URL|PATH] [--dry-run] [--max-bytes N]`, `mado hub tiles list`, `mado hub tiles
+  base [--world-zoom 8] [--source …] [--dry-run]` (`base_world.pmtiles`, `base_japan.pmtiles`;
+  the index is read once). They read hub.toml for the directory and work with the hub
+  running or stopped.
+
+```toml
+[basemap]
+dir = ""                  # default "tiles" beside the database
+source = ""               # default the newest Protomaps build; or a URL or a local .pmtiles
+index_url = "https://build-metadata.protomaps.dev/builds.json"
+fetch_max_mb = 500        # one fetch from the browser; the CLI has no cap
+fetch_timeout = "1h"
+```
+
+Notes (2026-12-09): the maps were seen rendering for the first time, in the Firefox
+snap's binary on a headless GNOME Shell (`gnome-shell --headless --wayland --no-x11
+--virtual-monitor`, llvmpipe), with a world z0-4 file and central Tokyo extracted from
+the 2026-12-09 build: light and dark, Japanese and English labels, record pins, lines,
+the selection card and the table toggle, the day map, the overscaled low zoom outside the
+detailed files, and a fetch from the button (against a local source). A logging proxy saw
+only requests to the hub from the pages. Without the view-dependent `maxzoom` the Osaka
+view at z16 over a z0-4 file was blank, which is how the 404 behaviour above was found.
 
 ### 30.13 Polish (M27c, 2026-11-22)
 
@@ -8042,6 +8140,21 @@ every record, so older embeds keep their meaning. The checker validates the quer
   as other embeds.
 * Offline: the embed results are cached with the page by the existing offline store (the
   `records` entry of the page, §33.22), so a kept project page shows its table offline.
+
+**`view=map`** (2026-12-09). `view=table` (the default) or `view=map`. There is no geo
+field kind, so a map reads coordinates by key convention: number fields `lat`,`lon`, else
+`start_lat`,`start_lon` with `end_lat`,`end_lon` as a line (stay, trip, or a user type with
+such fields), whether or not `cols` lists them. A type with neither pair resolves to the
+error `no number fields lat,lon or start_lat,start_lon in TYPE for view=map`. The resolved
+table is unchanged (same rows, same 200/`limit` cap) and adds `view: "map"` and `points:
+[{row, id, lat, lon, lat2?, lon2?}]` for the rows with a pair in range (`row` indexes
+`rows`). The page view draws them with `RecordMap` (`components/map.js`, the day map's
+loader and basemap, §30.12): a pin per point, a line to the end, fitted to all of them;
+a pin shows its row (first column as the label) with a link to the type's records screen;
+"N 件（座標なし M 件）" and a map/table toggle sit under it. It falls back to the table
+when `/api/tiles/status` has no `map` (no basemap file and location or its map off),
+offline, without points, or when MapLibre or WebGL fails. The reader view is the table, its head quoting the
+reference with `view=map` as written.
 
 ### 38.3 The bundle
 
