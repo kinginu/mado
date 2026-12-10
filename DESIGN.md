@@ -392,7 +392,7 @@ and subagent nesting in the session view, noisy system events folded.
 PreToolUse guard hook (`roles.enforce`), a stricter delegation prompt, agent `tools`,
 `mado print-argv`, a real AI& test (§16).
 **M6** (done 2026-10-18): chat sessions on the hub, `internal/messages` client, files, JSON API,
-Preact SPA (§17.9, §17.10). Deployed to home-mado with four AI& chat models and JPY prices.
+Preact SPA (§17.9, §17.10). Deployed to hub-host with four AI& chat models and JPY prices.
 **M7** (done 2026-10-18, not deployed yet): `[budgets]` currency and monthly budgets with
 refusals, `/usage` with CSV export, `/admin/users`, `/settings`, the admin pages moved into
 the SPA (only the login page is server-rendered), approvals stay pending while the machine
@@ -960,7 +960,7 @@ already produced a block. Timeouts: 30 s to first byte, 10 min total. `anthropic
 
 M6: §17.2, §17.3, §17.4, §17.5 with usage rows recorded (§17.6 table only). M7: §17.6 pages
 and budgets, admin pages into the SPA. M8: §17.7. Each milestone ends with `make check`,
-a deploy to home-mado and a note in this file.
+a deploy to hub-host and a note in this file.
 
 ### 17.9 M6 backend (2026-10-18)
 
@@ -1333,7 +1333,7 @@ classifier = "deepseek-v4-flash"   # a [[chat.models]] name; omit = rules only
 M9 = all of §18, tests for the rule tables (every default has a positive and a negative
 case), the pipeline order, the classifier with a fake upstream (allow, deny, ask, timeout,
 malformed answer), the mid-session switch, and the audit rows. Then a real run on
-home-mado with `aiand-pair`, `auto`, and the classifier on `deepseek-v4-flash`.
+hub-host with `aiand-pair`, `auto`, and the classifier on `deepseek-v4-flash`.
 
 ### 18.6 M9 (2026-10-18)
 
@@ -1342,7 +1342,7 @@ Built as specified, in `internal/policy` (`shell.go`, `rules.go`, `allow.go`,
 negative case, the brief's tricky cases, the classifier against a fake upstream (allow, deny,
 ask, timeout, malformed answer, upstream 500, retry), and in the hub the pipeline order,
 the switch, the resume mapping, `/new … auto`, audit and usage rows. Not deployed; the real
-run on home-mado (§18.5) is still to do.
+run on hub-host (§18.5) is still to do.
 
 * **Lexer.** `policy.Split` is a small POSIX shell lexer: it splits on `;`, `&&`, `||`, `|`,
   `|&`, `&` and newlines, keeps quoted text together (`echo "a && b"` is one command), takes
@@ -2022,7 +2022,7 @@ So §21.1 holds as written; mado adds `preview` to `annotations` as Claude Code 
   accepts a subset. `kind: "text"/"number"` questions get a plain input.
 * Checked end to end with a real worker, shim and approve-tool and a fake claude that asks
   the fixture `internal/hub/testdata/ask_user_question.json` (the first question is the
-  real one from the home-mado hub DB, the other two add multiSelect and previews) and
+  real one from the hub-host hub DB, the other two add multiSelect and previews) and
   words the result like 2.1.303; screenshots in `scratchpad/ui-m13/` (desktop light and
   dark, 390 px phone: no horizontal scroll, no JS errors).
 * Not done: a viewer's decision is still not pushed to other open viewers (as before for
@@ -2760,7 +2760,7 @@ Operator steps (the user deploys):
    `~/.config/mado/worker.toml`, install the new `mado` binary and
    `systemctl --user restart mado-worker`. Check the hub's machines list or the worker log
    (no "not offering jobs" warning).
-2. On `home-mado` (hub): install the new binary, set `[inbox.digest] executor = "claude"`
+2. On `hub-host` (hub): install the new binary, set `[inbox.digest] executor = "claude"`
    (the default when omitted), optionally `machine = "claude-core"` and `main_model`, and
    restart the hub. "Digest now" on Inbox → Digests should show executor `claude` and a
    digest session on `claude-core`.
