@@ -86,7 +86,7 @@ max_tool_rounds = 8                       # tool rounds per user message; at the
 # allow_private = false                   # let fetch_url reach loopback, RFC 1918, CGNAT
 #                                         # (100.64/10, the tailnet), link-local and ULA hosts
 
-# web_search: one of
+# web_search: one of (a local SearXNG: docs/searxng.md)
 # [chat.tools.search]
 # kind = "searxng"                        # GET {base_url}/search?q=&format=json (enable json in settings.yml)
 # base_url = "http://searxng.example.ts.net:8080"

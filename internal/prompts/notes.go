@@ -10,6 +10,11 @@ const RateLimitContinue = "The usage limit has reset. Continue the work you were
 const ToolRoundLimit = "Not run: this message reached its limit of %d tool rounds. " +
 	"Without calling tools, tell the user briefly what is done and what is left; they can reply to continue."
 
+// FetchSearchPage refuses a search engine's result page in fetch_url when web_search
+// is offered.
+const FetchSearchPage = "fetch_url does not read search engine result pages: they are mostly scripts and ads, " +
+	"and many engines refuse automated reads. Use web_search for the query instead."
+
 // Approval notes: the tool result while a card waits (approval id, the card's title),
 // and the outcomes that did not run (approval id, title).
 const (

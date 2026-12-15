@@ -207,7 +207,7 @@ func New(c Config, keys map[string]string) *Registry {
 		r.Search = &Brave{Key: keys[c.Search.KeyRef]}
 	}
 	if c.FetchEnabled() {
-		r.Fetcher = &Fetcher{Guard: Guard{AllowPrivate: c.AllowPrivate}, MaxChars: c.FetchMaxChars}
+		r.Fetcher = &Fetcher{Guard: Guard{AllowPrivate: c.AllowPrivate}, MaxChars: c.FetchMaxChars, RefuseSearchPages: r.Search != nil}
 	}
 	if c.Image.Kind == "openai" {
 		r.Imager = &OpenAIImages{BaseURL: c.Image.BaseURL, Model: c.Image.Model, Key: keys[c.Image.KeyRef], Size: c.Image.Size}
