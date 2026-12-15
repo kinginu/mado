@@ -59,6 +59,7 @@ Sizes are bytes with sample arguments (as of 2026-12-08).
 | `ChatDigest` | chat digest model (system prompt) | 3314 | quotes `ChatDigestTitleMax`, `ChatDigestItemsMax`, `ChatDigestItemMax`, the validator's limits; `ChatDigestSummaryMax` and `ChatDigestKeys` are the validator's too |
 | `ChatDigestRepair` | chat digest model (second user message after an invalid answer) | 185 |  |
 | `AttemptDraft` | attempt draft model (system prompt) | 820 |  |
+| `SessionTitle` | session title model, the digest model (system prompt) | 1081 | quotes `SessionTitleMax`; the hub cuts the answer at the stored title's 120 runes |
 | `InboxDigest` | inbox digest run (system prompt; hub runner or Claude Code job) | 2053 |  |
 | `InboxItemsLead` | inbox digest run (user message, before the items) | 108 |  |
 | `Classifier` | auto-mode classifier (system prompt) | 1117 |  |

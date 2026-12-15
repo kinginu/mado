@@ -7,6 +7,14 @@ import { ApprovalCard, questionsOf } from "./transcript.js";
 import { ExternalPanel, isExternal } from "./sessionrecord.js";
 import { ScopeSection } from "./scope.js";
 import { ProjectSection } from "./projectpick.js";
+import { t } from "../i18n.js";
+import { TitleRow } from "./titlefield.js";
+
+/** The owner's done mark (DESIGN §41.7) and its switch. */
+function DoneRow({ s, setDone }) {
+  return html`<${Row} k=${t("nav.done")}>${s.done ? "✓ " : ""}<button type="button" class="secondary small-btn"
+    onClick=${() => setDone(!s.done)}>${s.done ? t("session.reopen") : t("session.mark_done")}</button><//>`;
+}
 
 function Row({ k, children }) {
   return html`<div class="kv"><span class="k">${k}</span><span class="v">${children}</span></div>`;
@@ -157,7 +165,7 @@ function GrantsPanel({ grants, onRevoke }) {
 export function Panel({ s, detail, digest, models, pending, actions, onDecided, onClose, noise, currency, restart, grants, onRevoke, records, onScope }) {
   if (!s) return html`<aside class="panel"></aside>`;
   if (isExternal(s)) { // recorded from a terminal (DESIGN §34.11)
-    return html`<${ExternalPanel} s=${s} detail=${detail} digest=${digest} DigestPanel=${DigestPanel} actions=${actions} onClose=${onClose} noise=${noise} />`;
+    return html`<${ExternalPanel} s=${s} detail=${detail} digest=${digest} DigestPanel=${DigestPanel} DoneRow=${DoneRow} TitleRow=${TitleRow} actions=${actions} onClose=${onClose} noise=${noise} />`;
   }
   const st = baseState(s.state);
   const u = (detail && detail.usage) || {};
@@ -172,7 +180,10 @@ export function Panel({ s, detail, digest, models, pending, actions, onDecided, 
     <div class="panel-head"><strong>Details</strong>
       <button type="button" class="icon-btn" aria-label="close details" onClick=${onClose}>×</button></div>
     <section>
+      <${TitleRow} s=${s} canSuggest=${!!(detail && detail.can_suggest_title)} onSave=${actions.retitle} />
       <${Row} k="state">${s.state}${s.last_error ? `: ${s.last_error}` : ""}<//>
+      ${s.item > 0 && html`<${Row} k="work item">#${s.item}<//>`}
+      <${DoneRow} s=${s} setDone=${actions.setDone} />
       ${s.kind === "digest" && s.machine_id
         ? html`<${Row} k="machine">${s.machine}${s.online ? "" : " (offline)"}<//>
             <${Row} k="executor">claude (job session)<//>

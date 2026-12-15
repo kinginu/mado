@@ -95,12 +95,13 @@ function Row({ k, children }) {
 }
 
 /** The details panel of an external session. */
-export function ExternalPanel({ s, detail, digest, DigestPanel, actions, onClose, noise }) {
+export function ExternalPanel({ s, detail, digest, DigestPanel, DoneRow, TitleRow, actions, onClose, noise }) {
   const sum = (detail && detail.summary) || {};
   return html`<aside class="panel" aria-label="session details">
     <div class="panel-head"><strong>Details</strong>
       <button type="button" class="icon-btn" aria-label="close details" onClick=${onClose}>×</button></div>
     <section>
+      ${TitleRow && html`<${TitleRow} s=${s} canSuggest=${!!(detail && detail.can_suggest_title)} onSave=${actions.retitle} />`}
       <${Row} k="origin"><span class="pill accent">terminal</span> Claude Code<//>
       <${Row} k="machine"><a href=${"/machines/" + encodeURIComponent(s.machine || "")}>${s.machine}</a>${s.online ? "" : " (offline)"}<//>
       <${Row} k="cwd"><code>${s.cwd}</code><//>
@@ -110,6 +111,7 @@ export function ExternalPanel({ s, detail, digest, DigestPanel, actions, onClose
       ${sum.claude_session_id && html`<${Row} k="conversation"><code class="small">${sum.claude_session_id}</code><//>`}
       ${sum.events !== undefined && html`<${Row} k="events">${sum.events}<//>`}
       <${Row} k="stored">${fmtBytes(s.bytes || 0)}<//>
+      ${DoneRow && html`<${DoneRow} s=${s} setDone=${actions.setDone} />`}
       ${s.resumed_from && html`<div class="muted small">Continues <a href=${"/s/" + s.resumed_from}>an earlier session</a></div>`}
       <a class="nav-inline" href=${`/sessions?machine=${encodeURIComponent(s.machine || "")}&cwd=${encodeURIComponent(s.cwd || "")}`}>
         Other sessions in this project</a>

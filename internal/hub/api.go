@@ -30,6 +30,7 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/sessions", h.requireAPI(h.apiCreateSession))
 	mux.HandleFunc("GET /api/sessions/{id}", h.requireAPI(h.apiSession))
 	mux.HandleFunc("PATCH /api/sessions/{id}", h.requireAPI(h.apiPatchSession))
+	mux.HandleFunc("POST /api/sessions/{id}/title/suggest", h.requireAPI(h.apiSuggestTitle))
 	mux.HandleFunc("DELETE /api/sessions/{id}", h.requireAPI(h.apiDeleteSession))
 	mux.HandleFunc("GET /api/sessions/{id}/blocks", h.requireAPI(h.apiBlocks))
 	mux.HandleFunc("POST /api/sessions/{id}/send", h.requireAPI(h.writable(h.apiSend)))
@@ -249,6 +250,9 @@ type apiSessionView struct {
 	Context      []ContextRef `json:"context,omitempty"`
 	// Home is the folder the session belongs to (DESIGN §41.2), "" when unfiled.
 	Home string `json:"home,omitempty"`
+	// Done is the owner's done mark; Item the work item of the session's attempt (§41.7).
+	Done bool  `json:"done,omitempty"`
+	Item int64 `json:"item,omitempty"`
 }
 
 func (h *Hub) sessionView(s *Session) apiSessionView {
@@ -294,12 +298,14 @@ func (h *Hub) apiSessions(w http.ResponseWriter, r *http.Request, ws *WebSession
 	out := make([]apiSessionView, 0, len(ss))
 	places, titles := h.store.ownerPlaces(ws.User.Sub), h.projectTitles(r.Context(), ws.User.Sub)
 	folders := h.sessionFolders(r.Context(), ws.User.Sub)
+	done, items := h.store.ownerDone(ws.User.Sub), h.sessionItems(ws.User.Sub)
 	for _, s := range ss {
 		if s.ResumedBy != "" && !all {
 			continue // continued by a newer session in the chain (§21.6)
 		}
 		v := h.sessionView(s)
 		h.withProject(r.Context(), &v, s, places[s.ID], titles, folders)
+		v.Done, v.Item = done[s.ID], items[s.ID]
 		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
@@ -396,7 +402,9 @@ func (h *Hub) apiSession(w http.ResponseWriter, r *http.Request, ws *WebSession)
 	v := h.sessionView(s)
 	h.withProject(r.Context(), &v, s, h.store.placeOf(s.ID), nil, nil)
 	h.withContext(&v, s)
+	h.withMarks(&v, s)
 	out := map[string]any{"session": v, "usage": h.store.SessionUsage(s.ID)}
+	out["can_suggest_title"] = h.canSuggestTitle(s) // DESIGN §41.8
 	if s.Kind == KindClaudeChat {
 		h.claudeChatDetail(s, ws, out) // DESIGN §35
 	}
@@ -446,6 +454,7 @@ func (h *Hub) apiPatchSession(w http.ResponseWriter, r *http.Request, ws *WebSes
 		Project *string       `json:"project"`
 		Context *[]ContextRef `json:"context"`
 		Home    *string       `json:"home"` // a folder ("" unfiles; DESIGN §41.2)
+		Done    *bool         `json:"done"` // the owner's done mark (§41.7)
 	}
 	if !decodeBody(w, r, &q) {
 		return
@@ -486,6 +495,12 @@ func (h *Hub) apiPatchSession(w http.ResponseWriter, r *http.Request, ws *WebSes
 	if q.Home != nil && q.Project == nil {
 		if err := h.patchHome(r.Context(), ws, s, *q.Home); err != nil {
 			apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "internal error"))
+			return
+		}
+	}
+	if q.Done != nil {
+		if err := h.markDone(ws.User.Sub, s, *q.Done, "session_done"); err != nil {
+			apiError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
 	}
@@ -530,6 +545,7 @@ func (h *Hub) apiPatchSession(w http.ResponseWriter, r *http.Request, ws *WebSes
 	v := h.sessionView(s)
 	h.withProject(r.Context(), &v, s, h.store.placeOf(s.ID), nil, nil)
 	h.withContext(&v, s)
+	h.withMarks(&v, s)
 	out := map[string]any{"session": v}
 	if h.autoSwitchable(s) {
 		out["auto"] = h.autoView(s)
@@ -764,6 +780,7 @@ func (h *Hub) apiSend(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 			apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "could not send"))
 			return
 		}
+		h.clearDoneOnSend(ws, s)
 		writeJSON(w, http.StatusAccepted, map[string]any{})
 		return
 	}
@@ -775,6 +792,7 @@ func (h *Hub) apiSend(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 		case err != nil:
 			apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "could not send"))
 		default:
+			h.clearDoneOnSend(ws, s)
 			writeJSON(w, http.StatusAccepted, map[string]any{"seq": seq})
 		}
 		return
@@ -808,6 +826,7 @@ func (h *Hub) apiSend(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 		apiError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
+	h.clearDoneOnSend(ws, s)
 	writeJSON(w, http.StatusAccepted, map[string]any{})
 }
 
@@ -934,6 +953,9 @@ func (h *Hub) apiResume(w http.ResponseWriter, r *http.Request, ws *WebSession) 
 	case err != nil:
 		apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "could not resume"))
 	default:
+		if n, err := h.store.Session(id); err == nil {
+			h.clearDoneOnSend(ws, n)
+		}
 		writeJSON(w, http.StatusCreated, map[string]string{"id": id})
 	}
 }
@@ -970,6 +992,9 @@ func (h *Hub) resumeSession(ctx context.Context, ws *WebSession, s *Session) (id
 	}
 	if home := h.store.SessionHome(s.ID); home != "" {
 		_ = h.store.setSessionHome(id, home)
+	}
+	if h.store.SessionDone(s.ID) { // a scheduled resume keeps the mark; the owner's Resume clears it
+		_, _ = h.store.setSessionDone(id, true)
 	}
 	h.store.Audit(ws.User.Sub, "session_resume", s.ID+" -> "+id)
 	return id, "", nil

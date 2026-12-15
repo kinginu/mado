@@ -146,7 +146,7 @@ export function SessionView({ id, app, dock = null }) {
         },
         models: (m) => setModels(m),
         // The session's view changed on the hub (mode, rate limit; DESIGN §25.3, §26.1).
-        session: (v) => { setS((x) => x && { ...x, ...v }); loadDetail(); },
+        session: (v) => { setS((x) => x && { ...x, ...v }); loadDetail(); if ("done" in v) app.refreshSessions(); },
         record_type: (p) => setProposals((ps) => ({ ...ps, [p.id]: p })),
         // A chat tool's approval changed (DESIGN §31.10).
         tool_approval: (a) => {
@@ -347,6 +347,14 @@ export function SessionView({ id, app, dock = null }) {
         const r = await api("POST", `/api/sessions/${id}/auto_resume`, { on });
         setS((x) => x && { ...x, ...r.session });
         toast(on ? "resumes automatically when the limit resets" : "automatic resume is off", "info");
+      } catch (e) { toast(e.message); }
+    },
+    retitle: (/** @type {string} */ title) => saveTitle(title), // Details' title field (DESIGN §41.8)
+    setDone: async (/** @type {boolean} */ on) => { // the done mark (DESIGN §41.7)
+      try {
+        const r = await api("PATCH", `/api/sessions/${id}`, { done: on });
+        setS((x) => x && { ...x, done: !!r.session.done });
+        app.refreshSessions();
       } catch (e) { toast(e.message); }
     },
     remove: async () => {

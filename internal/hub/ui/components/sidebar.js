@@ -1,7 +1,8 @@
 // Left sidebar (DESIGN §17.5, §41.1): new chat / new code session, Today, then Home, Pages and
 // Approvals (count badge), search, recents grouped by home folder with kind icon and live state
 // dot, and a user menu with the settings and admin pages. Content lives in the tree, not here.
-// Digest sessions (DESIGN §23.5) are hidden unless the filter is on.
+// Digest sessions (DESIGN §23.5) are hidden unless the filter is on; done sessions (§41.7)
+// sit in one section at the bottom, closed unless opened.
 import { html, useState } from "../lib.js";
 import { getCSRF } from "../api.js";
 import { IconChat, IconCode, IconDigest, IconInbox, IconPlan, IconPlus, IconSearch } from "./icons.js";
@@ -50,6 +51,9 @@ export function groupRecents(/** @type {any[]} */ list) {
   return [...gs.filter((g) => g.project), ...gs.filter((g) => !g.project), ...(other ? [other] : [])];
 }
 
+// The done section's key in the collapsed set; unlike a folder, present means open.
+const DONE_OPEN = ":done:open";
+
 export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInProject = null, onNewInFolder = null }) {
   const [q, setQ] = useState("");
   const [menu, setMenu] = useState(false);
@@ -78,7 +82,7 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
     try { localStorage.setItem("mado.digests", v ? "shown" : "hidden"); } catch (e) { /* private mode */ }
   };
   const row = (/** @type {any} */ s) => html`<a key=${s.id} href=${"/s/" + s.id} class=${cx("recent", s.id === current && "active")}
-      title=${s.origin === "external" ? `${s.title} (terminal, ${s.machine})` : s.title}>
+      title=${(s.origin === "external" ? `${s.title} (terminal, ${s.machine})` : s.title) + (s.item ? ` · #${s.item}` : "")}>
       ${s.concierge ? html`<span class="kind-plan" title="concierge"><${IconPlan} /></span>` : s.kind === "digest" ? html`<span title="inbox digest"><${IconDigest} /></span>` : s.kind === "chat" || s.kind === "claude_chat" ? html`<${IconChat} />` : html`<${IconCode} />`}
       <span class="r-title">${s.title || t("nav.untitled")}</span>
       ${s.scope && s.scope.mode === "unrecorded" && html`<span class="r-unrec" title=${t("nav.off_record_title")}>${t("nav.off_record")}</span>`}
@@ -113,8 +117,9 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
     <nav class="recents">
       ${shown.length === 0 && html`<div class="muted empty">${needle ? t("nav.no_match") : t("nav.no_sessions")}</div>`}
       ${(() => {
-        const groups = groupRecents(shown);
-        if (!groups) return shown.map(row);
+        const live = shown.filter((s) => !s.done);
+        const groups = groupRecents(live);
+        if (!groups) return live.map(row);
         return groups.map((g) => {
           const shut = collapsed.has(g.id || "-") && !g.sessions.some((s) => s.id === current);
           const href = g.project ? "/kb/pages/" + encodeURIComponent(g.project) : "/kb?folder=" + encodeURIComponent(g.id) + "&view=sessions";
@@ -131,6 +136,18 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
             </div>
             ${!shut && g.sessions.map(row)}</div>`;
         });
+      })()}
+      ${(() => {
+        const done = shown.filter((s) => s.done);
+        if (!done.length) return null;
+        const shut = !collapsed.has(DONE_OPEN) && !needle && !done.some((s) => s.id === current);
+        return html`<div key="g:done" class="r-group r-done">
+          <div class="r-ghead">
+            <button type="button" class="r-caret" aria-expanded=${shut ? "false" : "true"} title=${shut ? t("nav.expand") : t("nav.collapse")}
+              onClick=${() => toggleGroup(DONE_OPEN)}>${shut ? "▸" : "▾"}</button>
+            <span class="r-gtitle muted">${t("nav.done")} <span class="r-count">${done.length}</span></span>
+          </div>
+          ${!shut && done.map(row)}</div>`;
       })()}
     </nav>
     <div class="user">

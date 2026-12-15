@@ -682,6 +682,11 @@ func (d *chatDigester) call(ctx context.Context, up messages.Upstream, req messa
 }
 
 func (d *chatDigester) recordUsage(s *Session, m *chat.Model, resp *messages.Response) {
+	d.recordUsageAs(s, m, resp, KindChatDigest)
+}
+
+// recordUsageAs records one response of the digest model under a usage kind; the owner pays.
+func (d *chatDigester) recordUsageAs(s *Session, m *chat.Model, resp *messages.Response, kind string) {
 	u := resp.Usage
 	if u.InputTokens == 0 && u.OutputTokens == 0 && u.CacheReadInputTokens == 0 {
 		return
@@ -694,7 +699,7 @@ func (d *chatDigester) recordUsage(s *Session, m *chat.Model, resp *messages.Res
 	if model == "" {
 		model = m.Model
 	}
-	row := UsageRow{SessionID: s.ID, Kind: KindChatDigest, OwnerSub: s.OwnerSub, Model: model, MessageID: id,
+	row := UsageRow{SessionID: s.ID, Kind: kind, OwnerSub: s.OwnerSub, Model: model, MessageID: id,
 		Input: u.InputTokens, CacheRead: u.CacheReadInputTokens, CacheWrite: u.CacheCreationInputTokens, Output: u.OutputTokens}
 	if err := d.h.store.RecordUsage(row, d.h.rates(model, false)); err != nil {
 		d.h.log.Error("record usage", "session", s.ID, "err", err)

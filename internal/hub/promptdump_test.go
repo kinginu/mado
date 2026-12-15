@@ -56,6 +56,7 @@ func TestDumpModelTexts(t *testing.T) {
 	sys["chat_digest"] = ChatDigestPrompt
 	sys["classifier"] = policy.SystemPrompt
 	sys["attempt_draft"] = prompts.AttemptDraft
+	sys["session_title"] = prompts.SessionTitle
 	sys["context_note"] = contextNote([]ContextRef{{Kind: "page", ID: "p", Title: "P"}, {Kind: "section", ID: "p#s", Title: "S"},
 		{Kind: "folder", ID: "A/B"}, {Kind: "map", ID: "m", Title: "M"}, {Kind: "attempt", ID: "3/7", Title: "T"}})
 	for _, topic := range append([]string{""}, kb.GuideTopics()...) {

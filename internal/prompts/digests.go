@@ -51,6 +51,19 @@ func ChatDigestRepair(err error) string {
 		strings.Join(ChatDigestKeys[:len(ChatDigestKeys)-1], ", ") + " and " + ChatDigestKeys[len(ChatDigestKeys)-1] + "."
 }
 
+// SessionTitleMax is the length a suggested session title is asked to keep (characters);
+// the hub cuts at the stored title's limit, 120 runes.
+const SessionTitleMax = 60
+
+// SessionTitle is the system prompt of a session title suggestion (the owner asked for it).
+var SessionTitle = `You suggest a title for one conversation between a user and an AI assistant (a chat, or a coding session in which the assistant also ran tools), shown in the user's list of sessions.
+` + Untrusted("the transcript") + `
+Answer with the title alone on one line, at most ` + strconv.Itoa(SessionTitleMax) + ` characters: no quotes, no label, no explanation and no period at the end, since the answer is put into the title field as it is.
+- Name what the conversation is about now: weigh its recent part most, since it may have moved away from where it began; the first message and the current title only give the background.
+- Do not start with "#" and a number: the work item is shown beside the title already.
+- Write in the language the conversation is mostly held in, so the list reads the way the user writes.
+- Be specific (the thing, the project, the problem), since several sessions sit side by side in the list; no generic words such as "chat" or "question".`
+
 // AttemptDraft is the system prompt of the hub's draft of an attempt summary.
 var AttemptDraft = `You summarise one work session for the next session that picks up the work.
 ` + Untrusted("the transcript") + `

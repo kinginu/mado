@@ -58,6 +58,7 @@ export function ToolApprovalCard({ a, onDecided, link }) {
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [edit, setEdit] = useState(/** @type {any} */ (null)); // session_start: the owner's edit (DESIGN §39.4)
+  const [marked, setMarked] = useState(false); // the calling chat was marked done from this card (§41.7)
   const [, tick] = useState(0);
   useEffect(() => {
     if (!a || a.state !== "pending" || !a.expires_at) return;
@@ -79,6 +80,13 @@ export function ToolApprovalCard({ a, onDecided, link }) {
     } finally {
       setBusy(false);
     }
+  };
+  const markDone = async () => {
+    setBusy(true);
+    try {
+      await api("PATCH", `/api/sessions/${encodeURIComponent(a.session_id)}`, { done: true });
+      setMarked(true);
+    } catch (e) { toast(/** @type {any} */ (e).message); } finally { setBusy(false); }
   };
   const fields = (a.detail && a.detail.fields) || [];
   return html`<div id=${"approval-" + a.id} class=${cx("blk", "ta-card", "risk-" + a.risk, "ta-" + a.state)}>
@@ -128,6 +136,8 @@ export function ToolApprovalCard({ a, onDecided, link }) {
     ${(a.state === "done" || a.state === "failed") && a.outcome && html`<div class=${cx("ta-outcome", a.state === "failed" && "err-text")}>${a.outcome}</div>`}
     ${isStart(a) && a.state === "done" && /session_id: (\S+)/.test(a.outcome || "") && html`<a class="ta-session-chip"
       href=${"/s/" + /session_id: (\S+)/.exec(a.outcome)[1]}>${t("work.session_started")} →</a>`}
+    ${isStart(a) && a.state === "done" && a.session_id && (marked || a.session_done ? html`<div class="ta-marked muted small">✓ ${t("nav.done")}</div>`
+      : html`<button type="button" class="secondary small-btn ta-mark-done" disabled=${busy} onClick=${markDone}>${t("work.mark_chat_done")}</button>`)}
   </div>`;
 }
 

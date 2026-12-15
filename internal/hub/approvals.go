@@ -696,7 +696,11 @@ func (h *Hub) fillToolApprovals(bs []apiBlock) []apiBlock {
 	for i := range bs {
 		if bs[i].Kind == render.KindToolApproval && bs[i].ApprovalID != "" {
 			if a, err := h.store.ToolApproval(bs[i].ApprovalID); err == nil {
-				bs[i].Approval = approvalView(a)
+				v := approvalView(a)
+				if a.State == apDone && (a.Tool == toolname.SessionStart || proposeKind(a.Tool, a.Doc.Continuation) == proposeSession) {
+					v["session_done"] = h.store.SessionDone(a.SessionID) // the card's done button (§41.7)
+				}
+				bs[i].Approval = v
 			}
 		}
 	}

@@ -195,7 +195,7 @@ func (h *Hub) startWorkSession(ctx context.Context, owner string, q startReq) (s
 		return "", 0, err
 	}
 	ws := &WebSession{User: User{Sub: owner}}
-	title := fmt.Sprintf("#%d %s", q.Item, q.Approach)
+	title := q.Approach // the item shows beside the title (the view's item), not in it
 	if utf8.RuneCountInString(title) > 120 {
 		title = string([]rune(title)[:120])
 	}
