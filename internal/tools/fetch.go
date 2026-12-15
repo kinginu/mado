@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	readability "github.com/go-shiori/go-readability"
+	"github.com/kinginu/mado/internal/prompts"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 )
@@ -28,6 +29,8 @@ const (
 type Fetcher struct {
 	Guard    Guard
 	MaxChars int
+	// RefuseSearchPages refuses search engine result pages; set when web_search is offered.
+	RefuseSearchPages bool
 }
 
 // Fetch returns "Title: …\nURL: …\n\n<text>", truncated to MaxChars characters.
@@ -37,6 +40,9 @@ func (f *Fetcher) Fetch(ctx context.Context, raw string) (string, error) {
 		return "", Error("not an absolute URL")
 	}
 	u.Fragment = ""
+	if f.RefuseSearchPages && isSearchPage(u) {
+		return "", Error(prompts.FetchSearchPage)
+	}
 	if err := f.Guard.CheckURL(u); err != nil {
 		return "", Error(err.Error())
 	}
@@ -81,6 +87,9 @@ func (f *Fetcher) Fetch(ctx context.Context, raw string) (string, error) {
 	case strings.HasPrefix(mt, "text/") || mt == "application/json" || mt == "application/xml" ||
 		strings.HasSuffix(mt, "+json") || strings.HasSuffix(mt, "+xml"):
 		text = decodeText(data, ct)
+		if t, ok := trimGitHubSearch(final, text); ok {
+			text = t
+		}
 	default:
 		return "", Error("fetch_url reads web pages and text only; this URL is " + mt)
 	}

@@ -331,7 +331,8 @@ them, after offering to send unsent marks (or asking before discarding them offl
 `[chat.tools]` in `hub.toml` enables tools on the hub (see `deploy/hub.toml.example`):
 
 * `web_search(query)`: SearXNG (`kind = "searxng"`, `base_url`) or the Brave Search API
-  (`kind = "brave"`, `key_ref`); the top 8 hits with title, URL and snippet.
+  (`kind = "brave"`, `key_ref`); the top 8 hits with title, URL and snippet. A local
+  SearXNG: [docs/searxng.md](docs/searxng.md).
 * `fetch_url(url)`: on by default; 10 s, at most 2 MB, HTML turned into readable text
   (go-readability), truncated at `fetch_max_chars` (20000).
 * `generate_image(prompt, size?)`: the OpenAI Images API (`kind = "openai"`, `model`
@@ -352,6 +353,10 @@ reach the worker). In a code session only `fetch_url` asks first, like `WebFetch
 session gets `search`, `read` and its own planning tools; a digest job only `propose_task`. `fetch_url` and SearXNG refuse loopback, private, CGNAT (the
 tailnet), link-local and ULA addresses, checked on every connection and redirect, unless
 `allow_private = true` (`[chat.tools]` for fetch, `[chat.tools.search]` for SearXNG).
+While `web_search` is offered, `fetch_url` refuses search engine result pages and names
+`web_search` instead. `fetch_url` trims GitHub API search answers (`api.github.com/search/`
+repositories, issues, code, users) to `total_count` and each item's name or title,
+description, stars, `html_url` and `updated_at`.
 
 ### Approvals and notifications
 

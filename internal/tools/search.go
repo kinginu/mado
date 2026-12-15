@@ -47,7 +47,8 @@ func (s *SearXNG) Search(ctx context.Context, q string) ([]SearchResult, error) 
 	}
 	var out []SearchResult
 	for _, r := range body.Results {
-		if r.URL == "" || len(out) >= MaxResults {
+		// An engine whose scraper broke can hand back a link without a host; the model cannot open it.
+		if pu, err := url.Parse(r.URL); err != nil || pu.Host == "" || len(out) >= MaxResults {
 			continue
 		}
 		out = append(out, SearchResult{Title: r.Title, URL: r.URL, Snippet: r.Content})
