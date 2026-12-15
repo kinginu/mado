@@ -87,6 +87,7 @@ export default {
   "work.new_name": "Title",
   "work.loading": "Loading…",
   "work.session_started": "Session started",
+  "work.mark_chat_done": "Mark this chat done",
   "work.edit_card": "Edit",
   "work.edit_card_title": "Change the brief, machine or directory, then approve",
   "work.approve_edited": "Approve edited",

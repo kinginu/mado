@@ -87,6 +87,7 @@ export default {
   "work.new_name": "題名",
   "work.loading": "読み込み中…",
   "work.session_started": "始めたセッション",
+  "work.mark_chat_done": "このチャットを done にする",
   "work.edit_card": "編集",
   "work.edit_card_title": "指示，機械，ディレクトリを直してから承認する",
   "work.approve_edited": "直して承認",

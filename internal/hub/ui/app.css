@@ -160,6 +160,17 @@ a.r-gtitle:hover { text-decoration: underline; }
 .r-plus { padding: 2px; }
 .r-plus .icon { width: 15px; height: 15px; }
 .r-group .recent { padding-left: 22px; }
+/* done sessions, one section at the bottom (DESIGN §41.7) */
+.r-done { margin-top: 10px; padding-top: 4px; border-top: 1px solid var(--border); }
+.r-done .r-count { font-weight: 400; }
+.r-done .recent .r-title { color: var(--muted); }
+/* the title row of Details (DESIGN §41.8) */
+.title-row { display: grid; grid-template-columns: 92px 1fr; gap: 4px 8px; align-items: center; margin-bottom: 6px; font-size: 14px; }
+.title-row .k { color: var(--muted); }
+.title-row .title-field { width: 100%; min-width: 0; font-size: 14px; padding: 3px 6px; }
+.title-row .title-buttons, .title-row .err-text { grid-column: 2; }
+.title-row .title-buttons:empty { display: none; }
+.title-row .small-btn { margin: 0 6px 0 0; }
 .r-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
 .dot.live { background: var(--ok); animation: pulse 1.6s ease-in-out infinite; }

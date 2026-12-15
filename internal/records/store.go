@@ -921,6 +921,27 @@ func (s *Store) Find(user string, q Query) ([]*Record, bool, error) {
 	return out, more, nil
 }
 
+// IntBySession maps the source session of each of the user's live records of a type to
+// one integer field of its data; the newest record of a session wins.
+func (s *Store) IntBySession(user, typ, field string) (map[string]int64, error) {
+	rows, err := s.DB.Query(`SELECT source_session_id, COALESCE(json_extract(data, '$.'||?), 0) FROM records
+		WHERE user_id=? AND type=? AND deleted_at=0 AND source_session_id != '' ORDER BY ts, id`, field, user, typ)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var sid string
+		var v float64
+		if err := rows.Scan(&sid, &v); err != nil {
+			return nil, err
+		}
+		out[sid] = int64(v)
+	}
+	return out, rows.Err()
+}
+
 // Day is the user's live records of a local date by time, with the nearest dates
 // before and after that have live records ("" when none). Records of span types that
 // began earlier and end after the date's midnight are included (their Date is earlier).

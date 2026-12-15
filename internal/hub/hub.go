@@ -192,6 +192,9 @@ func New(cfg *Config, store *Store, secrets *Secrets, opt Options) (*Hub, error)
 	if err := h.store.setupHomes(); err != nil { // DESIGN §41.2
 		return nil, err
 	}
+	if err := h.store.setupDone(); err != nil { // DESIGN §41.7
+		return nil, err
+	}
 	if err := h.store.setupMounts(); err != nil { // DESIGN §41.3
 		return nil, err
 	}

@@ -8851,3 +8851,53 @@ and mado lists it.
   the key `pages:REF`, so it is cached offline with the record tables; the page view renders
   a sortable table of links. A model's reader view gets a compact table (at most 30 rows and
   the count, `page:ID` per row): `never` pages are absent, `ask` pages show their title only.
+
+### 41.7 Done sessions (2026-12-15)
+
+The owner marks a session done when nothing more is expected of it; the recents keep only
+what is still open.
+
+* **The mark** is `session_opts.done_at` (Unix ms, 0 = not done), for every kind of session
+  and independent of its state. Only the owner sets it: `PATCH /api/sessions/{id}
+  {"done": true|false}`, the switch in Details ("Mark done" / "Reopen") or the button on a
+  session start card (below). Nothing marks a session by time or by itself.
+* **A message clears it.** A send the owner makes through `POST …/send` (hub chat, Claude
+  Code chat, code session) clears the mark after the message went out; the owner's Resume
+  starts the continuation without it, a scheduled resume (§26.2) carries it over. Worker
+  events, approval notes and the model's own turns leave it alone. A change goes to the
+  session's open pages as an SSE `session` event `{id, done}`.
+* **The sidebar** shows done sessions in one section at the bottom, labelled `done` with
+  the count, out of their folder groups; it is closed by default, remembered like the
+  groups (`mado.side.collapsed`), and open while the current session is in it or a search
+  is typed.
+* **The approval card.** An approved session start (session_start, or propose kind
+  session) that ran shows "Mark this chat done" on its card in the calling chat; the button
+  only sets the mark on that chat. It runs no turn and the outcome note is unchanged.
+* **The work item.** A session started from a work item is titled by its approach alone
+  (sessions titled `#N approach` before keep their titles). The list and single session
+  views carry `item`, the work item of the session's attempt, read for the whole list in
+  one query over the attempt records by source session. Details shows it as `#N`; in the
+  sidebar it is only in the row's tooltip.
+* Checked with the hub tests and in headless Firefox on a scratch hub with the local login
+  and a fake Messages API (English and Japanese, 1440 px); phones were not exercised.
+
+### 41.8 Session titles on request (2026-12-15)
+
+A session's subject drifts; the owner retitles it from Details, optionally with a suggestion.
+
+* **The title field** in Details (also for terminal sessions) saves through `PATCH
+  /api/sessions/{id} {"title"}` like the top bar's click-to-rename, which stays.
+* **Suggest title** calls `POST /api/sessions/{id}/title/suggest` and puts the answer
+  `{"title"}` into the field; nothing is saved until the owner presses Save. Nothing retitles
+  a session by itself.
+* **Input**: the session kind, the current title, the attempt's approach and outcome when
+  the session has one, the first user message (at most 1.5 KB) and the newest messages
+  (from the last 400 events) that fit, about 10 KB of transcript in all, built with the
+  digest's line format and secret redaction. Any kind of session qualifies, but an
+  unrecorded one is refused before anything is read.
+* **Model**: the `[records.digest]` model (prompt `prompts.SessionTitle`, `max_tokens`
+  2048 for a reasoning model's thinking). The answer's first line is kept without quotes,
+  label, `#N` prefix or final period, cut at 120 runes. Usage is recorded under the kind
+  `session_title`, paid by the owner like the digest. Without a digest model the endpoint
+  answers "not configured", and `GET /api/sessions/{id}` reports `can_suggest_title`
+  (false then, or for an unrecorded session) so the button is hidden.
