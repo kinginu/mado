@@ -955,7 +955,8 @@ already produced a block. Timeouts: 30 s to first byte, 10 min total. `anthropic
 * Code sessions get the same search: the worker's `mado` MCP server gains `web_search` and
   `fetch_url`; the MCP process asks the shim over the existing unix socket, the shim relays
   `{type:"tool_call", session_id, call_id, name, args}` over the WebSocket, the hub answers
-  `tool_result`. No key or search backend ever reaches the worker.
+  `tool_result`. No key or search backend ever reaches the worker. (Since 2026-12-15 a
+  code session gets `fetch_url` only, §35.1.)
 
 ### 17.8 Order
 
@@ -7496,12 +7497,15 @@ and when to prefer it over its neighbour, and grammar and examples are `guide` t
 
 | provider | kinds | tools | class | knowledge |
 |---|---|---|---|---|
-| web | chat, claude_chat, code | `web_search` (fast), `fetch_url` (normal; asks in a code session, like WebFetch), `generate_image` (slow; the runner only) | | no |
+| web | chat, claude_chat, code | `web_search` (fast; chats only), `fetch_url` (normal; asks in a code session, like WebFetch), `generate_image` (slow; the runner only) | | no |
 | concierge | concierge | `inspect` (machines, projects, dir, profiles in one), `propose` (its plan, §20.2) | slow | no |
 | hub | chat, claude_chat, code; concierge: `search` and `read` only | `search`, `read`, `record_write`, `record_query`, `page_write`, `map_write`, `propose`, `guide` | normal; `record_write`, `record_query`, `guide` fast | yes |
 | demo | chat, claude_chat | `demo_approval` when `[chat.tools.demo_approval] enabled` | normal | no |
 | vault | chat | `site_logins`, `site_login` (hidden without a browser, §32.6) | normal | no |
 | digest | job | the digest job's `propose_task` (§23.6) | fast | no |
+
+**`web_search` for chats only (2026-12-15).** A code session is Claude Code, whose own
+`WebSearch` serves it well, so the web provider gives it `fetch_url` only.
 
 | tool | for | instead of |
 |---|---|---|
@@ -7552,7 +7556,7 @@ and hands each to its kind's (record type, map, session start; Edit for a sessio
 * `start_session.tool_defs` (`[{name, description, input_schema, timeout_ms, ask}]`) is
   the session's list. A hub since M31 always sends the field (`[]` for none), so a worker
   tells "no tools" from an old hub; it also still sends the old `tools` names (only
-  `web_search`/`fetch_url` of a code session, `propose_task` of a job) for an old worker.
+  `fetch_url` of a code session, `propose_task` of a job) for an old worker.
 * The worker validates the list as untrusted input (names `[a-z][a-z0-9_]{0,63}` without
   `__` and not `approve`, JSON object schemas, at most 64 tools, 64 KiB each, 512 KiB in
   all, timeouts 1 s..15 min), passes it to the shim in the spawn (`Spawn.HubTools`), and

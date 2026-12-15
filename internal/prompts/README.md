@@ -145,7 +145,7 @@ session.
 | `UserDismissed` | Claude Code, a dismissed question | 40 |  |
 | `PolicyDenied` | Claude Code, the auto-mode deny rules | 71 |  |
 | `RolesDeny` | Claude Code main model, the roles guard hook | 300 |  |
-| `FetchSearchPage` | fetch_url of a search engine's result page while web_search is offered | 163 |  |
+| `FetchSearchPage` | fetch_url of a search engine's result page while a search backend is configured | 172 |  |
 | `DaemonLost` | Claude Code, a hub tool call cut off at the shim | 156 |  |
 | `HubLost` | Claude Code, a hub tool call cut off at the worker | 146 |  |
 | `DigestJobNoAsk` | Claude Code digest job, a permission prompt | 51 |  |

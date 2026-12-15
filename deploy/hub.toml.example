@@ -78,7 +78,7 @@ max_tool_rounds = 8                       # tool rounds per user message; at the
                                           # stopped. A tool set may raise it for the turns that offer it.
 
 # Tools (DESIGN §17.7, §17.12). Chat models get every enabled tool; code sessions get
-# web_search and fetch_url through the worker's mado MCP server. A tool whose backend is
+# fetch_url through the worker's mado MCP server (they search with Claude Code's own). A tool whose backend is
 # unset is not offered. Keys stay on the hub.
 [chat.tools]
 # fetch = true                            # fetch_url (default on; it needs no backend)

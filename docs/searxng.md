@@ -71,10 +71,10 @@ base_url = "http://127.0.0.1:8888"
 allow_private = true   # 127.0.0.1 is a loopback address, which mado refuses otherwise
 ```
 
-Restart the hub. `web_search` is offered to light chats, Claude Code chats and code
-sessions; nothing is needed on the workers, which relay the calls to the hub. While
-`web_search` is offered, `fetch_url` refuses search engine result pages (a Google or
-Bing search URL) and points the model to `web_search`.
+Restart the hub. `web_search` is offered to light chats and Claude Code chats (code
+sessions use Claude Code's own `WebSearch`); nothing is needed on the workers, which relay
+the calls to the hub. While a backend is configured, `fetch_url` refuses search engine
+result pages (a Google or Bing search URL) and points the model to the web search tool.
 
 ## An instance you already run
 

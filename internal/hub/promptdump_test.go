@@ -90,7 +90,7 @@ func sessionToolDefs() map[string][]messages.Tool {
 	}
 	return map[string][]messages.Tool{
 		"chat":      chatDefs,
-		"code":      append(slices.Clone(web), hubToolDefs...),
+		"code":      append([]messages.Tool{tools.Definition(toolname.FetchURL, nil)}, hubToolDefs...),
 		"concierge": append(conciergeTools{}.Defs(), hubRead...),
 	}
 }

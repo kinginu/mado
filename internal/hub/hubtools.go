@@ -83,8 +83,11 @@ func toolProviders() []toolProvider {
 				if h.tools == nil {
 					return nil
 				}
-				if c.Kind == tkChat {
+				switch c.Kind {
+				case tkChat:
 					return h.tools
+				case tkCode: // Claude Code's own WebSearch serves a code session
+					return filteredSet{h.tools, tools.CodeTools}
 				}
 				// generate_image stores a file and shows it inline: the runner's job only.
 				return filteredSet{h.tools, []string{toolname.WebSearch, toolname.FetchURL}}
@@ -308,7 +311,7 @@ func (h *Hub) startToolDefs(s *Session) (defs []proto.ToolDef, names []string) {
 	c := h.sessionToolCtx(s)
 	o := h.toolsFor(c)
 	defs = o.ToolDefs()
-	legacy := map[string][]string{tkCode: {toolname.WebSearch, toolname.FetchURL}, tkJob: {toolname.ProposeTask}}[c.Kind]
+	legacy := map[string][]string{tkCode: tools.CodeTools, tkJob: {toolname.ProposeTask}}[c.Kind]
 	for _, n := range legacy {
 		if o.has(n) {
 			names = append(names, n)
