@@ -6,6 +6,7 @@ import { html, useState, useEffect, useRef } from "../lib.js";
 import { api, get } from "../api.js";
 import { toast } from "../components/toast.js";
 import { ScopeFields } from "../components/scope.js";
+import { submitOnSendKey } from "../util.js";
 
 export function ChatForm({ app, home = "" }) {
   const [cc, setCC] = useState(/** @type {any} */ (app.me.claude_chat || {}));
@@ -105,7 +106,7 @@ export function ChatForm({ app, home = "" }) {
       </label>`}
     <${ScopeFields} scope=${scope} onChange=${setScope} records=${app.me.records} />
     <label>First message (optional)
-      <textarea rows="3" value=${first} onInput=${(e) => setFirst(e.currentTarget.value)}></textarea>
+      <textarea rows="3" value=${first} onInput=${(e) => setFirst(e.currentTarget.value)} onKeyDown=${submitOnSendKey} enterkeyhint="enter"></textarea>
     </label>
     <div><button type="submit" disabled=${busy || (claude ? !cc.available || subscriptionOff : !model)}>Start chat</button></div>
   </form>`;

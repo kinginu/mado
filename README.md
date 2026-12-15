@@ -221,10 +221,11 @@ web app:
   download a file, or upload new files into a folder below the working directory (an
   existing name is refused, 32 MiB per file). Workers must be updated together with the
   hub; an older worker answers that it is too old to show files.
-* **Composer**: Enter sends, Shift+Enter is a new line, Esc interrupts a running turn. In a
-  chat session: attach files with the clip button, by pasting or by dropping them on the
-  transcript (a file attached but never sent is deleted after 24 h); a Light chat also
-  switches the model for the next turn. In a code session the permission mode is shown,
+* **Composer**: Cmd+Enter (macOS) or Ctrl+Enter (Windows, Linux) sends, Enter is a new line,
+  on a phone the send button sends, Esc interrupts a running turn. In a chat session: attach
+  files with the clip button, by pasting or by dropping them on the transcript (a file
+  attached but never sent is deleted after 24 h); a Light chat also switches the model for
+  the next turn. In a code session the permission mode is shown,
   dropped or pasted files go to `.mado/inbox/` in the working directory with their path put
   in the message, and `/new <machine> <project> [profile] [mode]` starts another session.
   Chats and code sessions also accept `/new plan`, which opens a Plan session.

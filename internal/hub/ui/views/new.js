@@ -8,7 +8,7 @@ import { html, useState, useEffect } from "../lib.js";
 import { api, get } from "../api.js";
 import { toast } from "../components/toast.js";
 import { TopBar } from "./session.js";
-import { cx } from "../util.js";
+import { cx, submitOnSendKey } from "../util.js";
 import { ChatForm } from "./newchat.js";
 import { t } from "../i18n.js";
 
@@ -136,7 +136,7 @@ function PlanForm({ app }) {
       directories to create (mkdir, git init, clone, worktree) and the sessions to start, with their first prompt.
       Nothing is written before you approve the plan; the design discussion then happens in the new session.</p>
     <label>First message (optional)
-      <textarea rows="4" value=${first} onInput=${(e) => setFirst(e.currentTarget.value)}
+      <textarea rows="4" value=${first} onInput=${(e) => setFirst(e.currentTarget.value)} onKeyDown=${submitOnSendKey} enterkeyhint="enter"
         placeholder="e.g. A worktree of tt-metal on gpu1 to try a faster softmax"></textarea>
     </label>
     <div><button type="submit" disabled=${busy}>Start planning</button></div>

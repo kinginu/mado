@@ -119,3 +119,27 @@ export function setThemePref(/** @type {string} */ p) {
   const apply = /** @type {any} */ (window).madoApplyTheme;
   if (apply) apply();
 }
+
+/** True for the key that sends a message: Cmd/Ctrl+Enter. Plain and Shift+Enter stay a newline; an IME-confirming Enter never sends. */
+export function isSendKey(/** @type {{key:string, ctrlKey?:boolean, metaKey?:boolean, shiftKey?:boolean, isComposing?:boolean, keyCode?:number}} */ e) {
+  return e.key === "Enter" && !!(e.ctrlKey || e.metaKey) && !e.shiftKey && !e.isComposing && e.keyCode !== 229;
+}
+
+/** True on Apple platforms, where the send key is shown as ⌘↵. */
+export function isApple() {
+  const n = /** @type {any} */ (typeof navigator !== "undefined" ? navigator : {});
+  return /mac|iphone|ipad|ipod/i.test((n.userAgentData && n.userAgentData.platform) || n.platform || "");
+}
+
+/** The send key as shown to the user: "⌘↵" on Apple platforms, "Ctrl+Enter" elsewhere. */
+export function sendKeyLabel() {
+  return isApple() ? "⌘↵" : "Ctrl+Enter";
+}
+
+/** keydown handler for a form's message textarea: the send key clicks the form's submit button. */
+export function submitOnSendKey(/** @type {KeyboardEvent} */ e) {
+  if (!isSendKey(e)) return;
+  e.preventDefault();
+  const b = /** @type {HTMLButtonElement|null} */ ((/** @type {any} */ (e.currentTarget)).form?.querySelector("button[type=submit]"));
+  if (b) b.click();
+}

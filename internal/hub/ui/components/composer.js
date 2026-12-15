@@ -1,5 +1,5 @@
-// The composer (DESIGN §17.5): Enter sends, Shift+Enter is a newline, Esc
-// interrupts. Chat sessions take files (attach button, paste, drop: POST /api/files,
+// The composer (DESIGN §17.5): Cmd/Ctrl+Enter sends (isSendKey in util.js), Enter is a
+// newline, Esc interrupts. Chat sessions take files (attach button, paste, drop: POST /api/files,
 // then file_ids in the send) and have a model picker; code sessions show their
 // permission mode, accept `/new <machine> <project> [profile] [mode]` and put dropped
 // or pasted files into .mado/inbox/ of the working directory, naming them in the text.
@@ -7,7 +7,7 @@ import { html, useState, useRef, useEffect } from "../lib.js";
 import { api } from "../api.js";
 import { toast } from "./toast.js";
 import { IconClip, IconSend, IconStop } from "./icons.js";
-import { cx, fmtBytes, permissionLabel } from "../util.js";
+import { cx, fmtBytes, permissionLabel, isSendKey, sendKeyLabel } from "../util.js";
 import { uploadFile, refusal } from "./files.js";
 import { t } from "../i18n.js";
 
@@ -93,7 +93,7 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
   };
 
   const onKeyDown = (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+    if (isSendKey(e)) {
       e.preventDefault();
       send();
     } else if (e.key === "Escape" && running) {
@@ -116,7 +116,7 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
     ${files.length > 0 && html`<div class="chips">${files.map((f) => html`<span key=${f.local} class=${cx("chip", !f.id && "loading")}>
       <span class="c-name">${f.name}</span><span class="muted"> ${f.id ? fmtBytes(f.size) : inbox ? t("files.to_inbox") : "uploading…"}</span>
       <button type="button" class="link" aria-label=${"remove " + f.name} onClick=${() => removeFile(f)}>×</button></span>`)}</div>`}
-    <textarea ref=${ta} rows=${rows} value=${text} placeholder=${placeholder} aria-label="Message"
+    <textarea ref=${ta} rows=${rows} value=${text} placeholder=${placeholder} aria-label="Message" enterkeyhint="enter"
       onInput=${(e) => setText(e.currentTarget.value)} onKeyDown=${onKeyDown} onPaste=${onPaste}></textarea>
     <div class="c-bar">
       ${takesFiles && html`<button type="button" class="icon-btn" aria-label="Attach files" title="Attach files"
@@ -132,7 +132,7 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
         : html`<span class="picker static" title="Permission mode (change it in the details panel)">${permissionLabel(s)}</span>`}
       <span class="spacer"></span>
       ${running && html`<button type="button" class="icon-btn stop" aria-label="Interrupt (Esc)" title="Interrupt (Esc)" onClick=${onInterrupt}><${IconStop} /></button>`}
-      <button type="submit" class="send" aria-label="Send" title="Send (Enter)" disabled=${!canSend}><${IconSend} /></button>
+      <button type="submit" class="send" aria-label="Send" title=${`Send (${sendKeyLabel()})`} disabled=${!canSend}><${IconSend} /></button>
     </div>
   </form>`;
 }

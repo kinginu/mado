@@ -890,8 +890,9 @@ already produced a block. Timeouts: 30 s to first byte, 10 min total. `anthropic
 * **Layout** (the Claude web app look, see the screenshot in the thread): left sidebar
   with search box, "New" (chat / code), "Recents" (both kinds, newest first, kind icon and
   live state dot), admin links, user menu with logout; centre column transcript + composer
-  (attach button, model picker for chat, permission mode for code, Enter sends / Shift+Enter
-  newline); right panel, collapsible: for code sessions machine, cwd, profile, Models panel,
+  (attach button, model picker for chat, permission mode for code, Cmd+Enter on macOS or
+  Ctrl+Enter elsewhere sends, Enter is a newline on every device, a phone sends with the
+  button); right panel, collapsible: for code sessions machine, cwd, profile, Models panel,
   pending approvals; for chat sessions model, tokens in/out this session, cost this session
   and this month, attachments list. ≤ 900 px: sidebar becomes a drawer, the right panel a
   sheet behind an "i" button; 16 px gutters, no horizontal scroll.
@@ -1051,9 +1052,9 @@ and choices:
   server-rendered history page keeps the old DOM implementation in `static/log.js`, so
   the grouping rules live in two places until history moves into the SPA (M7).
 * **Composer**: sending reads the textarea itself, because keys can arrive before Preact
-  re-renders (found with Marionette: "text⏎" sent nothing). Enter during IME composition
-  does not send. Files upload on attach (the session exists already), `×` deletes an
-  unsent upload.
+  re-renders (found with Marionette: "text⏎" sent nothing). The send key is one
+  function (`isSendKey` in `util.js`); an Enter that confirms an IME composition never
+  sends. Files upload on attach (the session exists already), `×` deletes an unsent upload.
 * **Recents** refresh on every `state` event of the open session and every 15 s; there is
   no hub-wide stream.
 * **Admin pages** get a small header nav (Audit; Profiles, History, Enroll for admins),
