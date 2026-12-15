@@ -15,6 +15,7 @@ export default {
   ...nav,
   "app.offline_boot": "Cannot reach the hub (offline, or the VPN is off)",
   "app.retry": "Retry",
+  "api.timeout": "No answer from the hub in 60 s; the text was kept, try again",
   "nav.home": "Home",
   "nav.main": "Navigation",
   "nav.new_chat": "New chat",

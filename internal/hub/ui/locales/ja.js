@@ -13,6 +13,7 @@ export default {
   ...files,
   ...nav,
   "app.offline_boot": "ハブに接続できない（オフラインか，VPN が切れている）",
+  "api.timeout": "60 秒たってもハブから返事がありません。本文は残してあります。もう一度送ってください",
   "app.retry": "もう一度",
   "nav.home": "ホーム",
   "nav.main": "ナビゲーション",

@@ -178,6 +178,7 @@ func runHub(ctx context.Context, args []string) error {
 	}
 	defer store.Close()
 	log := logger()
+	dumpGoroutinesOnSignal(log)
 	h, err := hub.New(cfg, store, secrets, hub.Options{LocalLogin: *local, Log: log})
 	if err != nil {
 		return err

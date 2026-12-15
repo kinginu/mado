@@ -12,6 +12,9 @@ import { uploadFile, refusal } from "./files.js";
 import { t } from "../i18n.js";
 
 let nextLocal = 1;
+// A send the hub never answers (a dropped connection, a stuck hub) ends with an error
+// and the text kept, instead of a composer that stays disabled.
+const sendTimeoutMs = 60000;
 
 /**
  * @param {{s:any, chatModels:any[], running:boolean, onSent:(r:any)=>void, onInterrupt:()=>void,
@@ -79,7 +82,7 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
     try {
       const body = { text: value };
       if (takesFiles) body.file_ids = fs.map((f) => f.id);
-      const r = await api("POST", `/api/sessions/${s.id}/send`, body);
+      const r = await api("POST", `/api/sessions/${s.id}/send`, body, { timeoutMs: sendTimeoutMs });
       setText("");
       setFiles([]);
       onSent(r || {});

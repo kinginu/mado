@@ -35,11 +35,31 @@ const fallback = {
  * @param {string} method
  * @param {string} path
  * @param {any} [body] JSON value, or FormData for uploads
+ * @param {{timeoutMs?: number}} [opts] timeoutMs: give up after this long, so a request the
+ *   network silently dropped ends in an error instead of a page that looks hung
  * @returns {Promise<any>}
  */
-export async function api(method, path, body) {
+export async function api(method, path, body, opts) {
   /** @type {RequestInit} */
   const opt = { method, headers: {}, credentials: "same-origin" };
+  const ctl = opts && opts.timeoutMs ? new AbortController() : null;
+  const timer = ctl ? setTimeout(() => ctl.abort(), opts.timeoutMs) : 0;
+  try {
+    return await request(opt, path, body, method, ctl);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * @param {RequestInit} opt
+ * @param {string} path
+ * @param {any} body
+ * @param {string} method
+ * @param {AbortController|null} ctl
+ */
+async function request(opt, path, body, method, ctl) {
+  if (ctl) opt.signal = ctl.signal;
   const headers = /** @type {Record<string,string>} */ (opt.headers);
   if (body instanceof FormData) {
     opt.body = body;
@@ -52,13 +72,20 @@ export async function api(method, path, body) {
   try {
     r = await fetch(path, opt);
   } catch (e) {
+    if (ctl && ctl.signal.aborted) throw new APIError(0, t("api.timeout"));
     throw new APIError(0, "the hub is unreachable");
   }
   if (r.status === 401) {
     location.href = "/login";
     throw new APIError(401, "not logged in");
   }
-  const text = await r.text();
+  let text;
+  try {
+    text = await r.text();
+  } catch (e) {
+    if (ctl && ctl.signal.aborted) throw new APIError(0, t("api.timeout"));
+    throw new APIError(0, "the hub is unreachable");
+  }
   let data = null;
   if (text) {
     try { data = JSON.parse(text); } catch (e) { data = null; }

@@ -258,7 +258,7 @@ func (h *Hub) Handler() http.Handler {
 	h.appRoutes(mux)
 	mux.HandleFunc("GET /s/{id}/events", h.requireUser(h.handleSSE))
 	h.apiRoutes(mux)
-	return securityHeaders(mux)
+	return logRequests(securityHeaders(mux), h.log)
 }
 
 func securityHeaders(next http.Handler) http.Handler {
