@@ -20,8 +20,9 @@ import (
 	"github.com/kinginu/mado/internal/toolname"
 )
 
-// CodeTools are the tools code sessions may call through the MCP relay.
-var CodeTools = []string{toolname.WebSearch, toolname.FetchURL}
+// CodeTools are the tools code sessions may call through the MCP relay; web_search is
+// left out because Claude Code brings its own WebSearch.
+var CodeTools = []string{toolname.FetchURL}
 
 // Config is [chat.tools].
 type Config struct {

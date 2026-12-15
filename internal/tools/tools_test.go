@@ -277,7 +277,7 @@ func TestConfigAndRegistry(t *testing.T) {
 	}
 	r = New(c, keys)
 	if got := strings.Join(r.Names(), ","); got != "web_search,generate_image" || c.Image.Model != "gpt-image-1" ||
-		c.Image.BaseURL != "https://api.openai.com" || strings.Join(r.CodeNames(), ",") != toolname.WebSearch {
+		c.Image.BaseURL != "https://api.openai.com" || len(r.CodeNames()) != 0 {
 		t.Fatalf("names %s %+v", got, c)
 	}
 	defs := r.Defs()

@@ -177,7 +177,7 @@ func TestRegistryPerKindProfileAndScope(t *testing.T) {
 		t.Errorf("claude chat: %s", got)
 	}
 	code := h.toolsFor(toolCtx{S: sess(KindCode, false), Kind: tkCode, ProfileKind: proto.KindRouter})
-	if got := names(code.ToolDefs()); got != sortedTools(web, hubToolNames) {
+	if got := names(code.ToolDefs()); got != sortedTools([]string{toolname.FetchURL}, hubToolNames) {
 		t.Errorf("code: %s", got)
 	}
 	for _, d := range code.ToolDefs() {
@@ -235,6 +235,25 @@ func TestRegistryPerKindProfileAndScope(t *testing.T) {
 	}
 }
 
+// With a search backend, web_search goes to both chat kinds; a code session keeps
+// fetch_url only, as Claude Code has its own WebSearch.
+func TestWebSearchIsChatOnly(t *testing.T) {
+	h := newM31(t, allCaps).h
+	if h.tools == nil || h.tools.Search == nil {
+		t.Fatal("no search backend configured")
+	}
+	for _, c := range []struct {
+		kind, tk string
+		search   bool
+	}{{KindChat, tkChat, true}, {KindClaudeChat, tkClaudeChat, true}, {KindCode, tkCode, false}} {
+		s := &Session{ID: proto.NewID(), OwnerSub: "local", Kind: c.kind, ProfileName: "subscription", MachineID: "m"}
+		o := h.toolsFor(toolCtx{S: s, Kind: c.tk, ProfileKind: proto.KindSubscription, Scope: Scope{Mode: ScopeNormal}})
+		if o.has(toolname.WebSearch) != c.search || !o.has(toolname.FetchURL) {
+			t.Errorf("%s: %s", c.tk, names(o.ToolDefs()))
+		}
+	}
+}
+
 // slowSet blocks until its call's deadline and reports how long it had.
 type slowSet struct{ got chan time.Duration }
 
@@ -272,8 +291,8 @@ func TestOldWorkerGetsNamesAndNoChats(t *testing.T) {
 	var created struct{ ID string }
 	x.do(t, "POST", "/api/sessions", map[string]any{"kind": "code", "machine": x.mID, "cwd": "/proj/a", "profile": "subscription"}, &created)
 	st := x.fw.next(proto.TStartSession).(*proto.StartSession)
-	if strings.Join(st.Tools, ",") != toolname.WebSearch+","+toolname.FetchURL ||
-		names(st.ToolDefs) != sortedTools([]string{toolname.FetchURL, toolname.WebSearch}, hubToolNames) {
+	if strings.Join(st.Tools, ",") != toolname.FetchURL ||
+		names(st.ToolDefs) != sortedTools([]string{toolname.FetchURL}, hubToolNames) {
 		t.Fatalf("start %v %s", st.Tools, names(st.ToolDefs))
 	}
 	var out map[string]any

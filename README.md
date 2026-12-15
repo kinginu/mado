@@ -346,15 +346,15 @@ concierge's). At the limit the turn ends with a notice, and the model gets one m
 without tools to say what is done and what is left.
 Claude Code chats and code sessions get the hub tools (`search`, `read`, `record_write`,
 `record_query`, `page_write`, `map_write`, `propose`, `guide`; see
-[Knowledge tools for models](#knowledge-tools-for-models)) plus `web_search` and
-`fetch_url`, as `mcp__mado__<name>`, but no `generate_image` and no credential tools: the
-worker's MCP server relays each call to the hub, which runs it (keys and backends never
+[Knowledge tools for models](#knowledge-tools-for-models)) plus `fetch_url`, and Claude
+Code chats `web_search` too (code sessions use Claude Code's own `WebSearch`), as
+`mcp__mado__<name>`, but no `generate_image` and no credential tools: the worker's MCP server relays each call to the hub, which runs it (keys and backends never
 reach the worker). In a code session only `fetch_url` asks first, like `WebFetch`. A Plan
 session gets `search`, `read` and its own planning tools; a digest job only `propose_task`. `fetch_url` and SearXNG refuse loopback, private, CGNAT (the
 tailnet), link-local and ULA addresses, checked on every connection and redirect, unless
 `allow_private = true` (`[chat.tools]` for fetch, `[chat.tools.search]` for SearXNG).
-While `web_search` is offered, `fetch_url` refuses search engine result pages and names
-`web_search` instead. `fetch_url` trims GitHub API search answers (`api.github.com/search/`
+While a search backend is configured, `fetch_url` refuses search engine result pages and
+points the model to the web search tool instead. `fetch_url` trims GitHub API search answers (`api.github.com/search/`
 repositories, issues, code, users) to `total_count` and each item's name or title,
 description, stars, `html_url` and `updated_at`.
 

@@ -60,7 +60,7 @@ size = "1536x1024"
 	}
 	defer h.Close()
 	if got := strings.Join(h.tools.Names(), ","); got != toolname.WebSearch+","+toolname.FetchURL+","+toolname.GenerateImage ||
-		strings.Join(h.tools.CodeNames(), ",") != toolname.WebSearch+","+toolname.FetchURL {
+		strings.Join(h.tools.CodeNames(), ",") != toolname.FetchURL {
 		t.Fatalf("names %s", got)
 	}
 	for _, bad := range []string{"[chat.tools.search]\nkind = \"bing\"\n", "[chat.tools]\nfetch_max_chars = 1\n", "[chat.tools]\nsearch_kind = \"x\"\n"} {
@@ -181,13 +181,14 @@ func TestCodeSessionToolCall(t *testing.T) {
 	apiDo(t, x.c, x.th.srv.URL, csrf, "POST", "/api/sessions", map[string]any{"kind": "code", "machine": x.mID, "cwd": "/proj/a",
 		"profile": "subscription", "main_model": "opus"}, &created)
 	st := x.fw.next(proto.TStartSession).(*proto.StartSession)
-	if strings.Join(st.Tools, ",") != toolname.WebSearch+","+toolname.FetchURL {
+	if strings.Join(st.Tools, ",") != toolname.FetchURL {
 		t.Fatalf("start_session tools %v", st.Tools)
 	}
 	x.fw.send(&proto.Ack{Ref: st.ID, OK: true})
+	// web_search is chat only: Claude Code has its own WebSearch.
 	x.fw.send(&proto.ToolCall{SessionID: created.ID, CallID: "c1", Name: toolname.WebSearch, Args: json.RawMessage(`{"query":"otters"}`)})
 	r := x.fw.next(proto.TToolResult).(*proto.ToolResult)
-	if r.CallID != "c1" || r.IsError || !strings.Contains(r.Content, "1. Sea otter\n   https://en.wikipedia.org/wiki/Sea_otter") {
+	if r.CallID != "c1" || !r.IsError || !strings.Contains(r.Content, "not offered to this session") {
 		t.Fatalf("result %+v", r)
 	}
 	// The SSRF guard holds for code sessions too; generate_image is chat only.
@@ -202,6 +203,6 @@ func TestCodeSessionToolCall(t *testing.T) {
 		t.Fatalf("image from code %+v", r)
 	}
 	// A call for a session of another machine gets no answer.
-	x.fw.send(&proto.ToolCall{SessionID: proto.NewID(), CallID: "c4", Name: toolname.WebSearch, Args: json.RawMessage(`{"query":"x"}`)})
+	x.fw.send(&proto.ToolCall{SessionID: proto.NewID(), CallID: "c4", Name: toolname.FetchURL, Args: json.RawMessage(`{"url":"https://example.com/"}`)})
 	x.fw.quiet(300 * time.Millisecond)
 }
