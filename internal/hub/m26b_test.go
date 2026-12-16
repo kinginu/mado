@@ -105,7 +105,7 @@ func TestRecordPhotoUploadKept(t *testing.T) {
 func TestRecordsPagesAndWebApp(t *testing.T) {
 	x := newM2(t)
 	anon := browser()
-	for _, p := range []string{"/day", "/day/2026-11-22", "/records", "/records/weight"} {
+	for _, p := range []string{"/day", "/day/2026-11-22", "/records", "/records/weight", "/records/id/1"} {
 		resp, err := x.c.Get(x.th.srv.URL + p)
 		if err != nil {
 			t.Fatal(err)

@@ -1,6 +1,6 @@
 // /records: the record types with counts, pending proposals, own types edited as
-// JSON. /records/{type}: a chart over a range and a searchable, paged table
-// (DESIGN §29.9).
+// JSON. /records/{type}: a chart over a range and a searchable, paged table;
+// /records/id/{id}: one record (DESIGN §29.9).
 import { html, useState, useEffect, useCallback } from "../lib.js";
 import { get, api } from "../api.js";
 import { toast } from "../components/toast.js";
@@ -171,6 +171,39 @@ export function TypeView({ app, name }) {
           <button type="button" class="secondary" disabled=${!page.more} onClick=${() => { setOpen(0); setOffset(offset + PAGE); }}>Older ›</button>
         </div>`}
     ${all.length > 1 && html`<p class="muted small">Other types: ${all.filter((x) => x.name !== name).map((x, i) => html`${i ? ", " : ""}<a href=${"/records/" + x.name}>${x.title}</a>`)}</p>`}
+  <//>`;
+}
+
+/** /records/id/{id}: one record in the editor, the target of a page's record:N link. */
+export function RecordView({ app, id }) {
+  const tz = app.me.timezone || "";
+  const [st, setSt] = useState(/** @type {any} */ (null)); // {v, t} or {missing: true}
+  const [form, setForm] = useState(0); // bumps on Cancel: the form starts again from the record
+  useEffect(() => {
+    setSt(null);
+    if (!/^[1-9][0-9]{0,17}$/.test(id)) { setSt({ missing: true }); return; }
+    Promise.all([get(`/api/records/${id}`), loadTypes()]).then(([v, r]) => {
+      setSt(v.deleted_at ? { missing: true } : { v, t: (r.types || []).find((/** @type {any} */ x) => x.name === v.type) || null });
+    }, (e) => { if (e.status === 404) setSt({ missing: true }); else toast(e.message); });
+  }, [id]);
+
+  if (!st) return html`<${Page} app=${app} title="Records"><div class="muted">Loading…</div><//>`;
+  if (st.missing) return html`<${Page} app=${app} title="Records"><p class="notice bad">There is no record #${id}.</p>
+    <a href="/records">All types</a><//>`;
+  const { v, t } = st;
+  const title = t ? t.title : v.type;
+  const changed = (/** @type {any} */ nv) => {
+    if (nv.deleted_at) { invalidateTypes(); app.navigate("/records/" + encodeURIComponent(v.type)); }
+    else setSt({ v: nv, t });
+  };
+  return html`<${Page} app=${app} title=${title} wide>
+    <div class="type-head">
+      <h2 class="page-h"><span class="rec-icon">${(t && t.icon) || "•"}</span> ${title} <span class="muted small">#${v.id}</span></h2>
+      <span class="spacer"></span>
+      <a class="button secondary" href=${"/records/" + encodeURIComponent(v.type)}>All ${title} records</a>
+    </div>
+    <p class="muted small"><a href=${"/day/" + v.date}>${fmtDay(v.date, false)}</a> ${recClock(v.time)}</p>
+    <div class="card"><${RecordEditor} key=${form} t=${t} v=${v} tz=${tz} onChange=${changed} onClose=${() => setForm(form + 1)} /></div>
   <//>`;
 }
 

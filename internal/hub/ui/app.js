@@ -16,7 +16,7 @@ import { EnrollView } from "./views/enroll.js";
 import { MachinesView } from "./views/machines.js";
 import { InboxView } from "./views/inbox.js";
 import { DayView } from "./views/day.js";
-import { TypeView, TypesIndexView } from "./views/records.js";
+import { TypeView, TypesIndexView, RecordView } from "./views/records.js";
 import { LocationView } from "./views/location.js";
 import { ApprovalsView } from "./views/approvals.js";
 import { KBHomeView } from "./views/kb_home.js";
@@ -48,7 +48,7 @@ initLocale();
 const spaPaths = new Set(["/", "/new", "/usage", "/settings", "/admin/users", "/profiles", "/history", "/audit", "/admin/enroll", "/admin/machines", "/inbox", "/approvals"]);
 function spaRoute(/** @type {string} */ path) {
   return spaPaths.has(path) || /^\/(s|history)\/[^/]+$/.test(path) ||
-    /^\/(day|records)(\/[^/]+)?$/.test(path) || // the records pages (DESIGN §29.9)
+    /^\/(day|records)(\/[^/]+)?$/.test(path) || /^\/records\/id\/[^/]+$/.test(path) || // the records pages (DESIGN §29.9)
     path === "/location" || // the location settings (DESIGN §30.12)
     path === "/sessions" || /^\/machines\/[^/]+$/.test(path) || // the session record (DESIGN §34.11)
     /^\/kb(\/(reading|links|access|offline)|\/(pages|maps|sessions)\/[^/]+)?$/.test(path); // the knowledge base (DESIGN §33.12)
@@ -220,6 +220,7 @@ function App() {
   const params = new URLSearchParams(loc.search);
   const day = /^\/day(?:\/([^/]+))?$/.exec(loc.path);
   const rec = /^\/records(?:\/([^/]+))?$/.exec(loc.path);
+  const recID = /^\/records\/id\/([^/]+)$/.exec(loc.path);
   const kb = /^\/kb(?:\/(pages|maps|sessions|reading|links|access|offline)(?:\/([^/]+))?)?$/.exec(loc.path);
   const isOff = offline.isOffline();
   let view;
@@ -236,6 +237,7 @@ function App() {
   else if (loc.path === "/admin/machines") view = html`<${MachinesView} app=${app} />`;
   else if (loc.path === "/inbox" && me.inbox) view = html`<${InboxView} app=${app} search=${loc.search} />`;
   else if (day && me.records) view = html`<${DayView} app=${app} date=${day[1] || ""} />`;
+  else if (recID && me.records) view = html`<${RecordView} key=${recID[1]} app=${app} id=${decodeURIComponent(recID[1])} />`;
   else if (rec && me.records) view = rec[1] ? html`<${TypeView} key=${rec[1]} app=${app} name=${decodeURIComponent(rec[1])} />` : html`<${TypesIndexView} app=${app} />`;
   else if (loc.path === "/location" && me.records) view = html`<${LocationView} app=${app} />`;
   else if (kb && me.kb && kb[1] === "pages" && kb[2] && pageTypes && pageTypes[decodeURIComponent(kb[2])] === "project" && !isOff) {

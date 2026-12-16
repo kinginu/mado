@@ -3724,7 +3724,8 @@ and 1440 px, light and dark.
 
 * **Routes.** `/day` opens today in the user's zone (`/api/me` `timezone`, computed with
   `Intl`) and replaces itself with `/day/{YYYY-MM-DD}`. `/records` is the types index,
-  `/records/{type}` a type page. The sidebar gets "Today" next to New chat and Inbox, and
+  `/records/{type}` a type page, `/records/id/{id}` one record in its editor (the target of a
+  page's `record:N` link). The sidebar gets "Today" next to New chat and Inbox, and
   "Records" in the page links.
 * **Day page** (`views/day.js`): `GET /api/days/{date}`; each record is a row with the
   type's icon, the local time from the record's `time`, the type title and the summary,
@@ -6186,7 +6187,7 @@ with `page_autoread_test.js`; styles `kb/page.css`, `home.css`, `reading.css`,
 **Rendering safety.** The page source is parsed with `DOMParser` into an inert document
 and walked; only the vocabulary's elements and attributes are recreated as Preact nodes
 (`renderBody`), attribute values are checked again, links are rebuilt from their
-`item:`/`page:`/`#`/`attachment:` form, references become links only for https and the
+`item:`/`page:`/`#`/`attachment:`/`record:` form (header values too), references become links only for https and the
 known forms of their kind, and nothing of the source is ever assigned as markup. Section
 ids render as `kbs-<id>` so a section cannot collide with the app's own ids. Inline SVG
 ids (children of `defs`) render as `kbg<n>f<k>-<id>` (n per parsed article, k per figure),
@@ -6200,7 +6201,8 @@ spans from `page_code.js` (text only split, never parsed as markup). Figures sca
 column (`.pg-figbox` scrolls only if a medium is still wider); `.line`/`.line-accent` set a
 stroke width only where neither the element nor an ancestor has `stroke-width`, since a
 class rule would beat the attribute. `page_render_test.js` checks scoping, dropping and
-images in a browser (run() from `/ui/<version>/kb/`). The region
+images in a browser (run() from `/ui/<version>/kb/`), `page_body_test.js` the link forms
+and the header values. The region
 hue arrives as a class (`kb-hue` for the page tokens plus `colors.js` `hueClass`, the
 maps' `kbh-N`), never as an inline style, since the CSP forbids style attributes.
 

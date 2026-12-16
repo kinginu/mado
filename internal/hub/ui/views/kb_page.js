@@ -5,7 +5,7 @@ import { Page } from "./page.js";
 import { toast } from "../components/toast.js";
 import * as marks from "../kb/marks.js";
 import { getPage, getMap, getItem, pageProvenance, pageRecords, pageHead, sessionSummary, itemIndex, mapHref } from "../kb/pages_api.js";
-import { parseArticle, renderBody, outlineOf, headerOf, ownChars, textBlocks } from "../kb/page_render.js";
+import { parseArticle, renderBody, renderInline, outlineOf, headerOf, ownChars, textBlocks } from "../kb/page_render.js";
 import { Related } from "../kb/page_related.js";
 import { MiniMap } from "../kb/page_minimap.js";
 import { History, updatedSections, createdEvent, actor, itemEditEvents } from "../kb/page_history.js";
@@ -411,7 +411,7 @@ export function KBPageView({ app, id }) {
               <h1>${head.title}</h1>
               ${item && html`<div class="pg-u-row"><${ItemChip} d=${d} item=${item} /></div>`}
               <dl>
-                ${head.props.map((/** @type {string[]} */ [k, v]) => html`<div><dt>${k}</dt><dd>${v}</dd></div>`)}
+                ${head.props.map((/** @type {any[]} */ [k, v, dd]) => html`<div><dt>${k}</dt><dd>${dd ? renderInline(dd, ctx) : v}</dd></div>`)}
                 ${created && html`<div class="pg-derived"><dt>${t("kb.event.created")}</dt><dd>${fmtDay(created.at)}${t("kb.paren", { x: actor(created) })}</dd></div>`}
                 <div class="pg-derived pg-unread-count"><dt>${t("kb.unread")}</dt><dd>${unread.size ? html`${t("kb.sections", { n: unread.size })} <button type="button" class="pg-allread" onClick=${markAll}>${t("kb.page.mark_all_read")}</button>` : t("kb.none")}</dd></div>
               </dl>

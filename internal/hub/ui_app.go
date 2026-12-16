@@ -16,7 +16,7 @@ import (
 // manifest without cookies, and neither holds user data.
 
 func init() {
-	shellRoutes = append(shellRoutes, "GET /day", "GET /day/{date}", "GET /records", "GET /records/{type}",
+	shellRoutes = append(shellRoutes, "GET /day", "GET /day/{date}", "GET /records", "GET /records/{type}", "GET /records/id/{id}",
 		"GET /approvals") // the pending approvals (DESIGN §31.10)
 }
 

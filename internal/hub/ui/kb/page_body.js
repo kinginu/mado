@@ -64,6 +64,7 @@ export function contentContext(/** @type {{id: string, items: Map<string, any>, 
       }
       if ((m = /^page:([a-z0-9][a-z0-9-]*)(?:#([a-z][a-z0-9-]*))?$/.exec(href))) return html`<a href=${pageHref(m[1], m[2] || "")}>${kids}</a>`;
       if ((m = /^#([a-z][a-z0-9-]*)$/.exec(href))) return html`<a href=${href}>${kids}</a>`;
+      if ((m = /^record:([1-9][0-9]{0,17})$/.exec(href))) return html`<a href=${"/records/id/" + m[1]}>${kids}</a>`;
       if ((m = /^attachment:([^#\s]+)(#page=\d+)?$/.exec(href))) return html`<a href=${attachmentURL(o.id, m[1]) + (m[2] || "")} target="_blank" rel="noopener" class="pg-attach">${kids}</a>`;
       return html`<span class="pg-badlink">${kids}</span>`;
     },

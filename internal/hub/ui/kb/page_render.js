@@ -107,13 +107,14 @@ export function outlineOf(/** @type {Element} */ article) {
   return out;
 }
 
-/** Title and header properties ([[term, value]]). */
+/** Title and header properties ([[term, text, dd]]; render dd with renderInline). */
 export function headerOf(/** @type {Element} */ article) {
   const h1 = article.querySelector("header > h1");
   const props = [];
   for (const dt of article.querySelectorAll("header > dl > dt")) {
     const dd = dt.nextElementSibling;
-    props.push([(dt.textContent || "").trim(), dd && dd.localName === "dd" ? normText(dd.textContent || "").text.trim() : ""]);
+    const ok = dd && dd.localName === "dd";
+    props.push([(dt.textContent || "").trim(), ok ? normText(dd.textContent || "").text.trim() : "", ok ? dd : null]);
   }
   return { title: h1 ? normText(h1.textContent || "").text.trim() : "", props, type: article.getAttribute("data-type") || "", item: article.getAttribute("data-item") || "" };
 }
@@ -133,8 +134,9 @@ export function ownChars(/** @type {Element} */ sec) {
  *   the section), block(sectionID, n, tag) → {props, extra} for the n-th text block
  * @param {Element} article
  * @param {any} ctx
+ * @param {boolean} [inline] only the element's own content (see renderInline)
  */
-export function renderBody(article, ctx) {
+export function renderBody(article, ctx, inline = false) {
   /** @type {{sid: string, n: number}[]} */
   const stack = [];
   let figN = 0;
@@ -347,12 +349,18 @@ export function renderBody(article, ctx) {
     return h(tag, { ...attrs(e, ELEMENTS[tag]), ...bp.props }, bp.extra ? [...kids(e, pre), bp.extra] : kids(e, pre));
   }
 
+  if (inline) return kids(article, false);
   const out = [];
   for (const c of article.children) {
     const r = el(c, false);
     if (r != null) out.push(r);
   }
   return out;
+}
+
+/** The content of one element outside a section (a header value), links through ctx.link. */
+export function renderInline(/** @type {Element} */ e, /** @type {any} */ ctx) {
+  return renderBody(e, ctx, true);
 }
 
 /**
