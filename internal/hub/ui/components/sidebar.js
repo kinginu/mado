@@ -2,7 +2,8 @@
 // Approvals (count badge), search, recents grouped by home folder with kind icon and live state
 // dot, and a user menu with the settings and admin pages. Content lives in the tree, not here.
 // Digest sessions (DESIGN §23.5) are hidden unless the filter is on; done sessions (§41.7)
-// sit in one section at the bottom, closed unless opened.
+// sit in a closed "done" sub-section at the end of their group. A session another one started
+// sits under it when both are in the same list; the starter shows done/all of its children.
 import { html, useState } from "../lib.js";
 import { getCSRF } from "../api.js";
 import { IconChat, IconCode, IconDigest, IconInbox, IconPlan, IconPlus, IconSearch } from "./icons.js";
@@ -51,8 +52,38 @@ export function groupRecents(/** @type {any[]} */ list) {
   return [...gs.filter((g) => g.project), ...gs.filter((g) => !g.project), ...(other ? [other] : [])];
 }
 
-// The done section's key in the collapsed set; unlike a folder, present means open.
-const DONE_OPEN = ":done:open";
+/**
+ * Rows with each session that list holds the starter of (started_from) placed under it,
+ * oldest child first, recursively; depth is the nesting level, at most 2 for the indent.
+ */
+export function nestRows(/** @type {any[]} */ list) {
+  const ids = new Set(list.map((s) => s.id));
+  /** @type {Map<string, any[]>} */
+  const kids = new Map();
+  for (const s of list) {
+    if (s.started_from && ids.has(s.started_from) && s.started_from !== s.id) {
+      if (!kids.has(s.started_from)) kids.set(s.started_from, []);
+      kids.get(s.started_from).push(s);
+    }
+  }
+  for (const k of kids.values()) k.sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
+  /** @type {{s: any, depth: number}[]} */
+  const out = [];
+  const seen = new Set();
+  const put = (/** @type {any} */ s, /** @type {number} */ depth) => {
+    if (seen.has(s.id)) return;
+    seen.add(s.id);
+    out.push({ s, depth: Math.min(depth, 2) });
+    for (const c of kids.get(s.id) || []) put(c, depth + 1);
+  };
+  for (const s of list) if (!(s.started_from && ids.has(s.started_from))) put(s, 0);
+  for (const s of list) put(s, 0); // a cycle of starters: its rows stay at the top level
+  return out;
+}
+
+// A done sub-section's key in the collapsed set: ":done:" + group key, or ":done:" alone for
+// the flat list; unlike a group, present means open.
+const doneKey = (/** @type {string} */ g) => ":done:" + g;
 
 export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInProject = null, onNewInFolder = null }) {
   const [q, setQ] = useState("");
@@ -81,13 +112,32 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
     setDigests(v);
     try { localStorage.setItem("mado.digests", v ? "shown" : "hidden"); } catch (e) { /* private mode */ }
   };
-  const row = (/** @type {any} */ s) => html`<a key=${s.id} href=${"/s/" + s.id} class=${cx("recent", s.id === current && "active")}
-      title=${(s.origin === "external" ? `${s.title} (terminal, ${s.machine})` : s.title) + (s.item ? ` · #${s.item}` : "")}>
+  // started sessions per starter, over the whole list: [done, all]
+  /** @type {Map<string, number[]>} */
+  const kids = new Map();
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  for (const s of sessions) {
+    if (!s.started_from || !byId.has(s.started_from)) continue;
+    const c = kids.get(s.started_from) || [0, 0];
+    c[0] += s.done ? 1 : 0;
+    c[1]++;
+    kids.set(s.started_from, c);
+  }
+  const row = (/** @type {any} */ s, depth = 0) => {
+    const from = !depth && s.started_from && byId.get(s.started_from);
+    const tip = (s.origin === "external" ? `${s.title} (terminal, ${s.machine})` : s.title) + (s.item ? ` · #${s.item}` : "") +
+      (from ? ` · ${t("nav.started_from", { title: from.title || t("nav.untitled") })}` : "");
+    const k = kids.get(s.id);
+    return html`<a key=${s.id} href=${"/s/" + s.id} class=${cx("recent", s.id === current && "active", depth && "nest-" + depth)} title=${tip}>
       ${s.concierge ? html`<span class="kind-plan" title="concierge"><${IconPlan} /></span>` : s.kind === "digest" ? html`<span title="inbox digest"><${IconDigest} /></span>` : s.kind === "chat" || s.kind === "claude_chat" ? html`<${IconChat} />` : html`<${IconCode} />`}
       <span class="r-title">${s.title || t("nav.untitled")}</span>
       ${s.scope && s.scope.mode === "unrecorded" && html`<span class="r-unrec" title=${t("nav.off_record_title")}>${t("nav.off_record")}</span>`}
+      ${k && html`<span class=${cx("r-kids", k[0] === k[1] && "all")} title=${t("nav.started_count", { d: k[0], n: k[1] })}>${k[0]}/${k[1]}</span>`}
       ${s.origin === "external" ? html`<${OriginMark} s=${s} /><span class="r-machine muted">${s.machine}</span>` : html`<${StateDot} s=${s} />`}
     </a>`;
+  };
+  // nested by starter; a search shows its matches flat so none is hidden
+  const rows = (/** @type {any[]} */ list) => needle ? list.map((s) => row(s)) : nestRows(list).map((r) => row(r.s, r.depth));
   const kbOwn = path === "/kb/reading" || path === "/kb/access"; // not Pages'
   const link = (href, label, title = "", extra = "") => html`<a class=${cx("nav", extra, (path === href || (path.startsWith(href + "/") && !(href === "/kb" && kbOwn))) && "active")}
     href=${href} title=${title || undefined}>${label}</a>`;
@@ -117,9 +167,20 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
     <nav class="recents">
       ${shown.length === 0 && html`<div class="muted empty">${needle ? t("nav.no_match") : t("nav.no_sessions")}</div>`}
       ${(() => {
-        const live = shown.filter((s) => !s.done);
-        const groups = groupRecents(live);
-        if (!groups) return live.map(row);
+        const doneSection = (/** @type {string} */ key, /** @type {any[]} */ done, /** @type {string} */ cls) => {
+          if (!done.length) return null;
+          const shut = !collapsed.has(key) && !needle && !done.some((s) => s.id === current);
+          return html`<div key=${key} class=${cx("r-done", cls)}>
+            <div class="r-dhead">
+              <button type="button" class="r-caret" aria-expanded=${shut ? "false" : "true"} title=${shut ? t("nav.expand") : t("nav.collapse")}
+                onClick=${() => toggleGroup(key)}>${shut ? "▸" : "▾"}</button>
+              <span class="r-dtitle muted">${t("nav.done")} <span class="r-count">${done.length}</span></span>
+            </div>
+            ${!shut && rows(done)}</div>`;
+        };
+        // groups are ordered over all sessions, done ones included, as before the mark
+        const groups = groupRecents(shown);
+        if (!groups) return html`${rows(shown.filter((s) => !s.done))}${doneSection(doneKey(""), shown.filter((s) => s.done), "r-done-flat")}`;
         return groups.map((g) => {
           const shut = collapsed.has(g.id || "-") && !g.sessions.some((s) => s.id === current);
           const href = g.project ? "/kb/pages/" + encodeURIComponent(g.project) : "/kb?folder=" + encodeURIComponent(g.id) + "&view=sessions";
@@ -134,20 +195,9 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
               ${g.id && plus && html`<button type="button" class="icon-btn r-plus" title=${t("nav.new_in_project", { name: g.title })}
                 aria-label=${t("nav.new_in_project", { name: g.title })} onClick=${plus}><${IconPlus} /></button>`}
             </div>
-            ${!shut && g.sessions.map(row)}</div>`;
+            ${!shut && rows(g.sessions.filter((s) => !s.done))}
+            ${!shut && doneSection(doneKey(g.id || "-"), g.sessions.filter((s) => s.done), "")}</div>`;
         });
-      })()}
-      ${(() => {
-        const done = shown.filter((s) => s.done);
-        if (!done.length) return null;
-        const shut = !collapsed.has(DONE_OPEN) && !needle && !done.some((s) => s.id === current);
-        return html`<div key="g:done" class="r-group r-done">
-          <div class="r-ghead">
-            <button type="button" class="r-caret" aria-expanded=${shut ? "false" : "true"} title=${shut ? t("nav.expand") : t("nav.collapse")}
-              onClick=${() => toggleGroup(DONE_OPEN)}>${shut ? "▸" : "▾"}</button>
-            <span class="r-gtitle muted">${t("nav.done")} <span class="r-count">${done.length}</span></span>
-          </div>
-          ${!shut && done.map(row)}</div>`;
       })()}
     </nav>
     <div class="user">
