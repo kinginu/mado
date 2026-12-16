@@ -160,10 +160,23 @@ a.r-gtitle:hover { text-decoration: underline; }
 .r-plus { padding: 2px; }
 .r-plus .icon { width: 15px; height: 15px; }
 .r-group .recent { padding-left: 22px; }
-/* done sessions, one section at the bottom (DESIGN §41.7) */
-.r-done { margin-top: 10px; padding-top: 4px; border-top: 1px solid var(--border); }
+/* done sessions: a sub-section at the end of each group, one level in (DESIGN §41.7) */
+.r-dhead { display: flex; align-items: center; gap: 2px; padding: 1px 6px 0 22px; }
+.r-dtitle { font-size: 12px; font-weight: 500; }
 .r-done .r-count { font-weight: 400; }
+.r-group .r-done .recent { padding-left: 36px; }
 .r-done .recent .r-title { color: var(--muted); }
+.r-done-flat { margin-top: 10px; padding-top: 4px; border-top: 1px solid var(--border); }
+.r-done-flat .r-dhead { padding-left: 8px; }
+/* sessions under the session that started them, and the starter's done/all count (§41.9) */
+.recent.nest-1 { padding-left: 26px; }
+.recent.nest-2 { padding-left: 42px; }
+.r-group .recent.nest-1 { padding-left: 38px; }
+.r-group .recent.nest-2 { padding-left: 54px; }
+.r-group .r-done .recent.nest-1 { padding-left: 52px; }
+.r-group .r-done .recent.nest-2 { padding-left: 68px; }
+.r-kids { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.r-kids.all { color: var(--ok); font-weight: 650; }
 /* the title row of Details (DESIGN §41.8) */
 .title-row { display: grid; grid-template-columns: 92px 1fr; gap: 4px 8px; align-items: center; margin-bottom: 6px; font-size: 14px; }
 .title-row .k { color: var(--muted); }

@@ -921,6 +921,27 @@ func (s *Store) Find(user string, q Query) ([]*Record, bool, error) {
 	return out, more, nil
 }
 
+// StringBySession maps the source session of each of the user's live records of a type
+// to one string field of its data ("" left out); the newest record of a session wins.
+func (s *Store) StringBySession(user, typ, field string) (map[string]string, error) {
+	rows, err := s.DB.Query(`SELECT source_session_id, CAST(json_extract(data, '$.'||?) AS TEXT) FROM records
+		WHERE user_id=? AND type=? AND deleted_at=0 AND source_session_id != '' AND COALESCE(json_extract(data, '$.'||?), '') != ''
+		ORDER BY ts, id`, field, user, typ, field)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var sid, v string
+		if err := rows.Scan(&sid, &v); err != nil {
+			return nil, err
+		}
+		out[sid] = v
+	}
+	return out, rows.Err()
+}
+
 // IntBySession maps the source session of each of the user's live records of a type to
 // one integer field of its data; the newest record of a session wins.
 func (s *Store) IntBySession(user, typ, field string) (map[string]int64, error) {

@@ -253,6 +253,8 @@ type apiSessionView struct {
 	// Done is the owner's done mark; Item the work item of the session's attempt (§41.7).
 	Done bool  `json:"done,omitempty"`
 	Item int64 `json:"item,omitempty"`
+	// StartedFrom is the session that started this one, newest links of both chains (§41.9).
+	StartedFrom string `json:"started_from,omitempty"`
 }
 
 func (h *Hub) sessionView(s *Session) apiSessionView {
@@ -298,14 +300,14 @@ func (h *Hub) apiSessions(w http.ResponseWriter, r *http.Request, ws *WebSession
 	out := make([]apiSessionView, 0, len(ss))
 	places, titles := h.store.ownerPlaces(ws.User.Sub), h.projectTitles(r.Context(), ws.User.Sub)
 	folders := h.sessionFolders(r.Context(), ws.User.Sub)
-	done, items := h.store.ownerDone(ws.User.Sub), h.sessionItems(ws.User.Sub)
+	done, items, from := h.store.ownerDone(ws.User.Sub), h.sessionItems(ws.User.Sub), h.startedFromMap(ws.User.Sub)
 	for _, s := range ss {
 		if s.ResumedBy != "" && !all {
 			continue // continued by a newer session in the chain (§21.6)
 		}
 		v := h.sessionView(s)
 		h.withProject(r.Context(), &v, s, places[s.ID], titles, folders)
-		v.Done, v.Item = done[s.ID], items[s.ID]
+		v.Done, v.Item, v.StartedFrom = done[s.ID], items[s.ID], from[s.ID]
 		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})

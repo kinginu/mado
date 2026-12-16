@@ -92,6 +92,7 @@ func (h *Hub) sessionItem(owner, sessionID string) int64 {
 // withMarks adds the done mark and the work item to a single session's view.
 func (h *Hub) withMarks(v *apiSessionView, s *Session) {
 	v.Done, v.Item = h.store.SessionDone(s.ID), h.sessionItem(s.OwnerSub, s.ID)
+	v.StartedFrom = h.startedFromMap(s.OwnerSub)[s.ID]
 }
 
 // markDone sets or clears the mark and tells the session's open pages; by is the audit

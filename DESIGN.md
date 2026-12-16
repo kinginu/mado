@@ -8866,10 +8866,13 @@ what is still open.
   starts the continuation without it, a scheduled resume (§26.2) carries it over. Worker
   events, approval notes and the model's own turns leave it alone. A change goes to the
   session's open pages as an SSE `session` event `{id, done}`.
-* **The sidebar** shows done sessions in one section at the bottom, labelled `done` with
-  the count, out of their folder groups; it is closed by default, remembered like the
-  groups (`mado.side.collapsed`), and open while the current session is in it or a search
-  is typed.
+* **The sidebar** shows each group's done sessions in a sub-section at the end of that
+  group, under its live rows, labelled `done` with the count and indented one level. It
+  is closed by default, remembered per group (`:done:` + the group key in
+  `mado.side.collapsed`), open while the current session is in it or a search is typed,
+  and hidden with its group. Groups keep their order over all sessions, so a project
+  whose sessions are all done stays with only its `done` sub-section. Without folders the
+  flat list has one `done` section at the bottom.
 * **The approval card.** An approved session start (session_start, or propose kind
   session) that ran shows "Mark this chat done" on its card in the calling chat; the button
   only sets the mark on that chat. It runs no turn and the outcome note is unchanged.
@@ -8901,3 +8904,28 @@ A session's subject drifts; the owner retitles it from Details, optionally with 
   `session_title`, paid by the owner like the digest. Without a digest model the endpoint
   answers "not configured", and `GET /api/sessions/{id}` reports `can_suggest_title`
   (false then, or for an unrecorded session) so the button is hidden.
+
+### 41.9 Started sessions in the sidebar (2026-12-16)
+
+The owner starts sessions from chats (an approved session start, §39) and must see later
+which chat started what, to judge whether the chat can be marked done.
+
+* **Data.** The attempt record of a started session has the session as its source and the
+  asking session in `started_by`. `GET /api/sessions` and the single view carry
+  `started_from`, the starter's id, from one query over the owner's attempts plus one over
+  the owner's sessions. Both ends are mapped to the newest link of their resume chain (a
+  Resume does not move the attempt, which stays with the first link), so a resumed child
+  keeps its starter and a resumed starter keeps its children. A deleted starter, or one
+  that is not the owner's, leaves no id.
+* **Nesting.** Within one list of a group (its live rows, or its `done` sub-section; the
+  flat list likewise) a session whose starter is in the same list is shown under it,
+  children oldest first, recursively, indented at most two levels; starters keep their
+  place. A child whose starter is elsewhere (another group, the other list, beyond the 200
+  listed sessions) stays at the top level, its tooltip naming the starter when it is
+  listed. While a search is typed the matches are shown flat, so none hides under a row
+  that does not match.
+* **Count.** A starter shows `d/n` at the end of its row: done children over all its
+  listed direct children in any group, in the check colour when all are done. It only
+  informs; nothing is marked done by it.
+* The Details section planned first was dropped before it had a UI; the attempt card's
+  "Mark this chat done" button (§41.7) stays as it was.

@@ -201,7 +201,9 @@ web app:
   (chat and code, with a live state dot) grouped by home folder: projects first, then
   folders, then Unfiled, each group collapsible with a + that starts a chat there, and
   toggles that show digest runs and terminal sessions; sessions the owner marked done sit
-  in a collapsed `done` section at the bottom until the next message. The user menu holds Settings, Model
+  in a collapsed `done` sub-section at the end of their group until the next message; a
+  session started from a chat sits under that chat, which shows how many of its started
+  sessions are done (`1/2`). The user menu holds Settings, Model
   access, Usage, Audit, the admin pages (Users, Profiles & chat models, History, Machines)
   and Log out. Below 900 px the sidebar is a drawer behind the ☰ button.
 * **Home** (`/`): one search over projects, folders and pages, the project cards, where
