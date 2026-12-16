@@ -405,6 +405,9 @@ caption { text-align: left; color: var(--muted); font-size: 12px; padding: 4px 0
 .picker:hover { background: var(--bg-soft); }
 .picker.static { cursor: default; }
 .send { border-radius: 10px; padding: 7px; background: var(--accent); color: var(--accent-fg); }
+/* Shortcut hint beside the send button; touch-first devices have no such key */
+.send-hint { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; user-select: none; }
+@media (hover: none) and (pointer: coarse) { .send-hint { display: none; } }
 .stop { color: var(--err); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .chip {

@@ -135,6 +135,7 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
         : html`<span class="picker static" title="Permission mode (change it in the details panel)">${permissionLabel(s)}</span>`}
       <span class="spacer"></span>
       ${running && html`<button type="button" class="icon-btn stop" aria-label="Interrupt (Esc)" title="Interrupt (Esc)" onClick=${onInterrupt}><${IconStop} /></button>`}
+      <span class="send-hint" aria-hidden="true">${sendKeyLabel()}</span>
       <button type="submit" class="send" aria-label="Send" title=${`Send (${sendKeyLabel()})`} disabled=${!canSend}><${IconSend} /></button>
     </div>
   </form>`;
