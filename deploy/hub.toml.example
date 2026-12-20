@@ -217,6 +217,12 @@ classifier = "glm-5.3-flash"             # a [[chat.models]] name; omit = rules 
 # max_upload_mb = 200                    # an uploaded vault zip
 # scratch = ""                           # unpacked uploads and figure builds; default the system temp
 
+# Page diagrams: an unpacked draw.io web app that the hub serves under /drawio/ to draw
+# and edit them (deploy/install-drawio.sh fetches a pinned release). Without it a diagram
+# shows its text description only.
+# [drawio]
+# dir = "~/.local/share/mado/drawio"
+
 # [push]
 # enabled = true
 # subject = "https://mado.example.ts.net"  # VAPID contact (mailto: or https:); default base_url

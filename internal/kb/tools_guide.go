@@ -80,7 +80,10 @@ var guideTopics = map[string]guideTopic{
 			excerpt("**Why math is TeX", "## References and attachments")
 	}},
 	"figures": {"figures, captions, descriptions, inline SVG", func() string {
-		return excerpt("**Why the figure description", "**Why widgets are") + "\n" + excerpt("## Inline SVG", "## Per-user state")
+		return excerpt("**Why the figure description", "**Why widgets are") + "\n" + excerpt("## Inline SVG", "## Diagrams (draw.io)")
+	}},
+	"diagrams": {"draw.io diagrams as text in pre data-diagram", func() string {
+		return excerpt("## Diagrams (draw.io)", "## Per-user state")
 	}},
 	"widgets": {"interactive figures in template data-widget", func() string {
 		return excerpt("**Why widgets are", "## Inline elements")

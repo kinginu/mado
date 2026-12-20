@@ -479,6 +479,13 @@ func (r *reader) figure(f *html.Node) []string {
 		}
 		return []string{out}
 	}
+	if media != nil && isEl(media, "pre") {
+		code, fence := strings.Trim(rawText(media), "\n"), "```"
+		for strings.Contains(code, fence) {
+			fence += "`"
+		}
+		return []string{"[図(draw.io): " + caption + "]" + fid + " " + desc + "\n" + fence + "xml\n" + code + "\n" + fence}
+	}
 	kind := "図"
 	if media != nil && isEl(media, "template") {
 		kind = "対話図"

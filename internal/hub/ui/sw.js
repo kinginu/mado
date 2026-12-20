@@ -9,6 +9,12 @@ const VERSION = "{{VERSION}}";
 const CACHE = "mado-shell-" + VERSION;
 const FILES = {{FILES}};
 const WIDGET_HOST = "/kb/widget-host";
+// draw.io's viewer script: the one file of draw.io that reading a page needs. It is named
+// by its own version (?v=), so it outlives UI updates in a cache of its own; the editor
+// is never stored.
+const DIAGRAM_HOST = "/kb/diagram-host";
+const DRAWIO_VIEWER = "/drawio/js/viewer-static.min.js";
+const DRAWIO_CACHE = "mado-drawio";
 // A hub behind a VPN that is off may never answer: fall back to the stored copy after this.
 const NAV_TIMEOUT_MS = 4000;
 
@@ -26,7 +32,7 @@ function networkOr(/** @type {Request} */ req, /** @type {() => Promise<Response
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE)
-    .then((c) => c.addAll(FILES.map((f) => "/ui/" + VERSION + "/" + f)).then(() => c.add(WIDGET_HOST).catch(() => {})))
+    .then((c) => c.addAll(FILES.map((f) => "/ui/" + VERSION + "/" + f)).then(() => c.add(WIDGET_HOST).catch(() => {})).then(() => c.add(DIAGRAM_HOST).catch(() => {})))
     .then(() => self.skipWaiting()));
 });
 
@@ -51,6 +57,22 @@ self.addEventListener("fetch", (e) => {
     e.respondWith(networkOr(req, () => caches.match(WIDGET_HOST), (resp) => {
       if (resp.ok) { const copy = resp.clone(); caches.open(CACHE).then((c) => c.put(WIDGET_HOST, copy)); }
     }));
+    return;
+  }
+  if (url.pathname === DIAGRAM_HOST) {
+    e.respondWith(networkOr(req, () => caches.match(DIAGRAM_HOST), (resp) => {
+      if (resp.ok) { const copy = resp.clone(); caches.open(CACHE).then((c) => c.put(DIAGRAM_HOST, copy)); }
+    }));
+    return;
+  }
+  if (url.pathname === DRAWIO_VIEWER && url.searchParams.get("v")) {
+    e.respondWith(caches.open(DRAWIO_CACHE).then((c) => c.match(req).then((hit) => hit || fetch(req).then((resp) => {
+      if (resp.ok) {
+        const copy = resp.clone();
+        c.keys().then((ks) => Promise.all(ks.map((k) => c.delete(k)))).then(() => c.put(req, copy));
+      }
+      return resp;
+    }))));
     return;
   }
   // Pages: the network; the stored shell when the network fails or hangs. The shell holds
