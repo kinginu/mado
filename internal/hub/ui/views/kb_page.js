@@ -17,6 +17,7 @@ import { tick, tracker, TICK_MS, IDLE_MS } from "../kb/page_autoread.js";
 import { PinButton } from "../kb/offline_ui.js";
 import { getProject, startProjectChat, projectHref, archivedRef } from "../kb/projects_api.js";
 import { isOffline } from "../kb/offline.js";
+import { Diagram } from "../kb/page_diagram.js";
 import { typeName, labelName, hueClass, itemLabel, fmtDay, fmtMin, canEdit, treeIndex, goTo } from "../kb/page_util.js";
 import { t, fmtList, fmtDate } from "../i18n.js";
 import { getBasis, BasisChips, BasisUnder, BasisRail } from "../kb/page_basis.js";
@@ -323,6 +324,8 @@ export function KBPageView({ app, id }) {
   const ctx = {
     ...contentContext({ id, items, targets, records }),
     heading,
+    diagram: (/** @type {string} */ xml, /** @type {string} */ cap, /** @type {string} */ descID, /** @type {string} */ sid, /** @type {number} */ n) =>
+      html`<${Diagram} xml=${xml} caption=${cap} descID=${descID} edit=${editable && sid ? { pageID: id, sid, index: n, onSaved } : null} />`,
     underHeading: (/** @type {Element} */ sec) => st.basis && st.basis.sections[sec.id] ? html`<${BasisUnder} page=${id} sid=${sec.id}
       s=${st.basis.sections[sec.id]} editable=${editable} onChanged=${reload} onAsk=${ask} />` : null,
     sectionClass: (/** @type {Element} */ sec) => [unread.has(sec.id) && "pg-unread", stateOf(sec.id) === "changed" && "pg-changed",

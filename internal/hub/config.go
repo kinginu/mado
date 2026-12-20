@@ -48,6 +48,14 @@ type Config struct {
 	KBImport    KBImportConfig  `toml:"kb_import"` // DESIGN §33.20
 	Archive     ArchiveConfig   `toml:"archive"`   // DESIGN §38
 	Work        WorkConfig      `toml:"work"`      // DESIGN §39
+	Drawio      DrawioConfig    `toml:"drawio"`
+}
+
+// DrawioConfig is [drawio]: the draw.io web app that draws and edits page diagrams.
+type DrawioConfig struct {
+	// Dir is an unpacked copy of draw.io's src/main/webapp (deploy/install-drawio.sh);
+	// "" or a directory without the viewer turns diagrams into their text description.
+	Dir string `toml:"dir"`
 }
 
 // WorkConfig is [work]: work items and the sessions started on them (DESIGN §39).
@@ -360,6 +368,7 @@ func loadConfig(path string, defaults func(*Config) error) (*Config, error) {
 		c.Archive.Dir = filepath.Join(filepath.Dir(c.DBPath), "archive")
 	}
 	c.Archive.Dir = expandHome(c.Archive.Dir)
+	c.Drawio.Dir = expandHome(c.Drawio.Dir)
 	c.SecretsFile = expandHome(c.SecretsFile)
 	c.OIDC.ClientSecretFile = expandHome(c.OIDC.ClientSecretFile)
 	if c.OIDC.RedirectURL == "" {

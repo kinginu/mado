@@ -7,6 +7,7 @@ import "net/http"
 
 func (h *Hub) kbPagesUIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /kb/widget-host", handleKBWidgetHost)
+	h.drawioRoutes(mux) // kb_drawio.go
 	mux.HandleFunc("GET /api/kb/marks/unread", h.requireAPI(h.apiKBUnread))
 	mux.HandleFunc("GET /api/kb/pages/{id}/head", h.requireAPI(h.apiKBPageHead))
 }

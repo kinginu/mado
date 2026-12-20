@@ -117,7 +117,7 @@ the page; it is server data (DESIGN §33.8).
 | `table` `caption` `thead` `tbody` `tr` `th` `td` | `th`: `scope` = `col` \| `row` (required) | every row has the same number of cells; no `colspan`/`rowspan` | `表: caption` + Markdown table |
 | `aside` | `data-kind` = `caution` \| `tip` \| `note` | callout of `p`/`ul`/`ol` | `> 注意: …` / `> ヒント: …` / `> メモ: …` |
 | `div class="math"` | | display math, TeX source as text content | `$$ TeX $$` |
-| `figure` | `id` (optional) | exactly one medium: inline `svg`, image `img`, widget `template`, or record or page list `div`; then `figcaption` (required); then `p data-desc` (required except for records) | `[図: caption] description`, `[画像: caption] description` + a line `（代替テキスト: alt／添付: NAME）`, `[対話図: caption] description`, `[データ: caption]` + its rows as a Markdown table |
+| `figure` | `id` (optional) | exactly one medium: inline `svg`, image `img`, widget `template`, diagram `pre data-diagram`, or record or page list `div`; then `figcaption` (required); then `p data-desc` (required except for records) | `[図: caption] description`, `[画像: caption] description` + a line `（代替テキスト: alt／添付: NAME）`, `[対話図: caption] description`, `[図(draw.io): caption] description` + the XML in a fenced block, `[データ: caption]` + its rows as a Markdown table |
 | `img` | `src` = `attachment:NAME` (required); `alt` (required, at most 1000 bytes); `width`, `height` (optional, whole pixels 1 to 9999) | only as the medium of a `figure`; see "Images" | (in the figure line) |
 | `template data-widget` | `data-height` (initial px) | free HTML, CSS and JS; never runs in the page | replaced by caption and description |
 | `div data-record` | `data-record` = a record id, or `type:NAME[@FROM..TO][?query]` (see "Record tables") | placeholder for a live view of records (DESIGN §29) | the records' rows as a table, subject to the access rules |
@@ -403,6 +403,33 @@ languages (C, C++, Go, Python, JavaScript, shell, x86 assembly, PTX), colours co
 strings, numbers and keywords; the code itself stays plain text. The reader view writes a
 fenced block with the language (`` ```c++ ``), using a longer fence when the code holds
 three backticks.
+
+## Diagrams (draw.io)
+
+A diagram that a person draws and edits in draw.io is a figure whose medium is the
+diagram's XML as text: `<pre data-diagram="drawio"><code>…</code></pre>`. The text is one
+uncompressed `<mxGraphModel>` element (what draw.io calls the XML of one page, not the
+`<mxfile>` wrapper and not the compressed form), HTML-escaped like any text (`&lt;`,
+`&amp;`; a label's own markup inside a `value` attribute is therefore escaped twice). The
+caption and the description are required as for every figure.
+
+```html
+<figure id="fig-walk">
+  <pre data-diagram="drawio"><code>&lt;mxGraphModel&gt;&lt;root&gt;&lt;mxCell id="0"/&gt;&lt;mxCell id="1" parent="0"/&gt;
+&lt;mxCell id="tlb" value="TLB" style="rounded=1;whiteSpace=wrap;html=1;" vertex="1" parent="1"&gt;&lt;mxGeometry x="40" y="40" width="120" height="60" as="geometry"/&gt;&lt;/mxCell&gt;
+&lt;/root&gt;&lt;/mxGraphModel&gt;</code></pre>
+  <figcaption>アドレス変換の流れ</figcaption>
+  <p data-desc>仮想アドレスはまず TLB を引く．</p>
+</figure>
+```
+
+**Why the XML is the source and not a picture:** the person edits the same XML in the
+page (the 編集 button opens draw.io on it and saves with the section's version), and a
+model reads and patches it as text: the reader view gives it in a fenced `xml` block
+after `[図(draw.io): caption] description`, unescaped. To change a diagram, replace its
+section with the edited XML escaped again; cell ids that stay the same keep the history
+readable. Choose an inline SVG instead for a small figure that should follow the theme
+colours and that nobody will edit by hand.
 
 ## Per-user state: 既読 and 理解 (not in the page source)
 

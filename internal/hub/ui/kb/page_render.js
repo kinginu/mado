@@ -130,14 +130,14 @@ export function ownChars(/** @type {Element} */ sec) {
  * The page body as Preact nodes. `ctx` supplies what depends on the view:
  *   link(href, kids), heading(sectionEl, tag, kids), sectionClass(sectionEl), math(tex, display),
  *   attachment(name) → the URL of an attachment of the page (image figures),
- *   widget(tpl, caption, descID), record(id), cite(kind, ref, kids), after(sectionEl) (appended to
+ *   widget(tpl, caption, descID), diagram(xml, caption, descID, sectionID, n), record(id), cite(kind, ref, kids), after(sectionEl) (appended to
  *   the section), block(sectionID, n, tag) → {props, extra} for the n-th text block
  * @param {Element} article
  * @param {any} ctx
  * @param {boolean} [inline] only the element's own content (see renderInline)
  */
 export function renderBody(article, ctx, inline = false) {
-  /** @type {{sid: string, n: number}[]} */
+  /** @type {{sid: string, n: number, dg: number}[]} */
   const stack = [];
   let figN = 0;
   const scope = scopeOf(article);
@@ -259,6 +259,7 @@ export function renderBody(article, ctx, inline = false) {
     const pl = f.querySelector(":scope > div[data-pages]");
     const sv = f.querySelector(":scope > svg");
     const img = f.querySelector(":scope > img");
+    const dg = f.querySelector(":scope > pre[data-diagram]");
     const ch = [];
     let kind = "pg-svgfig";
     if (tpl) { kind = "pg-widget"; ch.push(ctx.widget(tpl, capText, descText ? descID : "")); }
@@ -266,6 +267,12 @@ export function renderBody(article, ctx, inline = false) {
     else if (pl) { kind = "pg-record"; ch.push(ctx.pages ? ctx.pages(pl.getAttribute("data-pages") || "") : null); }
     else if (sv) ch.push(h("div", { class: "pg-figbox" }, svgFigure(sv, capText, descText, k)));
     else if (img) { kind = "pg-imgfig"; ch.push(h("div", { class: "pg-figbox" }, image(img))); }
+    else if (dg) {
+      const top = stack[stack.length - 1];
+      kind = "pg-dgmfig";
+      // numbered within the section, which is how a save finds the diagram again
+      ch.push(ctx.diagram ? ctx.diagram(dg.textContent || "", capText, descText ? descID : "", top ? top.sid : "", top ? top.dg++ : 0) : codeBlock(dg));
+    }
     if (cap) { const bp = blockProps(cap); ch.push(h("figcaption", bp.props, [...kids(cap, false), bp.extra])); }
     if (desc) {
       ch.push(h("details", { class: "pg-desc" }, h("summary", null, tpl ? t("kb.fig.widget_desc") : t("kb.fig.desc")),
@@ -296,7 +303,7 @@ export function renderBody(article, ctx, inline = false) {
       case "section": {
         const id = e.getAttribute("id") || "";
         if (!/^[a-z][a-z0-9-]*$/.test(id)) return kids(e, pre);
-        stack.push({ sid: id, n: 0 });
+        stack.push({ sid: id, n: 0, dg: 0 });
         const ch = [];
         let first = true;
         for (const c of e.childNodes) {

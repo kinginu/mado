@@ -47,7 +47,7 @@ func init() {
 		sum.Write(b)
 	}
 	// the widget host is served from Go but cached under the UI version (?v=), so it counts
-	sum.Write([]byte(kbWidgetHostCSP + kbWidgetHostHTML))
+	sum.Write([]byte(kbWidgetHostCSP + kbWidgetHostHTML + kbDiagramHostCSP + kbDiagramHostHTML))
 	uiVersion = hex.EncodeToString(sum.Sum(nil))[:12]
 	shell, err := fs.ReadFile(uiFiles, "index.html")
 	if err != nil {

@@ -3,6 +3,7 @@ package kb
 import (
 	"context"
 	"errors"
+	"html"
 	"os"
 	"slices"
 	"strings"
@@ -857,5 +858,56 @@ func TestCollectTargets(t *testing.T) {
 	}
 	if !slices.Equal(tg.Pages, []string{"other"}) || !slices.Equal(tg.Attachments, []string{"a.pdf"}) || !slices.Equal(tg.Records, []string{"42"}) {
 		t.Errorf("%+v", tg)
+	}
+}
+
+// A draw.io diagram is a figure medium whose text is one uncompressed mxGraphModel; the
+// reader view gives the XML back byte for byte.
+func TestDiagramFigure(t *testing.T) {
+	const model = `<mxGraphModel dx="800"><root><mxCell id="0"/><mxCell id="1" parent="0"/>` +
+		`<mxCell id="a" value="&lt;b&gt;TLB&lt;/b&gt; &amp;amp; cache" style="rounded=1;html=1;" vertex="1" parent="1">` +
+		`<mxGeometry x="40" y="40" width="120" height="60" as="geometry"/></mxCell></root></mxGraphModel>`
+	page := func(text string) string {
+		return withBody(`<figure id="fig-a"><pre data-diagram="drawio"><code>` + html.EscapeString(text) + `</code></pre>` +
+			`<figcaption>変換</figcaption><p data-desc>TLB を引く．</p></figure>`)
+	}
+	codes := func(src string) string {
+		_, probs := check(t, testKnown(), "concept", src)
+		var out []string
+		for _, p := range probs {
+			out = append(out, p.Code)
+		}
+		return strings.Join(out, ",")
+	}
+	if got := codes(page(model)); got != "" {
+		t.Fatalf("a valid diagram is refused: %s", got)
+	}
+	for name, bad := range map[string]string{
+		"mxfile wrapper": `<mxfile><diagram>` + model + `</diagram></mxfile>`,
+		"compressed":     `7VjbcpswEP0aHtMBhG+PsZ2k7Uw6nXGmlz5lZFgDrUBUiNj06yuBxMXYTpM6mXT6YLE6Wq2kPWdXYKF5vLtlOI3e0wCI5drBzkILy3VnE1f8SqCoAA+NKyBkcVBBTgOs4l+gQFuheRxA1nHklBIep13Qp0kCPu9gmDG67bptKOmumuIQBsDKx2SIfo4DHlXodGQ3+FuIw0iv7NhqJMbaWQFZhAO6bUHoykJzRimvrHg3ByJzp/NSzbs+MlpvjEHC/2TC+j67/+D9ZOzTR+9uFdzgxZeHC3ecV3EeMMnVkdV2eaFzwGieBCDD2BaabaOYwyrFvhzdCtIFFvGYiJ4jTBUOGIfd0Z069fmFboDGwFkhXNQET5NQdOV1oRO9bRhwkMKiVvYbFiZKBUrDf/OC5DJKFhRkOA7yXYy2K9YY8phmPKAtXM2PBPwj5OVpd+6zcb7N7c18MRJ9S8D+aBEfbG59O6WdWzgzQcH7wLWwQTAkzSU/1okNQ+QnkOBw8KdDf6RYOsoZO8zGYmDK0hjlCaHmiUc4o0dKbhqmUJy54DlwEpo4DTjnsF9QUHDrWYE7s+gdS6qGeE4yDW5EKKB/PUDlsuCqpQeoe5AfLj4UYmZJNWATgSiozcHTxtbj1yjD8wCGNItYz/3uUNM8aVyx4xr1StwXlu8kUJ3zxBVmIgm0lhYFd5jg6akSGjkVIqmCrZwkDg6xw2KxaJ5XjbMEHIC/b1b0Nm4d1Ue0YqiPXN9S/FjX+2k61dLx7CKO/lAEItFq2tdSXeVdZh0ugqGGMcWIA7NDGtfV+hhWkpjidZ+0qmwetWrCiYrl5XCHJXJ2mxiCxOLb45N5yfYt4gt7StKzAHNeCLQ93TrmxxPQO3Vj5HRKeVSLRJwhH63WY2vLxDIlFZfqkVO3MqOJ53TinYg58Uy7JfHNu3A1LXzJtaZI9Gd9UtXW4Oaf14UixLs8bRr+cKa9rqYy2I1+DfxU8uw3t0Ptm9hbv/qhMhAIj1vVaTJvw+B5YMK2U+A7TPCcr1T4t1cyPfQF/a+Gmr78h6DjDTfXg+VpFBU8k3yHJnkYT+/ML1D8X1f2M12hv/nu8RG7mKSU1Ov9MGvqNH4FE57/QwfRt/A4`,
+		"not xml":        `<mxGraphModel><root></mxGraphModel>`,
+		"doctype":        `<!DOCTYPE x [<!ENTITY a "b">]>` + model,
+		"two roots":      model + model,
+		"empty":          ``,
+	} {
+		if got := codes(page(bad)); got != "diagram-xml" {
+			t.Errorf("%s: problems %q, want diagram-xml", name, got)
+		}
+	}
+	plain := withBody(`<pre data-diagram="drawio"><code>` + html.EscapeString(model) + `</code></pre>`)
+	if got := codes(plain); got != "misplaced-element" {
+		t.Errorf("outside a figure: problems %q, want misplaced-element", got)
+	}
+	parsed, probs := check(t, testKnown(), "concept", page(model))
+	if parsed == nil {
+		t.Fatalf("%+v", probs)
+	}
+	p := &Page{ID: "tlb", HTML: parsed.HTML}
+	text, err := DefaultReader.Page(context.Background(), p, ReaderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "[図(draw.io): 変換] {#fig-a} TLB を引く．\n```xml\n" + model + "\n```"; !strings.Contains(text, want) {
+		t.Errorf("reader view lacks the diagram's XML:\n%s", text)
 	}
 }

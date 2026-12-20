@@ -5,6 +5,7 @@ import { html } from "../lib.js";
 import * as marks from "./marks.js";
 import { MathTeX } from "./page_math.js";
 import { Widget } from "./page_widget.js";
+import { Diagram } from "./page_diagram.js";
 import { RecordTable, Cite } from "./page_parts.js";
 import { PageListEmbed } from "./page_list.js";
 import { attachmentURL, pageHref, mapHref, getItem } from "./pages_api.js";
@@ -71,6 +72,7 @@ export function contentContext(/** @type {{id: string, items: Map<string, any>, 
     attachment: (/** @type {string} */ name) => attachmentURL(o.id, name),
     math: (/** @type {string} */ tex, /** @type {boolean} */ display) => html`<${MathTeX} tex=${tex} display=${display} />`,
     widget: (/** @type {Element} */ tpl, /** @type {string} */ cap, /** @type {string} */ descID) => html`<${Widget} tpl=${tpl} caption=${cap} descID=${descID} />`,
+    diagram: (/** @type {string} */ xml, /** @type {string} */ cap, /** @type {string} */ descID) => html`<${Diagram} xml=${xml} caption=${cap} descID=${descID} edit=${null} />`,
     record: (/** @type {string} */ rid) => html`<${RecordTable} id=${rid} rec=${o.records === undefined ? undefined : (o.records || {})[rid] || null} />`,
     // a page list shares the records response under "pages:" and its reference
     pages: (/** @type {string} */ ref) => html`<${PageListEmbed} refv=${ref} list=${o.records === undefined ? undefined : (o.records || {})["pages:" + ref] || null} />`,

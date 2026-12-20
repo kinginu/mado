@@ -1,7 +1,9 @@
 package kb
 
 import (
+	"encoding/xml"
 	"fmt"
+	"io"
 	"net/url"
 	"regexp"
 	"slices"
@@ -80,7 +82,7 @@ var htmlChildren = map[string]set{
 	"tr":         setOf("th", "td"),
 	"th":         inlineSet,
 	"td":         inlineSet,
-	"figure":     setOf("svg", "img", "template", "div", "figcaption", "p"),
+	"figure":     setOf("svg", "img", "template", "div", "pre", "figcaption", "p"),
 	"img":        {},
 	"figcaption": inlineSet,
 	"aside":      setOf("p", "ul", "ol"),
@@ -147,6 +149,7 @@ var htmlAttrs = map[string]map[string]attrRule{
 		"data-observed": {check: checkBasisDate, code: "basis"}, "data-commit": {check: checkBasisCommit, code: "basis"},
 		"data-env": {check: checkBasisEnv, code: "basis"}, "data-depends": {check: checkBasisDepends, code: "basis"}},
 	"figure": {"id": {}},
+	"pre":    {"data-diagram": {values: setOf("drawio")}},
 	"th":     {"scope": {values: setOf("col", "row")}},
 	"a":      {"href": {}},
 	"span":   {"class": {values: setOf("math"), class: true}},
@@ -520,6 +523,13 @@ func (c *pageCheck) element(n, parent *html.Node) {
 		if len(e) != 1 || !isEl(e[0], "code") || nonBlank(textDirect(n)) {
 			c.err(n, "pre-code", "<pre> holds exactly one <code>")
 		}
+		if hasAttr(n, "data-diagram") != isEl(parent, "figure") {
+			c.err(n, "misplaced-element", "<pre data-diagram> is a figure's medium, and a <pre> in a <figure> needs data-diagram")
+		} else if hasAttr(n, "data-diagram") {
+			if why := diagramProblem(rawText(n)); why != "" {
+				c.err(n, "diagram-xml", "a diagram is uncompressed draw.io XML with the root <mxGraphModel>: %s", why)
+			}
+		}
 	case "code":
 		if hasAttr(n, "data-lang") && !isEl(parent, "pre") {
 			c.err(n, "code-lang", "data-lang belongs on the <code> of a <pre>")
@@ -637,7 +647,8 @@ func (c *pageCheck) figure(f *html.Node) {
 	e := elems(f)
 	for _, x := range e {
 		switch {
-		case x.Data == "svg" && x.Namespace == "svg", isEl(x, "img"), isEl(x, "template"), isEl(x, "div") && (hasAttr(x, "data-record") || hasAttr(x, "data-pages")):
+		case x.Data == "svg" && x.Namespace == "svg", isEl(x, "img"), isEl(x, "template"), isEl(x, "pre"),
+			isEl(x, "div") && (hasAttr(x, "data-record") || hasAttr(x, "data-pages")):
 			media = append(media, x)
 		case isEl(x, "figcaption"):
 			caps = append(caps, x)
@@ -648,7 +659,7 @@ func (c *pageCheck) figure(f *html.Node) {
 		}
 	}
 	if len(media) != 1 {
-		c.err(f, "figure-media", "a figure holds exactly one of: inline <svg>, image <img>, widget <template>, record or page list <div>")
+		c.err(f, "figure-media", "a figure holds exactly one of: inline <svg>, image <img>, widget <template>, diagram <pre data-diagram>, record or page list <div>")
 	}
 	if len(caps) != 1 || !nonBlank(rawText(caps[0])) {
 		c.err(f, "figure-caption", "figure without <figcaption>")
@@ -771,4 +782,42 @@ func firstElem(n *html.Node, tag string) *html.Node {
 		}
 	}
 	return nil
+}
+
+// diagramProblem says why text is not a draw.io diagram as pages store it ("" = it is):
+// well-formed XML whose only root is mxGraphModel, without a DOCTYPE.
+func diagramProblem(text string) string {
+	d := xml.NewDecoder(strings.NewReader(text))
+	d.Strict = true
+	depth, roots := 0, 0
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return clip(err.Error(), 120)
+		}
+		switch t := tok.(type) {
+		case xml.Directive:
+			return "no DOCTYPE or other directive"
+		case xml.StartElement:
+			if depth == 0 {
+				if roots++; roots > 1 || t.Name.Local != "mxGraphModel" {
+					return "the root is <" + clip(t.Name.Local, 40) + ">"
+				}
+			}
+			depth++
+		case xml.EndElement:
+			depth--
+		case xml.CharData:
+			if depth == 0 && nonBlank(string(t)) {
+				return "text outside the root"
+			}
+		}
+	}
+	if roots == 0 {
+		return "it is empty"
+	}
+	return ""
 }
