@@ -136,11 +136,11 @@ function PeopleList() {
     ${!people ? html`<p class="muted">${t("common.loading")}</p>` : !people.length ? html`<p class="muted">${t("tree.no_people")}</p>`
       : html`<table class="data tn-ptable"><thead><tr><th>${t("tree.person")}</th><th>${t("tree.organisation")}</th><th>${t("tree.last_meeting")}</th><th>${t("tree.meetings")}</th></tr></thead>
         <tbody>${people.map((p) => html`<tr key=${p.id} class=${cx(open === p.id && "on")}>
-          <td><button type="button" class="link" aria-expanded=${open === p.id ? "true" : "false"} onClick=${() => setOpen(open === p.id ? 0 : p.id)}>${field(p.data, "name") || p.summary}</button>
+          <td><a href=${"/records/id/" + p.id}>${field(p.data, "name") || p.summary}</a>
             ${field(p.data, "reading") && html`<span class="muted small"> ${field(p.data, "reading")}</span>`}
             ${open === p.id && html`<${LinkedPages} id=${p.id} />`}</td>
           <td>${field(p.data, "organisation")}${field(p.data, "title") && html`<span class="muted small"> · ${field(p.data, "title")}</span>`}</td>
-          <td>${p.last_meeting || html`<span class="muted">-</span>`}</td><td>${p.meetings}</td></tr>`)}</tbody></table>`}
+          <td>${p.last_meeting || html`<span class="muted">-</span>`}</td><td>${p.meetings ? html`<button type="button" class="link" aria-expanded=${open === p.id ? "true" : "false"} onClick=${() => setOpen(open === p.id ? 0 : p.id)}>${p.meetings}</button>` : 0}</td></tr>`)}</tbody></table>`}
   </section>`;
 }
 
