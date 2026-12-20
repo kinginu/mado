@@ -38,6 +38,7 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/sessions/{id}/interrupt", h.requireAPI(h.writable(h.apiInterrupt)))
 	mux.HandleFunc("POST /api/sessions/{id}/stop", h.requireAPI(h.writable(h.apiStop)))
 	mux.HandleFunc("POST /api/sessions/{id}/resume", h.requireAPI(h.apiResume))
+	mux.HandleFunc("POST /api/sessions/{id}/seen", h.requireAPI(h.apiSessionSeen))
 	mux.HandleFunc("POST /api/sessions/{id}/plans/{plan_id}", h.requireAPI(h.apiPlanDecision))
 	mux.HandleFunc("GET /api/machines", h.requireAPI(h.apiMachines))
 	mux.HandleFunc("DELETE /api/machines/{name}", h.requireAdminAPI(h.apiRemoveMachine))
@@ -253,6 +254,8 @@ type apiSessionView struct {
 	// Done is the owner's done mark; Item the work item of the session's attempt (§41.7).
 	Done bool  `json:"done,omitempty"`
 	Item int64 `json:"item,omitempty"`
+	// Unread: finished with events the owner has not seen; the session list only.
+	Unread bool `json:"unread,omitempty"`
 	// StartedFrom is the session that started this one, newest links of both chains (§41.9).
 	StartedFrom string `json:"started_from,omitempty"`
 }
@@ -301,6 +304,7 @@ func (h *Hub) apiSessions(w http.ResponseWriter, r *http.Request, ws *WebSession
 	places, titles := h.store.ownerPlaces(ws.User.Sub), h.projectTitles(r.Context(), ws.User.Sub)
 	folders := h.sessionFolders(r.Context(), ws.User.Sub)
 	done, items, from := h.store.ownerDone(ws.User.Sub), h.sessionItems(ws.User.Sub), h.startedFromMap(ws.User.Sub)
+	unseen := h.store.ownerUnseen(ws.User.Sub)
 	for _, s := range ss {
 		if s.ResumedBy != "" && !all {
 			continue // continued by a newer session in the chain (§21.6)
@@ -308,6 +312,7 @@ func (h *Hub) apiSessions(w http.ResponseWriter, r *http.Request, ws *WebSession
 		v := h.sessionView(s)
 		h.withProject(r.Context(), &v, s, places[s.ID], titles, folders)
 		v.Done, v.Item, v.StartedFrom = done[s.ID], items[s.ID], from[s.ID]
+		v.Unread = sessionUnread(&v, unseen[s.ID])
 		out = append(out, v)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})

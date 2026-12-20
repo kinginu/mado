@@ -3,7 +3,7 @@
 // the SSE stream continues after its last seq; "Load earlier" (or scrolling to the top)
 // prepends the page before the first loaded seq. Deltas show the raw text of a
 // streaming chat answer until its stored block arrives.
-import { html, useState, useEffect, useRef, useLayoutEffect, useCallback, useMemo } from "../lib.js";
+import { html, useState, useEffect, useRef, useLayoutEffect, useCallback, useMemo, useWindowFocus } from "../lib.js";
 import { api, get } from "../api.js";
 import { openStream } from "../sse.js";
 import { Transcript, PathContext } from "../components/transcript.js";
@@ -78,6 +78,15 @@ export function SessionView({ id, app, dock = null }) {
     autoTimer.current = setTimeout(() => { autoTimer.current = 0; loadDetail(); }, 500);
   }, [loadDetail]);
   useEffect(() => () => clearTimeout(autoTimer.current), []);
+
+  // Seen (like a page's read mark on display): recorded while this session is open in a focused window.
+  const focusedWin = useWindowFocus();
+  const row = (app.sessions || []).find((/** @type {any} */ x) => x.id === id);
+  const unread = !!(row && row.unread);
+  useEffect(() => {
+    if (!loaded || !focusedWin || !unread) return;
+    api("POST", `/api/sessions/${id}/seen`).then(() => app.refreshSessions(), () => {});
+  }, [id, loaded, focusedWin, unread]);
 
   // Load the newest page, then stream.
   useEffect(() => {

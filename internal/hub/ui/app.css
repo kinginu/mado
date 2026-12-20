@@ -189,6 +189,8 @@ a.r-gtitle:hover { text-decoration: underline; }
 .dot.live { background: var(--ok); animation: pulse 1.6s ease-in-out infinite; }
 .dot.wait { background: var(--warn); }
 .dot.off { background: transparent; border: 1px solid var(--border-strong); }
+.dot.unread { background: var(--cred); }
+.recent.unread .r-title { font-weight: 600; }
 @keyframes pulse { 50% { opacity: .35; } }
 .empty { padding: 8px 10px; font-size: 14px; }
 /* Home, Pages, Approvals: compact rows between the action buttons and the search box */

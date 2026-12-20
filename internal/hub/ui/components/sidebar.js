@@ -4,7 +4,7 @@
 // Digest sessions (DESIGN §23.5) are hidden unless the filter is on; done sessions (§41.7)
 // sit in a closed "done" sub-section at the end of their group. A session another one started
 // sits under it when both are in the same list; the starter shows done/all of its children.
-import { html, useState } from "../lib.js";
+import { html, useState, useWindowFocus } from "../lib.js";
 import { getCSRF } from "../api.js";
 import { IconChat, IconCode, IconDigest, IconInbox, IconPlan, IconPlus, IconSearch } from "./icons.js";
 import { IconDay } from "./icons.js";
@@ -12,11 +12,12 @@ import { baseState, cx } from "../util.js";
 import { OriginMark } from "./sessionrecord.js";
 import { t } from "../i18n.js";
 
-function StateDot({ s }) {
+function StateDot({ s, unread = false }) {
   const st = baseState(s.state);
-  const cls = st === "waiting_approval" ? "wait" : s.running || st === "running" || st === "starting" ? "live" : st === "exited" || st === "detached" ? "off" : "";
+  const cls = st === "waiting_approval" ? "wait" : s.running || st === "running" || st === "starting" ? "live" :
+    unread ? "unread" : st === "exited" || st === "detached" ? "off" : "";
   if (!cls) return null;
-  return html`<span class=${"dot " + cls} title=${s.state}></span>`;
+  return html`<span class=${"dot " + cls} title=${cls === "unread" ? t("nav.unread") : s.state}></span>`;
 }
 
 // Sessions recorded from terminals (DESIGN §34.11) are shown unless the filter is off.
@@ -91,6 +92,7 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
   const [digests, setDigests] = useState(readDigestPref);
   const [external, setExternal] = useState(readExternalPref);
   const [collapsed, setCollapsed] = useState(readCollapsed);
+  const focusedWin = useWindowFocus();
   const toggleGroup = (/** @type {string} */ k) => setCollapsed((c) => {
     const n = new Set(c);
     if (n.has(k)) n.delete(k); else n.add(k);
@@ -128,12 +130,13 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
     const tip = (s.origin === "external" ? `${s.title} (terminal, ${s.machine})` : s.title) + (s.item ? ` · #${s.item}` : "") +
       (from ? ` · ${t("nav.started_from", { title: from.title || t("nav.untitled") })}` : "");
     const k = kids.get(s.id);
-    return html`<a key=${s.id} href=${"/s/" + s.id} class=${cx("recent", s.id === current && "active", depth && "nest-" + depth)} title=${tip}>
+    const unread = !!s.unread && !(s.id === current && focusedWin); // the open session is being marked seen
+    return html`<a key=${s.id} href=${"/s/" + s.id} class=${cx("recent", s.id === current && "active", depth && "nest-" + depth, unread && "unread")} title=${tip}>
       ${s.concierge ? html`<span class="kind-plan" title="concierge"><${IconPlan} /></span>` : s.kind === "digest" ? html`<span title="inbox digest"><${IconDigest} /></span>` : s.kind === "chat" || s.kind === "claude_chat" ? html`<${IconChat} />` : html`<${IconCode} />`}
       <span class="r-title">${s.title || t("nav.untitled")}</span>
       ${s.scope && s.scope.mode === "unrecorded" && html`<span class="r-unrec" title=${t("nav.off_record_title")}>${t("nav.off_record")}</span>`}
       ${k && html`<span class=${cx("r-kids", k[0] === k[1] && "all")} title=${t("nav.started_count", { d: k[0], n: k[1] })}>${k[0]}/${k[1]}</span>`}
-      ${s.origin === "external" ? html`<${OriginMark} s=${s} /><span class="r-machine muted">${s.machine}</span>` : html`<${StateDot} s=${s} />`}
+      ${s.origin === "external" ? html`<${OriginMark} s=${s} /><span class="r-machine muted">${s.machine}</span>` : html`<${StateDot} s=${s} unread=${unread} />`}
     </a>`;
   };
   // nested by starter; a search shows its matches flat so none is hidden

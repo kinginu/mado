@@ -8,6 +8,7 @@ export default {
   "nav.started_count": { one: "{d} of {n} started session done", other: "{d} of {n} started sessions done" },
   "nav.started_from": "started from {title}",
   "nav.unfiled": "Unfiled",
+  "nav.unread": "Finished, not yet seen",
   "session.mark_done": "Mark done",
   "session.reopen": "Reopen",
   "session.title": "title",

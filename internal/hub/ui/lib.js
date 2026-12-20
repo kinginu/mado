@@ -10,3 +10,15 @@ export {
   h, render, Fragment, createContext,
   useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useContext, useReducer,
 };
+
+/** True while the window is visible and has focus. */
+export function useWindowFocus() {
+  const now = () => !document.hidden && document.hasFocus();
+  const [on, setOn] = useState(now());
+  useEffect(() => {
+    const f = () => setOn(now());
+    window.addEventListener("focus", f); window.addEventListener("blur", f); document.addEventListener("visibilitychange", f);
+    return () => { window.removeEventListener("focus", f); window.removeEventListener("blur", f); document.removeEventListener("visibilitychange", f); };
+  }, []);
+  return on;
+}

@@ -8,6 +8,7 @@ export default {
   "nav.started_count": "立てたセッション {n} 本中 {d} 本が done",
   "nav.started_from": "{title} から立てた",
   "nav.unfiled": "未分類",
+  "nav.unread": "完了・未読",
   "session.mark_done": "done にする",
   "session.reopen": "done を外す",
   "session.title": "題名",
