@@ -33,12 +33,19 @@ function readCollapsed() {
   try { return new Set(JSON.parse(localStorage.getItem("mado.side.collapsed") || "[]")); } catch (e) { return new Set(); }
 }
 
+/** A session's last activity in Unix ms: its newest event, else its creation. */
+export const activityOf = (/** @type {any} */ s) => s.last_activity || Date.parse(s.created_at) || 0;
+
+/** The sessions most recently active first (a stable sort, so ties keep the list's order). */
+export const byActivity = (/** @type {any[]} */ list) => list.slice().sort((a, b) => activityOf(b) - activityOf(a));
+
 /**
  * Recents grouped by home folder (DESIGN §41.2): projects first, then other folders, each in
- * the order of its newest session, "Unfiled" last; null when no session has a home.
+ * the order of its most recently active session, "Unfiled" last; null when no session has a home.
  */
-export function groupRecents(/** @type {any[]} */ list) {
-  if (!list.some((s) => s.home)) return null;
+export function groupRecents(/** @type {any[]} */ all) {
+  if (!all.some((s) => s.home)) return null;
+  const list = byActivity(all);
   /** @type {Map<string, {id: string, project: string, title: string, sessions: any[]}>} */
   const by = new Map();
   for (const s of list) {
@@ -55,7 +62,8 @@ export function groupRecents(/** @type {any[]} */ list) {
 
 /**
  * Rows with each session that list holds the starter of (started_from) placed under it,
- * oldest child first, recursively; depth is the nesting level, at most 2 for the indent.
+ * recursively; depth is the nesting level, at most 2 for the indent. Siblings go most recently
+ * active first, a starter counting its started sessions' activity, so a busy child lifts its chat.
  */
 export function nestRows(/** @type {any[]} */ list) {
   const ids = new Set(list.map((s) => s.id));
@@ -67,7 +75,18 @@ export function nestRows(/** @type {any[]} */ list) {
       kids.get(s.started_from).push(s);
     }
   }
-  for (const k of kids.values()) k.sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
+  /** @type {Map<string, number>} */
+  const act = new Map();
+  const treeActivity = (/** @type {any} */ s) => {
+    if (act.has(s.id)) return act.get(s.id);
+    act.set(s.id, activityOf(s)); // a cycle of starters stops here
+    let a = activityOf(s);
+    for (const c of kids.get(s.id) || []) a = Math.max(a, treeActivity(c));
+    act.set(s.id, a);
+    return a;
+  };
+  const order = (/** @type {any[]} */ xs) => xs.slice().sort((a, b) => treeActivity(b) - treeActivity(a));
+  for (const [k, v] of kids) kids.set(k, order(v));
   /** @type {{s: any, depth: number}[]} */
   const out = [];
   const seen = new Set();
@@ -77,7 +96,7 @@ export function nestRows(/** @type {any[]} */ list) {
     out.push({ s, depth: Math.min(depth, 2) });
     for (const c of kids.get(s.id) || []) put(c, depth + 1);
   };
-  for (const s of list) if (!(s.started_from && ids.has(s.started_from))) put(s, 0);
+  for (const s of order(list.filter((s) => !(s.started_from && ids.has(s.started_from))))) put(s, 0);
   for (const s of list) put(s, 0); // a cycle of starters: its rows stay at the top level
   return out;
 }
@@ -183,7 +202,10 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
         };
         // groups are ordered over all sessions, done ones included, as before the mark
         const groups = groupRecents(shown);
-        if (!groups) return html`${rows(shown.filter((s) => !s.done))}${doneSection(doneKey(""), shown.filter((s) => s.done), "r-done-flat")}`;
+        if (!groups) {
+          const all = byActivity(shown);
+          return html`${rows(all.filter((s) => !s.done))}${doneSection(doneKey(""), all.filter((s) => s.done), "r-done-flat")}`;
+        }
         return groups.map((g) => {
           const shut = collapsed.has(g.id || "-") && !g.sessions.some((s) => s.id === current);
           const href = g.project ? "/kb/pages/" + encodeURIComponent(g.project) : "/kb?folder=" + encodeURIComponent(g.id) + "&view=sessions";

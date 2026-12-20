@@ -6,6 +6,7 @@ import { toast } from "../components/toast.js";
 import { pageTypes, createPage, pageMeta, deletePage, uploadAttachment, deleteAttachment, attachmentURL, itemIndex } from "./pages_api.js";
 import { labelName, typeName, fmtDay } from "./page_util.js";
 import { t } from "../i18n.js";
+import { FolderDatalist, useFolderRows, folderExtras } from "../components/folderselect.js";
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
@@ -14,8 +15,9 @@ export function suggestID(/** @type {string} */ s) {
   return (s || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
 }
 
-/** The new-page form: type, path, title, id, optional item. `onCreated(id)`. */
-export function NewPageDialog({ folder, onCreated, onClose, item: item0 = "", title: title0 = "" }) {
+/** The new-page form: type, path, title, id, optional item. `onCreated(id)`; extra: folders known from sessions and mounts. */
+export function NewPageDialog({ folder, onCreated, onClose, item: item0 = "", title: title0 = "", extra = /** @type {string[]} */ ([]) }) {
+  const folders = useFolderRows(extra);
   const [types, setTypes] = useState(/** @type {any[]|null} */ (null));
   const [type, setType] = useState("concept");
   const [path, setPath] = useState(folder ? folder + "/" + title0 : title0);
@@ -54,7 +56,8 @@ export function NewPageDialog({ folder, onCreated, onClose, item: item0 = "", ti
     <label>${t("kb.session.col_kind")} <select ref=${first} value=${type} onChange=${(/** @type {any} */ e) => setType(e.currentTarget.value)}>
       ${(types || []).map((x) => html`<option value=${x.name}>${x.title || typeName(x.name)}${t("kb.paren", { x: x.name })}</option>`)}</select></label>
     ${ty && html`<p class="muted pg-np-skel">${t("kb.manage.skeleton")}${ty.skeleton.map((/** @type {any} */ s) => (s.heading || s.role) + (s.required ? "" : "?") + (s.repeat ? "*" : "")).join(t("kb.home.event_sep"))}</p>`}
-    <label>${t("kb.manage.path")} <input required value=${path} placeholder=${t("kb.manage.path_ph")} onInput=${(/** @type {any} */ e) => setPath(e.currentTarget.value)} /></label>
+    <label>${t("kb.manage.path")} <input required list="pg-np-folders" value=${path} placeholder=${t("kb.manage.path_ph")} onInput=${(/** @type {any} */ e) => setPath(e.currentTarget.value)} /></label>
+    <${FolderDatalist} id="pg-np-folders" rows=${folders} />
     <label>${t("kb.manage.title")} <input value=${title} placeholder=${leaf || t("kb.manage.title_ph")} onInput=${(/** @type {any} */ e) => setTitle(e.currentTarget.value)} /></label>
     <label>ID <input value=${effID} pattern="[a-z0-9][a-z0-9\\-]{0,63}" onInput=${(/** @type {any} */ e) => { setID(e.currentTarget.value); setIDTouched(true); }} />
       <small class="muted">${t("kb.manage.id_note")}</small></label>
@@ -72,6 +75,7 @@ export function PageMenu({ app, page, label, onChanged }) {
   const [moving, setMoving] = useState(false);
   const [path, setPath] = useState(page.path);
   const [err, setErr] = useState("");
+  const folders = useFolderRows(folderExtras(app));
   const setLabel = async (/** @type {string} */ l) => {
     setErr("");
     try { await pageMeta(page.id, { label: l }); toast(t("kb.manage.label_set", { label: labelName(l) }), "info"); onChanged(); } catch (e) { setErr(/** @type {any} */ (e).message); }
@@ -94,7 +98,8 @@ export function PageMenu({ app, page, label, onChanged }) {
         ${label && label.effective && label.effective !== own && html`<small class="muted">${t("kb.manage.effective", { label: labelName(label.effective), reason: label.reason_ja || label.reason || t("kb.manage.by_branch") })}</small>`}
       </div>
       <div class="pg-menu-sec"><b>${t("kb.manage.path")}</b> <code>${page.path}</code>
-        ${moving ? html`<form onSubmit=${move}><input value=${path} onInput=${(/** @type {any} */ e) => setPath(e.currentTarget.value)} />
+        ${moving ? html`<form onSubmit=${move}><input list="pg-move-folders" value=${path} onInput=${(/** @type {any} */ e) => setPath(e.currentTarget.value)} />
+          <${FolderDatalist} id="pg-move-folders" rows=${folders} />
           <button type="submit">${t("kb.manage.move")}</button> <button type="button" class="secondary" onClick=${() => setMoving(false)}>${t("kb.edit.cancel")}</button></form>`
           : html` <button type="button" class="link" onClick=${() => setMoving(true)}>${t("kb.manage.move_open")}</button>`}</div>
       <div class="pg-menu-sec"><button type="button" class="danger" onClick=${del}>${t("kb.manage.delete")}</button></div>

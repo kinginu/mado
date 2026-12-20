@@ -22,7 +22,7 @@ func storeOld(t *testing.T, st *Store, sid string, seq int64, raw []byte, layout
 		t.Fatal(err)
 	}
 	if layout == 1 {
-		if err := storeParts(st.db, sid, len(inline), len(raw), parts); err != nil {
+		if err := storeParts(st.db, sid, len(inline), len(raw), parts, 0); err != nil {
 			t.Fatal(err)
 		}
 	}

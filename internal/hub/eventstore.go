@@ -153,7 +153,8 @@ func putBlob(tx execer, p elidedPart) (int64, error) {
 }
 
 // storeParts writes the blobs of a newly inserted event and counts its bytes on the session.
-func storeParts(tx execer, sessionID string, inline, raw int, parts []elidedPart) error {
+// at, when not 0, moves the session's last activity forward (Unix ms).
+func storeParts(tx execer, sessionID string, inline, raw int, parts []elidedPart, at int64) error {
 	var z int64
 	for _, p := range parts {
 		n, err := putBlob(tx, p)
@@ -163,7 +164,7 @@ func storeParts(tx execer, sessionID string, inline, raw int, parts []elidedPart
 		z += n
 	}
 	_, err := tx.Exec(`UPDATE sessions SET bytes_inline=COALESCE(bytes_inline,0)+?, bytes_blob=COALESCE(bytes_blob,0)+?,
-		bytes_raw=COALESCE(bytes_raw,0)+? WHERE id=?`, inline, z, raw, sessionID)
+		bytes_raw=COALESCE(bytes_raw,0)+?, last_activity_at=MAX(COALESCE(last_activity_at,0), ?) WHERE id=?`, inline, z, raw, at, sessionID)
 	return err
 }
 

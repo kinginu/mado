@@ -58,7 +58,7 @@ export function ScopeFields({ scope, onChange, records }) {
   </fieldset>`;
 }
 
-/** The panel's scope row with an editor; saving PATCHes the session. */
+/** The panel's scope row with an editor (inside a panel section); saving PATCHes the session. */
 export function ScopeSection({ s, records, onSaved }) {
   const [edit, setEdit] = useState(/** @type {any} */ (null));
   const save = async () => {
@@ -69,12 +69,10 @@ export function ScopeSection({ s, records, onSaved }) {
       toast(t("scope.saved", { scope: scopeText(r.session.scope) }), "info");
     } catch (e) { toast(e.message); }
   };
-  return html`<section class="scope-panel">
-    <h3>${t("scope.title")}</h3>
-    ${edit ? html`<${ScopeFields} scope=${edit} onChange=${setEdit} records=${records} />
+  const body = html`${edit ? html`<${ScopeFields} scope=${edit} onChange=${setEdit} records=${records} />
         <div class="row-btns"><button type="button" onClick=${save}>${t("kb.edit.save")}</button>
           <button type="button" class="secondary" onClick=${() => setEdit(null)}>${t("kb.edit.cancel")}</button></div>`
       : html`<div class=${s.scope && s.scope.mode === "unrecorded" ? "scope-now unrec" : "scope-now"}>${scopeText(s.scope)}</div>
-        <button type="button" class="secondary small-btn" onClick=${() => setEdit({ mode: "normal", ...(s.scope || {}) })}>${t("scope.change")}</button>`}
-  </section>`;
+        <button type="button" class="secondary small-btn" onClick=${() => setEdit({ mode: "normal", ...(s.scope || {}) })}>${t("scope.change")}</button>`}`;
+  return html`<div class="scope-panel">${body}</div>`;
 }

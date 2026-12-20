@@ -7758,7 +7758,7 @@ lists the owner's record types as checkboxes and takes maps and folder prefixes)
 first message. A Claude Code chat takes files in the composer, shows "Claude Code · profile
 · model" where a chat shows its model picker, and its panel has backend, machine, profile,
 main model, hub tools, the scope with Change, the Models panel, limits, usage, attachments,
-grants, Stop and Resume. Approval cards render as in a chat.
+grants, End session and Resume. Approval cards render as in a chat.
 
 ### 35.9 Config
 
@@ -8725,7 +8725,8 @@ is unfiled). It generalises §37.3's primary project:
   which serves both the project and the folder case.
 * UI: the session panel's Project select became a Folder select (Unfiled and every
   folder). The sidebar's recents group by home: projects first, then the other folders, each
-  in the order of its newest session, Unfiled last; a group's heading links to the project
+  in the order of its most recently active session (the session's newest event, kept in
+  `sessions.last_activity_at` and sent as `last_activity`), Unfiled last; a group's heading links to the project
   page or the folder's Sessions node, its + starts a chat there; collapsing works as in §37.5.
   A folder listing has "Chat here".
 

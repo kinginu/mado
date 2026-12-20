@@ -452,6 +452,16 @@ caption { text-align: left; color: var(--muted); font-size: 12px; padding: 4px 0
 .files li { overflow-wrap: anywhere; padding: 2px 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .panel .approval { margin: 8px 0; }
+/* the panel's collapsible sections: the summary line is the section's digest */
+.panel section.fold { padding: 0; }
+.fold > details > summary { display: flex; align-items: baseline; gap: 8px; padding: 8px 16px; cursor: pointer; list-style: none; min-width: 0; }
+.fold > details > summary::-webkit-details-marker { display: none; }
+.fold > details > summary::before { content: "▸"; color: var(--muted); flex: none; width: 10px; }
+.fold > details[open] > summary::before { content: "▾"; }
+.fold-title { flex: none; font-size: 13px; font-weight: 600; color: var(--muted); }
+.fold-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.fold-body { padding: 0 16px 8px; min-width: 0; }
+.panel .quiet-line { font-size: 13px; }
 
 /* new-session page */
 .page-body { max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; }

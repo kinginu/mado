@@ -103,7 +103,7 @@ function FolderSessions({ app, folder, project }) {
       ${!list.length ? html`<p class="muted">${t("tree.no_sessions")}</p>` : html`<ul class="tn-list">${list.map((/** @type {any} */ s) => html`<li key=${s.id}>
         <a href=${sessionLink(s)}>${s.running ? html`<i class="nv-run" title=${t("dock.running")}></i>` : html`<i class="nv-idle"></i>`}
           <span class="st">${s.title || t("nav.untitled")}</span><span class=${"kind-chip k-" + kindOf(s)}>${kindOf(s) === "code" ? t("dock.code") : t("dock.chat")}</span>
-          <span class="muted small">${[s.machine, fmtAgo(Date.parse(s.ended_at || s.created_at)), s.running ? baseState(s.state) : ""].filter(Boolean).join(" · ")}</span></a></li>`)}</ul>`}
+          <span class="muted small">${[s.machine, fmtAgo(s.last_activity || Date.parse(s.ended_at || s.created_at)), s.running ? baseState(s.state) : ""].filter(Boolean).join(" · ")}</span></a></li>`)}</ul>`}
     </div><//>`;
 }
 

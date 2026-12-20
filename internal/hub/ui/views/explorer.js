@@ -16,6 +16,7 @@ import { TypeGlyph, folderHref } from "../kb/nav_parts.js";
 import { IconMenu } from "../components/icons.js";
 import { PinButton } from "../kb/offline_ui.js";
 import { NewPageDialog } from "../kb/page_manage.js";
+import { folderExtras } from "../components/folderselect.js";
 import { FolderBasis } from "../kb/page_basis.js";
 import { canEdit } from "../kb/page_util.js";
 import { isOffline } from "../kb/offline.js";
@@ -223,7 +224,7 @@ export function FolderView({ app, path }) {
         ${canEdit() && !isOffline() && html`<button type="button" class="secondary small" onClick=${() => setNewIn(true)}>${t("kb.home.new_page")}</button>`}
         ${!isOffline() && app.me && app.me.chat_enabled && html`<button type="button" class="secondary small" disabled=${busy} onClick=${chatHere}>${t("tree.chat_here")}</button>`}
         ${canEdit() && !isOffline() && html`<${FolderBasis} path=${path} />`}</div>
-      ${newIn && html`<${NewPageDialog} folder=${path} onClose=${() => setNewIn(false)}
+      ${newIn && html`<${NewPageDialog} folder=${path} extra=${folderExtras(app)} onClose=${() => setNewIn(false)}
         onCreated=${(/** @type {string} */ id) => app.navigate("/kb/pages/" + encodeURIComponent(id) + "?edit=1")} />`}
       <${NodeChips} path=${path} nodes=${app.nodes ? app.nodes.get(path) : null} />
       ${mount && html`<${MountBlock} app=${app} view=${mount} path=${path} />`}

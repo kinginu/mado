@@ -9,6 +9,7 @@ import { openStream } from "../sse.js";
 import { Transcript, PathContext } from "../components/transcript.js";
 import { Composer } from "../components/composer.js";
 import { Panel } from "../components/panel.js";
+import { folderExtras } from "../components/folderselect.js";
 import { FilesTab, droppedFolder } from "../components/files.js";
 import { mergeApproval } from "../components/toolapproval.js";
 import { toast } from "../components/toast.js";
@@ -278,7 +279,7 @@ export function SessionView({ id, app, dock = null }) {
 
   const running = !!(s && s.running);
   const interrupt = async () => {
-    try { await api("POST", `/api/sessions/${id}/interrupt`); toast("interrupt sent", "info"); } catch (e) { toast(e.message); }
+    try { await api("POST", `/api/sessions/${id}/interrupt`); toast(t("panel.stop_sent"), "info"); } catch (e) { toast(e.message); }
   };
   // Docked in a project page (DESIGN §37.5) a session opens in the panel, not at /s/.
   const openSession = (/** @type {string} */ sid) => (dock ? dock.onOpen(sid) : app.navigate("/s/" + sid));
@@ -312,8 +313,10 @@ export function SessionView({ id, app, dock = null }) {
       if (s) loadDigest(s);
     },
     interrupt,
+    // "End session": claude exits after the turn; continuing needs Resume.
     stop: async () => {
-      try { await api("POST", `/api/sessions/${id}/stop`); toast("stop sent", "info"); } catch (e) { toast(e.message); }
+      if (!confirm(t("panel.end_confirm", { title: (s && s.title) || t("nav.untitled") }))) return;
+      try { await api("POST", `/api/sessions/${id}/stop`); toast(t("panel.end_sent"), "info"); } catch (e) { toast(e.message); }
     },
     resume,
     // DESIGN §25.3: tell the live claude; when it cannot be told, offer a restart.
@@ -327,17 +330,17 @@ export function SessionView({ id, app, dock = null }) {
         toast(r.restart ? `permission mode: ${mode} (restart to apply)` : `permission mode: ${mode}`, "info");
       } catch (e) { toast(e.message); }
     },
-    // "Restart to apply": Stop, wait for the session to end, then Resume (§21.6).
+    // "Restart to apply": end the session, wait for it to end, then Resume (§21.6).
     restart: async () => {
       try {
         await api("POST", `/api/sessions/${id}/stop`);
-        toast("restarting…", "info");
+        toast(t("panel.restarting"), "info");
         for (let i = 0; i < 60; i++) {
           await new Promise((res) => setTimeout(res, 1000));
           const d = await get(`/api/sessions/${id}`);
           if (d.session.resumable) { setRestart(false); await resume(); return; }
         }
-        toast("the session did not stop; try Stop, then Resume");
+        toast(t("panel.end_failed"));
       } catch (e) { toast(e.message); }
     },
     setAuto: async (on) => {
@@ -467,7 +470,7 @@ export function SessionView({ id, app, dock = null }) {
         ${isExternal(s) ? html`<${ExternalNotice} s=${s} />`
           : s && s.kind === "digest" ? html`<div class="notice digest-note">An inbox digest run; it takes no messages.
             <a href="/inbox?tab=digests">Inbox → Digests</a>
-            ${running && html`<button type="button" class="secondary" onClick=${interrupt}>Stop</button>`}</div>`
+            ${running && html`<button type="button" class="secondary" onClick=${interrupt}>${t("panel.stop")}</button>`}</div>`
           : s && html`${s.context && s.context.length > 0 && html`<${ContextChips} s=${s} onChange=${(/** @type {any[]} */ c) => setS((x) => x && { ...x, context: c })} />`}
           <${Composer} s=${s} chatModels=${chatModels} running=${running} onSent=${onSent}
           onInterrupt=${interrupt} onModel=${onModel} dropFiles=${drop} clearDrop=${() => setDrop(null)} />`}
@@ -475,7 +478,7 @@ export function SessionView({ id, app, dock = null }) {
     </div>
     ${!dock && html`<${Panel} s=${s} detail=${detail} digest=${digest} models=${models} pending=${pending} actions=${actions} restart=${restart}
       onDecided=${onDecided} onClose=${() => app.setSheet(false)} noise=${noiseToggle} currency=${app.me.currency}
-      grants=${grants} onRevoke=${revokeGrant} records=${app.me.records}
+      grants=${grants} onRevoke=${revokeGrant} records=${app.me.records} folderExtra=${folderExtras(app)}
       onScope=${(/** @type {any} */ v) => { setS((x) => x && { ...x, ...v }); app.refreshSessions(); loadDetail(); }} />`}`;
 }
 
@@ -546,7 +549,7 @@ export function TopBar({ app, title, renaming, onRename, onStartRename, state, c
   const input = useRef(null);
   useEffect(() => { if (renaming && input.current) { input.current.focus(); input.current.select(); } }, [renaming]);
   return html`<header class="topbar">
-    <button type="button" class="icon-btn menu-btn" aria-label="Open sidebar" onClick=${() => app.setDrawer(true)}><${IconMenu} /></button>
+    <button type="button" class="icon-btn menu-btn" aria-label=${t("panel.open_sidebar")} onClick=${() => app.setDrawer(true)}><${IconMenu} /></button>
     ${renaming
       ? html`<input ref=${input} class="title-input" value=${title} maxlength="120" aria-label="Title"
           onKeyDown=${(e) => { if (e.key === "Enter") onRename(e.currentTarget.value); if (e.key === "Escape") onRename(title); }}
@@ -556,7 +559,7 @@ export function TopBar({ app, title, renaming, onRename, onStartRename, state, c
     ${!connected && html`<span class="state s-offline" title="Reconnecting to the event stream">reconnecting</span>`}
     <span class="spacer"></span>
     ${extra}
-    ${onStartRename && html`<button type="button" class="icon-btn info-btn" aria-label="Session details" onClick=${() => app.setSheet(true)}><${IconInfo} /></button>
-      <button type="button" class="icon-btn panel-btn" aria-label="Toggle details panel" onClick=${() => app.togglePanel()}><${IconPanel} /></button>`}
+    ${onStartRename && html`<button type="button" class="icon-btn info-btn" aria-label=${t("panel.session_details")} onClick=${() => app.setSheet(true)}><${IconInfo} /></button>
+      <button type="button" class="icon-btn panel-btn" aria-label=${t("panel.toggle_panel")} onClick=${() => app.togglePanel()}><${IconPanel} /></button>`}
   </header>`;
 }

@@ -10,6 +10,7 @@ import { toast } from "../components/toast.js";
 import { TopBar } from "./session.js";
 import { cx, submitOnSendKey } from "../util.js";
 import { ChatForm } from "./newchat.js";
+import { FolderField } from "../components/folderselect.js";
 import { t } from "../i18n.js";
 
 const modeHelp = {
@@ -24,7 +25,7 @@ function modeLabel(mode, profile) {
   return modeHelp[mode] ? `${mode} (${modeHelp[mode]})` : mode;
 }
 
-function CodeForm({ app, preset }) {
+function CodeForm({ app, preset, home, setHome }) {
   const [machines, setMachines] = useState(null);
   const [modes, setModes] = useState([]);
   const [profiles, setProfiles] = useState([]);
@@ -59,7 +60,7 @@ function CodeForm({ app, preset }) {
     e.preventDefault();
     setBusy(true);
     try {
-      const r = await api("POST", "/api/sessions", { kind: "code", machine, cwd, profile, main_model: main, permission_mode: mode, title, home: preset.home || "" });
+      const r = await api("POST", "/api/sessions", { kind: "code", machine, cwd, profile, main_model: main, permission_mode: mode, title, home });
       app.refreshSessions();
       app.navigate("/s/" + r.id);
     } catch (err) {
@@ -108,6 +109,7 @@ function CodeForm({ app, preset }) {
       </select>
     </label>
     <label>Title (optional)<input value=${title} maxlength="120" onInput=${(e) => setTitle(e.currentTarget.value)} /></label>
+    <${FolderField} app=${app} value=${home} onChange=${setHome} />
     <div><button type="submit" disabled=${busy || !m || !m.online || !cwd}>Start session</button></div>
     <p class="muted hint">In a code session, <code>${'/new <machine> "<project>" [profile] [mode]'}</code> starts another one.</p>
   </form>`;
@@ -165,19 +167,21 @@ const headings = { chat: "What's on your mind?", code: "Start claude on a machin
 
 export function NewView({ app, kind, preset }) {
   const tab = kind === "plan" && app.me.concierge ? "plan" : kind === "code" || !app.me.chat_enabled ? "code" : "chat";
-  const home = (preset && preset.home) || ""; // the folder the session will belong to (DESIGN §41.2)
+  // the folder the session will belong to (DESIGN §41.2): ?home= preselects it
+  const [home, setHome] = useState((preset && preset.home) || "");
+  useEffect(() => setHome((preset && preset.home) || ""), [preset && preset.home]);
   const go = (k) => app.navigate("/new?kind=" + k + (home ? "&home=" + encodeURIComponent(home) : ""), true);
   return html`<div class="main">
     <${TopBar} app=${app} title="New session" />
     <div class="scroller"><div class="page-body">
       <h2 class="hello">${headings[tab]}</h2>
-      ${home && html`<p class="muted new-home">${t("nav.new_in_folder", { name: home })}</p>`}
       <div class="tabs" role="tablist">
         ${app.me.chat_enabled && html`<button type="button" role="tab" aria-selected=${tab === "chat"} class=${cx("tab", tab === "chat" && "active")} onClick=${() => go("chat")}>Chat</button>`}
         <button type="button" role="tab" aria-selected=${tab === "code"} class=${cx("tab", tab === "code" && "active")} onClick=${() => go("code")}>Code</button>
         ${app.me.concierge && html`<button type="button" role="tab" aria-selected=${tab === "plan"} class=${cx("tab", tab === "plan" && "active")} onClick=${() => go("plan")}>Plan</button>`}
       </div>
-      ${tab === "chat" ? html`<${ChatForm} app=${app} home=${home} />` : tab === "plan" ? html`<${PlanForm} app=${app} />` : html`<${CodeForm} app=${app} preset=${preset} />`}
+      ${tab === "chat" ? html`<${ChatForm} app=${app} home=${home} setHome=${setHome} />` : tab === "plan" ? html`<${PlanForm} app=${app} />`
+        : html`<${CodeForm} app=${app} preset=${preset} home=${home} setHome=${setHome} />`}
     </div></div>
   </div>`;
 }

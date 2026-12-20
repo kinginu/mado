@@ -7,6 +7,7 @@ import * as marks from "../kb/marks.js";
 import { orderTop, folderOrder } from "../kb/tree_model.js";
 import { listPages, listFolders, listMaps, mapCounts, search, listSessions, getSession, unreadCounts, pageHref } from "../kb/pages_api.js";
 import { NewPageDialog } from "../kb/page_manage.js";
+import { FolderSelect, folderRows, folderExtras } from "../components/folderselect.js";
 import { onFresh } from "../kb/offline.js";
 import { fmtMin, fmtDay, eventName, labelName, goTo, canEdit } from "../kb/page_util.js";
 import { t } from "../i18n.js";
@@ -121,10 +122,10 @@ export function KBHomeView({ app }) {
     <div class="kbh" onClick=${onClick}>
       <div class="kbh-search"><input type="search" placeholder=${t("kb.home.search_ph")} title=${t("kb.home.search_title")} value=${q} aria-label=${t("kb.home.search")}
         onInput=${(/** @type {any} */ e) => { setQ(e.currentTarget.value); runSearch(e.currentTarget.value, scope); }} />
-        ${tops.length > 0 && html`<select aria-label=${t("kb.home.scope")} value=${scope} onChange=${(/** @type {any} */ e) => { setScope(e.currentTarget.value); runSearch(q, e.currentTarget.value); }}>
-          <option value="">${t("kb.home.all")}</option>${folders.map((f) => html`<option value=${f.path}>${f.path}</option>`)}</select>`}
+        ${tops.length > 0 && html`<${FolderSelect} rows=${folderRows(folders, folderExtras(app))} value=${scope} label=${t("kb.home.scope")} none=${t("kb.home.all")}
+          onChange=${(/** @type {string} */ v) => { setScope(v); runSearch(q, v); }} />`}
         ${editable && html`<button type="button" class="kbh-new" onClick=${() => setNewIn("")}>${t("kb.home.new_page")}</button>`}</div>
-      ${newIn != null && html`<${NewPageDialog} folder=${newIn} item=${newFor.item} title=${newFor.title} onClose=${() => setNewIn(null)}
+      ${newIn != null && html`<${NewPageDialog} folder=${newIn} extra=${folderExtras(app)} item=${newFor.item} title=${newFor.title} onClose=${() => setNewIn(null)}
         onCreated=${(/** @type {string} */ id) => app.navigate("/kb/pages/" + encodeURIComponent(id) + "?edit=1")} />`}
       ${hits && html`<section class="kbh-hits"><h2>${t("kb.home.results")} <small class="muted">${t("kb.home.n_hits", { n: hits.length })}${scope ? t("kb.home.under", { scope }) : ""}</small></h2>
         ${!hits.length && html`<p class="muted">${t("kb.home.no_hits")}</p>`}

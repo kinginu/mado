@@ -4,7 +4,6 @@ export default {
   "home.all_unread": "未読をすべて",
   "nav.admin": "管理",
   "nav.done": "done",
-  "nav.new_in_folder": "{name} に",
   "nav.started_count": "立てたセッション {n} 本中 {d} 本が done",
   "nav.started_from": "{title} から立てた",
   "nav.unfiled": "未分類",

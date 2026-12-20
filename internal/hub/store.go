@@ -175,6 +175,10 @@ func OpenStore(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := migrateActivity(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	st := &Store{db: db}
 	if err := st.backfillResumeChains(); err != nil {
 		db.Close()
@@ -769,6 +773,8 @@ type Session struct {
 	// Bytes what its events take on the hub (inline and blobs), BytesRaw their original size.
 	Origin, LastTS  string
 	Bytes, BytesRaw int64
+	// LastActivity is the newest event's time (Unix ms), the creation when none.
+	LastActivity int64
 }
 
 // Session kinds.
@@ -797,9 +803,9 @@ func (s *Store) CreateSession(x Session) error {
 	if x.State == "" {
 		x.State = proto.StateStarting
 	}
-	_, err := s.db.Exec(`INSERT INTO sessions(id,machine_id,owner_sub,cwd,profile_name,main_model,state,title,created_at,permission_mode,claude_session_id,kind,model,system,auto_policy,concierge,resumed_from,storage_v) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?)`,
+	_, err := s.db.Exec(`INSERT INTO sessions(id,machine_id,owner_sub,cwd,profile_name,main_model,state,title,created_at,permission_mode,claude_session_id,kind,model,system,auto_policy,concierge,resumed_from,storage_v,last_activity_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)`,
 		x.ID, x.MachineID, x.OwnerSub, x.CWD, x.ProfileName, x.MainModel, x.State, x.Title, now(), x.PermissionMode, x.ClaudeSessionID,
-		x.Kind, x.Model, x.System, x.Concierge, x.ResumedFrom, storageCurrent)
+		x.Kind, x.Model, x.System, x.Concierge, x.ResumedFrom, storageCurrent, nowMS())
 	return err
 }
 
@@ -808,14 +814,14 @@ const sessionCols = `s.id, s.machine_id, s.owner_sub, s.cwd, s.profile_name, s.m
 	COALESCE(s.resumed_by,''), COALESCE(s.resumed_from,''),
 	COALESCE(s.rate_limit,''), COALESCE(s.limited_until,0), COALESCE(s.limited_seq,0), COALESCE(s.limited_type,''),
 	COALESCE(s.auto_resume,1), COALESCE(s.resume_attempts,0),
-	COALESCE(s.origin,''), COALESCE(s.last_ts,''), COALESCE(s.bytes_inline,0)+COALESCE(s.bytes_blob,0), COALESCE(s.bytes_raw,0)`
+	COALESCE(s.origin,''), COALESCE(s.last_ts,''), COALESCE(s.bytes_inline,0)+COALESCE(s.bytes_blob,0), COALESCE(s.bytes_raw,0), COALESCE(s.last_activity_at,0)`
 
 func scanSession(sc interface{ Scan(...any) error }) (*Session, error) {
 	var x Session
 	err := sc.Scan(&x.ID, &x.MachineID, &x.OwnerSub, &x.CWD, &x.ProfileName, &x.MainModel, &x.State, &x.ClaudeSessionID, &x.Title, &x.CreatedAt, &x.LastError, &x.MachineName, &x.PermissionMode,
 		&x.Kind, &x.Model, &x.System, &x.AutoPolicy, &x.Concierge, &x.ResumedBy, &x.ResumedFrom,
 		&x.RateLimit, &x.LimitedUntil, &x.LimitedSeq, &x.LimitedType, &x.AutoResume, &x.ResumeAttempts,
-		&x.Origin, &x.LastTS, &x.Bytes, &x.BytesRaw)
+		&x.Origin, &x.LastTS, &x.Bytes, &x.BytesRaw, &x.LastActivity)
 	return &x, err
 }
 
@@ -880,7 +886,7 @@ func (s *Store) Session(id string) (*Session, error) {
 }
 
 func (s *Store) SessionsByOwner(sub string) ([]*Session, error) {
-	rows, err := s.db.Query(`SELECT `+sessionCols+` FROM sessions s LEFT JOIN machines m ON m.id=s.machine_id LEFT JOIN removed_machines rm ON rm.id=s.machine_id WHERE s.owner_sub=? ORDER BY s.created_at DESC LIMIT 200`, sub)
+	rows, err := s.db.Query(`SELECT `+sessionCols+` FROM sessions s LEFT JOIN machines m ON m.id=s.machine_id LEFT JOIN removed_machines rm ON rm.id=s.machine_id WHERE s.owner_sub=? ORDER BY s.last_activity_at DESC, s.created_at DESC LIMIT 200`, sub)
 	if err != nil {
 		return nil, err
 	}

@@ -199,12 +199,14 @@ var uiLocales = []string{"en", "ja"}
 var uiThemes = []string{"system", "light", "dark"}
 
 type apiSessionView struct {
-	ID             string `json:"id"`
-	Kind           string `json:"kind"`
-	Title          string `json:"title"`
-	State          string `json:"state"`
-	LastError      string `json:"last_error,omitempty"`
-	CreatedAt      string `json:"created_at"`
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Title     string `json:"title"`
+	State     string `json:"state"`
+	LastError string `json:"last_error,omitempty"`
+	CreatedAt string `json:"created_at"`
+	// LastActivity: the newest event's time (Unix ms), what the session list is ordered by.
+	LastActivity   int64  `json:"last_activity"`
 	Machine        string `json:"machine,omitempty"`
 	MachineID      string `json:"machine_id,omitempty"`
 	Online         bool   `json:"online"`
@@ -262,7 +264,7 @@ type apiSessionView struct {
 
 func (h *Hub) sessionView(s *Session) apiSessionView {
 	v := apiSessionView{ID: s.ID, Kind: s.Kind, Title: s.Title, State: s.State, LastError: s.LastError, CreatedAt: s.CreatedAt,
-		ResumedBy: s.ResumedBy, ResumedFrom: s.ResumedFrom, Origin: s.Origin, EndedAt: s.LastTS, Bytes: s.Bytes}
+		LastActivity: s.LastActivity, ResumedBy: s.ResumedBy, ResumedFrom: s.ResumedFrom, Origin: s.Origin, EndedAt: s.LastTS, Bytes: s.Bytes}
 	if s.IsChat() {
 		v.Model, v.System, v.Running, v.Online, v.Concierge = s.Model, s.System, h.runner.Running(s.ID), true, s.Concierge
 		if s.Kind == KindChat && !s.Concierge {
@@ -830,7 +832,11 @@ func (h *Hub) apiSend(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 		return
 	}
 	if err := h.codeSend(r.Context(), ws, s, text); err != nil {
-		apiError(w, http.StatusServiceUnavailable, err.Error())
+		st := http.StatusServiceUnavailable
+		if errors.Is(err, errSessionEnded) {
+			st = http.StatusConflict
+		}
+		apiError(w, st, err.Error())
 		return
 	}
 	h.clearDoneOnSend(ws, s)
@@ -838,7 +844,13 @@ func (h *Hub) apiSend(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 }
 
 // codeSend sends a typed message to a code session, with the context note the first time.
+// errSessionEnded refuses a message to a code session whose claude process has exited.
+var errSessionEnded = userError("this session has ended; resume it to continue")
+
 func (h *Hub) codeSend(ctx context.Context, ws *WebSession, s *Session, text string) error {
+	if s.State == proto.StateExited || s.State == proto.StateDetached {
+		return errSessionEnded
+	}
 	msg := &proto.UserMessage{SessionID: s.ID, Text: text}
 	note := h.pendingContextNote(s) // the project the session was started from (DESIGN §37.3)
 	if note != "" {

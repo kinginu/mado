@@ -689,7 +689,7 @@ func storeEventTx(tx *sql.Tx, sid string, seq int64, ts string, raw []byte, cb *
 	if n, _ := res.RowsAffected(); n != 1 {
 		return nil, nil
 	}
-	if err := storeParts(tx, sid, len(enc.lite), len(raw), enc.parts); err != nil {
+	if err := storeParts(tx, sid, len(enc.lite), len(raw), enc.parts, tsMS(ts)); err != nil {
 		return nil, err
 	}
 	if enc.cold != nil {

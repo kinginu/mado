@@ -4,7 +4,6 @@ export default {
   "home.all_unread": "All unread",
   "nav.admin": "Admin",
   "nav.done": "done",
-  "nav.new_in_folder": "In {name}",
   "nav.started_count": { one: "{d} of {n} started session done", other: "{d} of {n} started sessions done" },
   "nav.started_from": "started from {title}",
   "nav.unfiled": "Unfiled",

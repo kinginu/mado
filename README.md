@@ -198,19 +198,21 @@ web app:
 
 * **Sidebar**: New chat (with `[chat] enabled`), New code session, Today; then Home, Pages
   and Approvals (with a count badge); a search box that filters Recents by title; Recents
-  (chat and code, with a live state dot) grouped by home folder: projects first, then
-  folders, then Unfiled, each group collapsible with a + that starts a chat there, and
+  (chat and code, with a live state dot, the most recently active first) grouped by home
+  folder: projects first, then folders, each group ordered by its latest activity, then
+  Unfiled, each group collapsible with a + that starts a chat there, and
   toggles that show digest runs and terminal sessions; sessions the owner marked done sit
   in a collapsed `done` sub-section at the end of their group until the next message; a
-  session started from a chat sits under that chat, which shows how many of its started
+  session started from a chat sits under that chat (most recently active first, and its
+  activity counts for the chat's place), which shows how many of its started
   sessions are done (`1/2`). The user menu holds Settings, Model
   access, Usage, Audit, the admin pages (Users, Profiles & chat models, History, Machines)
   and Log out. Below 900 px the sidebar is a drawer behind the ☰ button.
 * **Home** (`/`): one search over projects, folders and pages, the project cards, where
   reading stopped and the folder tree in short. The New session form is at `/new`.
 * **Session home folders**: every session belongs to a home folder (a project's sessions
-  to the project), set in the details panel's Folder field; the + beside a folder in the
-  sidebar starts a chat in it.
+  to the project), set in the details panel's Folder field or in the New chat and New code
+  session forms; the + beside a folder in the sidebar starts a chat in it.
 * **All sessions** (`/sessions`): every session, those mado started and those recorded
   from terminals, filtered by origin, machine, project directory, time and text.
 * **Transcript**: Markdown rendered by the hub, tool calls grouped into chunks ("Bash ×3"),
@@ -232,14 +234,17 @@ web app:
   dropped or pasted files go to `.mado/inbox/` in the working directory with their path put
   in the message, and `/new <machine> <project> [profile] [mode]` starts another session.
   Chats and code sessions also accept `/new plan`, which opens a Plan session.
-* **Details panel** (right; a sheet behind the ⓘ button below 900 px): for code sessions the
-  machine, directory, profile, main model, the permission mode (a select that changes it
-  mid-session), "Auto decisions" with the auto switch (mado auto sessions), "Limits"
-  (subscription sessions), the Models panel and pending approvals, plus "New session here"; for chat sessions the model, the enabled tools, tokens
-  and cost this session and this month, and the attachments (generated images included).
-  Every session but Plan and digest sessions has a Folder field (its home folder or
-  project). Rename, Interrupt, Stop (code sessions and Claude Code chats) and Delete (Light
-  chats always; others once stopped).
+* **Details panel** (right; a sheet behind the ⓘ button below 900 px): on top the title,
+  state, done mark, machine, directory, Folder (its home folder or project; every session
+  but Plan and digest sessions) and the permission mode (a select that changes it
+  mid-session), then pending approvals when there are any. The rest are collapsible
+  sections whose closed line sums them up, remembered per section: Session (profile, main
+  model, "New session here", Resume), "Auto decisions" with the auto switch (mado auto
+  sessions), "Limits" (subscription sessions), Models, and for chats Usage (tokens and cost
+  this session and this month), Attachments (generated images included) and grants.
+  Rename, Stop (ends the current turn, while one runs), End session (code sessions and
+  Claude Code chats: claude exits, continuing needs Resume) and Delete (Light chats always;
+  others once ended).
 * **New session** (`/new`): a Chat tab (the backend, Claude Code or Light, its profile or
   model, the knowledge scope and an optional first message; see "Chats on Claude Code"),
   a Code tab (machine, project from the machine's list, profile, main model, permission mode)
@@ -1098,8 +1103,9 @@ Tick "diagnostics" to see hidden stderr lines such as `[claude-code:unrecognized
 In a session, the composer also accepts `/new <machine> <project> [profile] [mode]` (exact names from
 the machine's project list; default profile `subscription`, default mode `auto`; double-quote a path with spaces:
 `/new gpu1 "/home/me/my app"`). "New session here" in the details panel opens the form with
-the session's project preselected. Interrupt ends the current turn (also Esc in the
-composer); Stop ends the turn and lets claude exit.
+the session's project and folder preselected. Stop ends the current turn (also Esc in the
+composer); the session takes the next message. End session ends the turn and lets claude
+exit; a message sent after that is refused until you Resume.
 
 ## Every Claude Code session (complete session record)
 

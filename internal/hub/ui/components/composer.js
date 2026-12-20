@@ -1,5 +1,5 @@
 // The composer (DESIGN §17.5): Cmd/Ctrl+Enter sends (isSendKey in util.js), Enter is a
-// newline, Esc interrupts. Chat sessions take files (attach button, paste, drop: POST /api/files,
+// newline, Esc stops the turn. Chat sessions take files (attach button, paste, drop: POST /api/files,
 // then file_ids in the send) and have a model picker; code sessions show their
 // permission mode, accept `/new <machine> <project> [profile] [mode]` and put dropped
 // or pasted files into .mado/inbox/ of the working directory, naming them in the text.
@@ -134,7 +134,7 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
         : cc ? html`<span class="picker static" title="Claude Code chat: profile and main model">Claude Code · ${s.profile} · ${s.main_model}</span>`
         : html`<span class="picker static" title="Permission mode (change it in the details panel)">${permissionLabel(s)}</span>`}
       <span class="spacer"></span>
-      ${running && html`<button type="button" class="icon-btn stop" aria-label="Interrupt (Esc)" title="Interrupt (Esc)" onClick=${onInterrupt}><${IconStop} /></button>`}
+      ${running && html`<button type="button" class="icon-btn stop" aria-label=${t("panel.stop_esc")} title=${t("panel.stop_esc")} onClick=${onInterrupt}><${IconStop} /></button>`}
       <span class="send-hint" aria-hidden="true">${sendKeyLabel()}</span>
       <button type="submit" class="send" aria-label="Send" title=${`Send (${sendKeyLabel()})`} disabled=${!canSend}><${IconSend} /></button>
     </div>
