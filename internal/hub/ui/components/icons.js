@@ -26,3 +26,7 @@ export const IconDigest = () => svg(html`<path d="M5 6h14M5 10h14M5 14h9M5 18h6"
 export const IconDay = () => svg(html`<rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M9 3v4M15 3v4" />`);
 /** Approvals waiting (DESIGN §31.10): a shield with a check. */
 export const IconCheck = () => svg(html`<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z" /><path d="M8.5 12l2.5 2.5 4.5-5" />`);
+/** The Pages panel: a folder. */
+export const IconFolder = () => svg(html`<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" />`);
+/** The brand mark: a window (mado). */
+export const IconWindow = () => svg(html`<rect x="3.5" y="3.5" width="17" height="17" rx="3" /><path d="M12 3.5v17M3.5 12h17" />`);

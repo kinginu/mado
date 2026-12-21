@@ -17,6 +17,7 @@ import { IconInfo, IconMenu, IconPanel } from "../components/icons.js";
 import { baseState, cx, fmtClock, fmtUntil, tzName, windowName } from "../util.js";
 import { BodyContext, ExpandContext, ExternalNotice, isExternal, replaceSeq } from "../components/sessionrecord.js";
 import { PinSession } from "../kb/offline_ui.js";
+import { ResizeHandle } from "../components/resize.js";
 import { t } from "../i18n.js"; // the transcript kept for offline reading (DESIGN §33.22)
 
 const runningStates = new Set(["running", "waiting_approval"]);
@@ -433,6 +434,8 @@ export function SessionView({ id, app, dock = null }) {
 
   return html`
     <div class=${cx("main", dragging && "dragging")} ...${dragProps}>
+      ${!dock && html`<${ResizeHandle} name="panel" cssVar="--panel-w" min=${260} max=${640} side="end" grow=${-1} className="rz-panel"
+        target=${() => document.querySelector(".app > .panel")} label=${t("resize.panel")} />`}
       ${dock ? html`<${DockHead} s=${s} connected=${connected} onBack=${dock.onBack} full=${dock.full} />`
         : html`<${TopBar} app=${app} title=${s ? s.title || "Untitled" : ""} renaming=${renaming} onRename=${saveTitle}
         onStartRename=${() => setRenaming(true)} state=${s && (isExternal(s) ? "recorded" : s.state)} connected=${connected}

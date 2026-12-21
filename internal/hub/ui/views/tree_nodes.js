@@ -21,36 +21,7 @@ import { isOffline } from "../kb/offline.js";
 import { todayIn } from "../recutil.js";
 import { t, fmtAgo } from "../i18n.js";
 import { cx, baseState } from "../util.js";
-
-/** The explorer's address of a view node. */
-export function nodeHref(/** @type {string} */ path, /** @type {string} */ view, id = "") {
-  const q = new URLSearchParams();
-  if (path) q.set("folder", path);
-  q.set("view", view);
-  if (id) q.set("id", id);
-  return "/kb?" + q.toString();
-}
-
-/** A view node's label and glyph. */
-export function nodeLabel(/** @type {any} */ r) {
-  switch (r.view) {
-    case "sessions": return r.path ? t("tree.sessions") : t("tree.all_sessions");
-    case "work": return r.id ? t("tree.work") : t("tree.inbox_work");
-    case "map": return r.title || t("tree.map");
-    case "today": return t("nav.today");
-    case "records": return t("nav.records");
-    case "location": return t("tree.location");
-    case "inbox": return t("tree.inbox_items");
-    case "unfiled": return t("tree.unfiled");
-  }
-  return r.view;
-}
-const glyphs = /** @type {Record<string, string>} */ ({ sessions: "◔", unfiled: "◌", work: "☰", map: "◇", today: "◷", records: "▦", location: "⌖", inbox: "✉" });
-export function NodeGlyph({ view }) {
-  return html`<span class="nv-g nv-v" aria-hidden="true">${glyphs[view] || "·"}</span>`;
-}
-/** Map nodes draw from the offline store; the rest need the hub. */
-export const nodeOffline = (/** @type {string} */ view) => view === "map";
+import { nodeHref, nodeLabel, NodeGlyph, nodeOffline } from "../kb/nav_parts.js";
 
 /** The centre for a view node. `project` is the folder's project page, if any. */
 export function NodeView({ app, folder, view, id, project }) {

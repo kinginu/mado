@@ -320,7 +320,7 @@ section.pg-bookmarked > h2 .pg-bm svg, section.pg-bookmarked > h3 .pg-bm svg { f
 .pg-resume button { font: inherit; border: 0; cursor: pointer; border-radius: 8px; }
 .pg-resume-go { background: var(--pg-stroke); color: var(--bg); padding: 4px 12px; font-weight: 600; white-space: nowrap; }
 .pg-resume-x { background: none; color: var(--muted); font-size: 16px; }
-@media (min-width: 900px) { .pg-resume { left: calc(50% + var(--side-w) / 2); } }
+@media (min-width: 900px) { .pg-resume { left: calc(50% + var(--left-w) / 2); } }
 
 .pg-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0 4px; padding: 8px 12px; border-radius: 10px;
   font-size: 13.5px; border: 1px dashed color-mix(in oklch, var(--pg-stroke) 60%, transparent); }
@@ -375,7 +375,7 @@ section.pg-bookmarked > h2 .pg-bm svg, section.pg-bookmarked > h3 .pg-bm svg { f
 .pg-article pre.pg-diff { white-space: pre-wrap; }
 .pg-ins { background: color-mix(in oklch, var(--ok) 25%, transparent); text-decoration: none; }
 .pg-del { background: color-mix(in oklch, var(--err) 22%, transparent); text-decoration: line-through; }
-.pg-sheet { position: fixed; top: 60px; right: 16px; bottom: 16px; width: min(640px, calc(100vw - var(--side-w) - 48px)); overflow: auto; z-index: 20; box-shadow: var(--shadow); border-radius: 12px; }
+.pg-sheet { position: fixed; top: 60px; right: 16px; bottom: 16px; width: min(640px, calc(100vw - var(--left-w) - 48px)); overflow: auto; z-index: 20; box-shadow: var(--shadow); border-radius: 12px; }
 .pg-sheet .pg-versions { margin: 0; min-height: 100%; }
 .pg-verlist { list-style: none; padding: 0; margin: 4px 0 10px; }
 .pg-verlist li { padding: 2px 0; }

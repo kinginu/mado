@@ -5,6 +5,7 @@ import { html, useState, useEffect, useRef, useCallback } from "../lib.js";
 import { get, getCSRF } from "../api.js";
 import { Markdown } from "./transcript.js";
 import { toast } from "./toast.js";
+import { ResizeHandle } from "./resize.js";
 import { cx, fmtBytes } from "../util.js";
 import { t } from "../i18n.js";
 
@@ -186,6 +187,7 @@ export function FilesTab({ s, path, onPath }) {
 
   return html`<div class=${cx("files", path && "viewing")}>
     <div class="ft">
+      <${ResizeHandle} name="files" cssVar="--ft-w" min=${180} max=${560} side="end" grow=${1} label=${t("resize.files")} />
       <div class="ft-head">
         <div class="ft-root"><b>${base(root)}/</b><span class="muted small">${t("files.cwd")}</span><span class="spacer"></span>
           ${meta.writable && html`<button type="button" class="link small" onClick=${() => pick(root)}>↑ ${t("files.upload")}</button>`}

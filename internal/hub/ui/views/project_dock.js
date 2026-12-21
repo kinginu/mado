@@ -5,6 +5,7 @@
 import { html, useState, useEffect, useCallback } from "../lib.js";
 import { get } from "../api.js";
 import { toast } from "../components/toast.js";
+import { ResizeHandle } from "../components/resize.js";
 import { SessionView } from "./session.js";
 import { getProject, putSettings, startProjectChat, startProjectCode } from "../kb/projects_api.js";
 import { ArchiveBox } from "./project_archive.js";
@@ -122,6 +123,7 @@ export function ProjectDock({ app, project, sid, onSid, open, onClose }) {
   const running = sessions.filter((/** @type {any} */ s) => s.running), earlier = sessions.filter((/** @type {any} */ s) => !s.running);
 
   return html`<aside class=${cx("pc-dock", open && "open")} aria-label=${t("dock.title")}>
+    <${ResizeHandle} name="dock" cssVar="--dock-w" min=${300} max=${720} side="start" grow=${-1} label=${t("resize.dock")} />
     ${sid ? html`<${SessionView} key=${sid} id=${sid} app=${app}
         dock=${{ onOpen: (/** @type {string} */ id) => opened(id), onBack: () => { onSid(""); load(); }, full: (/** @type {MouseEvent} */ e) => { e.preventDefault(); app.navigate("/s/" + sid); } }} />`
       : html`<div class="dk-head"><b>${t("dock.title")}</b><span class="nv-n">${sessions.length}</span>

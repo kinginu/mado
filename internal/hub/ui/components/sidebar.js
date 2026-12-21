@@ -1,13 +1,11 @@
-// Left sidebar (DESIGN §17.5, §41.1): new chat / new code session, Today, then Home, Pages and
-// Approvals (count badge), search, recents grouped by home folder with kind icon and live state
-// dot, and a user menu with the settings and admin pages. Content lives in the tree, not here.
+// The Sessions panel of the left shell (DESIGN §17.5, §41.1): new chat / new code session, search,
+// recents grouped by home folder with kind icon and live state dot. Home, Pages, Today, Approvals
+// and the user menu sit on the shell's rail (shell.js). Content lives in the tree, not here.
 // Digest sessions (DESIGN §23.5) are hidden unless the filter is on; done sessions (§41.7)
 // sit in a closed "done" sub-section at the end of their group. A session another one started
 // sits under it when both are in the same list; the starter shows done/all of its children.
 import { html, useState, useWindowFocus } from "../lib.js";
-import { getCSRF } from "../api.js";
 import { IconChat, IconChevron, IconCode, IconDigest, IconInbox, IconPlan, IconPlus, IconSearch } from "./icons.js";
-import { IconDay } from "./icons.js";
 import { baseState, cx } from "../util.js";
 import { OriginMark } from "./sessionrecord.js";
 import { t } from "../i18n.js";
@@ -105,9 +103,8 @@ export function nestRows(/** @type {any[]} */ list) {
 // the flat list; unlike a group, present means open.
 const doneKey = (/** @type {string} */ g) => ":done:" + g;
 
-export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInProject = null, onNewInFolder = null }) {
+export function Sidebar({ me, sessions, current, path, onNewInProject = null, onNewInFolder = null }) {
   const [q, setQ] = useState("");
-  const [menu, setMenu] = useState(false);
   const [digests, setDigests] = useState(readDigestPref);
   const [external, setExternal] = useState(readExternalPref);
   const [collapsed, setCollapsed] = useState(readCollapsed);
@@ -160,24 +157,14 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
   };
   // nested by starter; a search shows its matches flat so none is hidden
   const rows = (/** @type {any[]} */ list) => needle ? list.map((s) => row(s)) : nestRows(list).map((r) => row(r.s, r.depth));
-  const kbOwn = path === "/kb/reading" || path === "/kb/access"; // not Pages'
-  const link = (href, label, title = "", extra = "") => html`<a class=${cx("nav", extra, (path === href || (path.startsWith(href + "/") && !(href === "/kb" && kbOwn))) && "active")}
-    href=${href} title=${title || undefined}>${label}</a>`;
-  return html`<aside class="sidebar" aria-label="sessions">
-    <div class="side-head"><a class="brand" href="/">mado</a></div>
+  const link = (/** @type {string} */ href, /** @type {string} */ label) => html`<a class=${cx("nav", path === href && "active")} href=${href}>${label}</a>`;
+  return html`<div class="side-body side-sessions">
     <div class="side-new">
       ${me.chat_enabled && html`<a class="new-btn" href="/new?kind=chat"><${IconPlus} /> ${t("nav.new_chat")}</a>`}
       <a class=${cx("new-btn", me.chat_enabled && "secondary")} href="/new?kind=code"><${IconCode} /> ${t("nav.new_code")}</a>
       ${me.inbox && !me.kb && html`<a class=${cx("new-btn", "secondary", path === "/inbox" && "active")} href="/inbox"><${IconInbox} /> ${t("nav.inbox")}</a>`}
-      ${me.records && html`<a class=${cx("new-btn", "secondary", path.startsWith("/day") && "active")} href="/day"><${IconDay} /> ${t("nav.today")}</a>`}
     </div>
-    <nav class="side-links" aria-label=${t("nav.main")}>
-      ${link("/", t("nav.home"))}
-      ${me.kb && link("/kb", t("nav.pages"), t("nav.pages_title"))}
-      ${link("/approvals", html`${t("nav.approvals")}${approvals > 0 && html`<span class="count-badge"
-        aria-label=${t("nav.approvals_waiting", { n: approvals })}>${approvals}</span>`}`, "", approvals > 0 && "pending")}
-      ${!me.kb && html`${link("/sessions", t("nav.all_sessions"))}${me.records && link("/records", t("nav.records"))}`}
-    </nav>
+    ${!me.kb && html`<nav class="side-links" aria-label=${t("nav.main")}>${link("/sessions", t("nav.all_sessions"))}${me.records && link("/records", t("nav.records"))}</nav>`}
     <label class="search"><${IconSearch} />
       <input type="search" placeholder=${t("nav.search")} value=${q} onInput=${(e) => setQ(e.currentTarget.value)} aria-label=${t("nav.search_sessions")} />
     </label>
@@ -225,29 +212,5 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
         });
       })()}
     </nav>
-    <div class="user">
-      <button type="button" class="user-btn" aria-expanded=${menu} onClick=${() => setMenu(!menu)}>
-        <span class="avatar">${(me.name || me.email || "?").slice(0, 1).toUpperCase()}</span>
-        <span class="u-name">${me.name || me.email}</span>
-        ${me.is_admin && html`<span class="badge">admin</span>`}
-      </button>
-      ${menu && html`<div class="user-menu">
-        <div class="muted u-email">${me.email}</div>
-        ${link("/settings", t("nav.settings"))}
-        ${me.kb && link("/kb/access", t("nav.model_access"), t("nav.model_access_title"))}
-        ${link("/events", t("nav.schedules"))}
-        ${link("/usage", t("nav.usage"))}
-        ${link("/audit", t("nav.audit"))}
-        ${me.is_admin && html`<div class="u-sub muted">${t("nav.admin")}</div>
-          ${link("/admin/users", t("nav.users"))}
-          ${link("/profiles", t("nav.profiles"))}
-          ${link("/history", t("nav.history"))}
-          ${link("/admin/machines", t("nav.machines"))}`}
-        <form method="post" action="/logout">
-          <input type="hidden" name="csrf" value=${getCSRF()} />
-          <button type="submit" class="link">${t("nav.logout")}</button>
-        </form>
-      </div>`}
-    </div>
-  </aside>`;
+  </div>`;
 }

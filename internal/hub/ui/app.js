@@ -2,7 +2,8 @@
 // session list for the sidebar. Plain ES modules, no build step.
 import { html, render, useState, useEffect, useCallback, useRef } from "./lib.js";
 import { get, setCSRF } from "./api.js";
-import { Sidebar } from "./components/sidebar.js";
+import { Shell, readSide, saveSide } from "./components/shell.js";
+import { usePagesTree } from "./kb/pages_panel.js";
 import { Toasts, toast } from "./components/toast.js";
 import { SessionView } from "./views/session.js";
 import { NewView } from "./views/new.js";
@@ -79,6 +80,11 @@ function kbView(/** @type {string} */ kind, /** @type {string} */ id, /** @type 
   return html`<${KBHomeView} app=${app} />`;
 }
 
+const NARROW = "(max-width: 900px)"; // the shell is a drawer, the right panel a sheet
+const KB_RE = /^\/kb(?:\/(pages|maps|sessions|reading|links|access|offline)(?:\/([^/]+))?)?$/;
+/** The explorer's routes: the /kb home, a folder or view node, a page. */
+const explorerPath = (/** @type {RegExpExecArray|null} */ k) => !!k && (!k[1] || (k[1] === "pages" && !!k[2]));
+
 function readPanelPref() {
   try { return localStorage.getItem("mado.panel") !== "closed"; } catch (e) { return true; }
 }
@@ -95,6 +101,8 @@ function App() {
   const [sheet, setSheet] = useState(false);
   const [panel, setPanel] = useState(readPanelPref);
   const [pageTypes, setPageTypes] = useState(/** @type {Record<string, string>|null} */ (null));
+  const [side, setSide] = useState(() => readSide(explorerPath(KB_RE.exec(location.pathname)) ? "pages" : "sessions"));
+  const [narrow, setNarrow] = useState(() => matchMedia(NARROW).matches);
   const refreshTimer = useRef(0);
   const approvalTimer = useRef(0);
 
@@ -176,6 +184,17 @@ function App() {
     };
   }, []);
 
+  // Escape closes the drawer or the sheet, unless a field or dialog has used the key
+  useEffect(() => {
+    if (!drawer && !sheet) return;
+    const onKey = (/** @type {KeyboardEvent} */ e) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      setDrawer(false); setSheet(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [drawer, sheet]);
+
   // a page made since the types were read: read them again (the project frame needs its type)
   useEffect(() => {
     const k = /^\/kb\/pages\/([^/]+)$/.exec(loc.path);
@@ -188,6 +207,28 @@ function App() {
     const t = loc.path.startsWith("/s/") ? (sessions.find((s) => "/s/" + s.id === loc.path) || {}).title : null;
     document.title = t ? `${t} · mado` : "mado";
   }, [loc, sessions]);
+
+  useEffect(() => {
+    const mq = matchMedia(NARROW), f = () => setNarrow(mq.matches);
+    mq.addEventListener("change", f);
+    return () => mq.removeEventListener("change", f);
+  }, []);
+  // the pages tree lives at the shell; it loads once the Pages panel or the explorer is first shown
+  const kb = KB_RE.exec(loc.path);
+  const params = new URLSearchParams(loc.search);
+  const onExplorer = explorerPath(kb);
+  const sm = /^\/s\/([^/]+)$/.exec(loc.path);
+  const sHome = sm ? (sessions.find((/** @type {any} */ s) => s.id === decodeURIComponent(sm[1])) || {}).home || "" : "";
+  const treeRoute = !kb ? { here: sHome } : kb[1] ? { pageID: kb[1] === "pages" ? decodeURIComponent(kb[2] || "") : "" }
+    : { folder: params.get("folder") || "", view: params.get("view") || "", viewID: params.get("id") || "" };
+  const kbOn = !!(me && me.kb);
+  const pagesShown = kbOn && side.panel === "pages" && (narrow ? drawer : !side.closed);
+  const setSideSaved = (/** @type {{panel: string, closed: boolean}} */ v) => { setSide(v); saveSide(v); };
+  const pt = usePagesTree({ me: me || {}, navigate, sessions }, { ...treeRoute, active: pagesShown || (kbOn && onExplorer),
+    onSlash: () => { if (!kbOn) return false; setSideSaved({ panel: "pages", closed: false }); if (narrow) setDrawer(true); } });
+  // a rail switch: another panel shows itself, the shown one folds away (not inside the drawer)
+  const onSwitch = (/** @type {string} */ id) => setSideSaved(narrow ? { ...side, panel: id }
+    : side.panel === id ? { panel: id, closed: !side.closed } : { panel: id, closed: false });
 
   if (!me && bootErr) return html`<div class="boot boot-err"><p>${bootErr}</p><button type="button" onClick=${() => location.reload()}>${t("app.retry")}</button></div>`;
   if (!me) return html`<div class="boot">mado</div>`;
@@ -218,14 +259,11 @@ function App() {
   };
   const m = /^\/s\/([^/]+)$/.exec(loc.path);
   const hm = /^\/history\/([^/]+)$/.exec(loc.path);
-  const params = new URLSearchParams(loc.search);
   const day = /^\/day(?:\/([^/]+))?$/.exec(loc.path);
   const rec = /^\/records(?:\/([^/]+))?$/.exec(loc.path);
   const recID = /^\/records\/id\/([^/]+)$/.exec(loc.path);
-  const kb = /^\/kb(?:\/(pages|maps|sessions|reading|links|access|offline)(?:\/([^/]+))?)?$/.exec(loc.path);
   const isOff = offline.isOffline();
   let view;
-  let explorer = false;
   if (m && isOff) view = html`<${KBOfflineTranscript} key=${m[1]} app=${app} id=${decodeURIComponent(m[1])} />`;
   else if (isOff && !(kb && me.kb)) view = html`<${OfflineElsewhere} app=${app} />`;
   else if (m) view = html`<${SessionView} key=${m[1]} id=${decodeURIComponent(m[1])} app=${app} />`;
@@ -244,10 +282,9 @@ function App() {
   else if (kb && me.kb && kb[1] === "pages" && kb[2] && pageTypes && pageTypes[decodeURIComponent(kb[2])] === "project" && !isOff) {
     view = html`<${ProjectFrame} key=${kb[2]} app=${app} id=${decodeURIComponent(kb[2])} search=${loc.search} />`;
   } else if (kb && me.kb && (!kb[1] || (kb[1] === "pages" && kb[2]))) {
-    // the explorer: the folder tree beside a folder listing or a page (DESIGN §37.4)
-    explorer = true;
+    // the explorer: a folder listing, a view node or a page beside the shell's Pages panel (DESIGN §37.4)
     const pid = kb[1] ? decodeURIComponent(kb[2] || "") : "", folder = params.get("folder") || "";
-    view = html`<${Explorer} app=${app} pageID=${pid} folder=${folder} view=${pid ? "" : params.get("view") || ""} viewID=${params.get("id") || ""}>${(/** @type {any} */ a) => (pid ? kbView("pages", pid, a)
+    view = html`<${Explorer} app=${app} tree=${pt} pageID=${pid} folder=${folder} view=${pid ? "" : params.get("view") || ""} viewID=${params.get("id") || ""}>${(/** @type {any} */ a) => (pid ? kbView("pages", pid, a)
       : folder ? html`<${FolderView} key=${folder} app=${a} path=${folder} />` : kbView("", "", a))}<//>`;
   } else if (kb && me.kb) view = kbView(kb[1] || "", decodeURIComponent(kb[2] || ""), app);
   else if (loc.path === "/" && me.kb && !isOff) view = html`<${HomeView} app=${app} />`;
@@ -263,9 +300,9 @@ function App() {
   else view = html`<${NewView} app=${app} kind=${params.get("kind") || ""}
     preset=${{ machine: params.get("machine") || "", cwd: params.get("cwd") || "", home: params.get("home") || "" }} />`;
 
-  return html`<div class=${cx("app", m && !isOff ? "has-panel" : "no-panel", m && !isOff && !panel && "panel-closed", drawer && "drawer-open", sheet && "sheet-open", explorer && "explorer")}>
-    <${Sidebar} me=${me} sessions=${sessions} current=${m ? m[1] : ""} path=${loc.path} approvals=${approvals.length} onNewInProject=${me.kb ? newInProject : null}
-      onNewInFolder=${me.kb && me.chat_enabled ? newInFolder : null} />
+  return html`<div class=${cx("app", m && !isOff ? "has-panel" : "no-panel", m && !isOff && !panel && "panel-closed", drawer && "drawer-open", sheet && "sheet-open", side.closed && "side-closed")}>
+    <${Shell} me=${me} sessions=${sessions} current=${m ? m[1] : ""} path=${loc.path} approvals=${approvals.length} onNewInProject=${me.kb ? newInProject : null}
+      onNewInFolder=${me.kb && me.chat_enabled ? newInFolder : null} side=${side} onSwitch=${onSwitch} pt=${pt} />
     ${view}
     ${((kb && me.kb) || isOff) && html`<${OfflineBar} />`}
     <div class="scrim" onClick=${() => { setDrawer(false); setSheet(false); }}></div>
