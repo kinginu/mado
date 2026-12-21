@@ -16,6 +16,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/kinginu/mado/internal/toolname"
 )
@@ -160,6 +162,131 @@ func TestFetchHTMLAndText(t *testing.T) {
 	}
 	if _, err := f.Fetch(context.Background(), srv.URL+"/404"); err == nil || !strings.Contains(err.Error(), "HTTP 404") {
 		t.Errorf("404: %v", err)
+	}
+}
+
+const rssFeed = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<channel><title>Otter News</title><link>https://otters.example/</link>
+<image><title>logo</title><url>https://otters.example/logo.png</url></image>
+<item><title>Older &amp; wiser</title><link>https://otters.example/older</link>
+<pubDate>Mon, 07 Dec 2026 09:00:00 GMT</pubDate>
+<description><![CDATA[<p>Otters <b>age</b> well.</p>]]></description>
+<content:encoded><![CDATA[<p>BODYTEXT one</p><img src="x.png">]]></content:encoded></item>
+<item><title>No date here</title><guid>https://otters.example/nodate</guid>
+<content:encoded><![CDATA[<p>Only a body, <i>no</i> summary.</p>]]></content:encoded></item>
+<item><title>Newest</title><link>https://otters.example/new</link><dc:date>2026-12-09T10:30:00+09:00</dc:date>
+<description>Fresh &lt;em&gt;news&lt;/em&gt;</description><content:encoded>BODYTEXT two</content:encoded></item>
+</channel></rss>`
+
+const atomFeed = `<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><title type="text">Releases</title>
+<link rel="self" href="https://rel.example/feed"/>
+<entry><title>v1.1</title><link rel="alternate" href="https://rel.example/v1.1"/><link rel="enclosure" href="https://rel.example/v1.1.tgz"/>
+<updated>2026-12-01T00:00:00Z</updated><content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>Fixes</p><p>things</p></div></content></entry>
+<entry><title type="html">v1.2 &lt;b&gt;beta&lt;/b&gt;</title><link href="https://rel.example/v1.2"/>
+<published>2026-12-05T00:00:00Z</published><updated>2026-12-06T00:00:00Z</updated>
+<summary type="html">&lt;p&gt;New &lt;b&gt;stuff&lt;/b&gt;&lt;/p&gt;</summary><content type="html">BODYTEXT</content></entry>
+</feed>`
+
+const rdfFeed = `<?xml version="1.0"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+<channel rdf:about="https://rdf.example/"><title>RDF news</title><items><rdf:Seq><rdf:li rdf:resource="https://rdf.example/1"/></rdf:Seq></items></channel>
+<item rdf:about="https://rdf.example/1"><title>First</title><link>https://rdf.example/1</link><dc:date>2026-12-02T08:00:00Z</dc:date><description>One</description></item>
+</rdf:RDF>`
+
+// manyItems is an RSS feed of n items, item i dated i hours after a base, each with a
+// long description.
+func manyItems(n, desc int) string {
+	var b strings.Builder
+	b.WriteString(`<rss version="2.0"><channel><title>Many</title>`)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "<item><title>Item %d</title><link>https://many.example/%d</link><pubDate>%s</pubDate><description>%s</description></item>",
+			i, i, base.Add(time.Duration(i)*time.Hour).Format(time.RFC1123Z), strings.Repeat("word ", desc/5))
+	}
+	b.WriteString(`</channel></rss>`)
+	return b.String()
+}
+
+func TestFetchFeeds(t *testing.T) {
+	cutFeed := rssFeed[:strings.Index(rssFeed, "<dc:date>")]
+	huge := manyItems(3000, 1000) // about 3.2 MB, past MaxFetchBytes
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := map[string][2]string{
+			"/rss":      {rssFeed, "application/rss+xml; charset=utf-8"},
+			"/atom":     {atomFeed, "application/atom+xml"},
+			"/rdf":      {rdfFeed, "text/xml"},
+			"/generic":  {rssFeed, "application/xml"},
+			"/as-html":  {rssFeed, "text/html"},
+			"/many":     {manyItems(40, 1000), "application/rss+xml"},
+			"/some":     {manyItems(5, 1000), "application/rss+xml"},
+			"/cut":      {cutFeed, "application/rss+xml"},
+			"/huge":     {huge, "application/rss+xml"},
+			"/notfeed":  {`<?xml version="1.0"?><note><to>Tove</to><body>Hi</body></note>`, "application/xml"},
+			"/broken":   {`<rss version="2.0"><channel><title>x</title><<<`, "text/xml"},
+			"/rdf-only": {`<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description/></rdf:RDF>`, "application/rdf+xml"},
+		}[r.URL.Path]
+		w.Header().Set("Content-Type", body[1])
+		io.WriteString(w, body[0])
+	}))
+	defer srv.Close()
+	f := &Fetcher{Guard: Guard{AllowPrivate: true}, MaxChars: 2000}
+	get := func(path string) string {
+		t.Helper()
+		out, err := f.Fetch(context.Background(), srv.URL+path)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if n := utf8.RuneCountInString(out[strings.Index(out, "\n\n")+2:]); n > f.MaxChars {
+			t.Errorf("%s: %d characters past the limit", path, n)
+		}
+		return out
+	}
+	wantRSS := "Title: Otter News\nURL: " + srv.URL + "%s\n\nRSS 2.0 feed: 3 items, newest first\n\n" +
+		"2026-12-09 01:30 UTC | Newest\nhttps://otters.example/new\nFresh news\n\n" +
+		"2026-12-07 09:00 UTC | Older & wiser\nhttps://otters.example/older\nOtters age well.\n\n" +
+		"no date | No date here\nhttps://otters.example/nodate\nOnly a body, no summary."
+	for _, p := range []string{"/rss", "/generic", "/as-html"} {
+		if out := get(p); out != fmt.Sprintf(wantRSS, p) {
+			t.Errorf("%s:\n%s", p, out)
+		}
+	}
+	wantAtom := "Title: Releases\nURL: " + srv.URL + "/atom\n\nAtom feed: 2 items, newest first\n\n" +
+		"2026-12-05 00:00 UTC | v1.2 beta\nhttps://rel.example/v1.2\nNew stuff\n\n" +
+		"2026-12-01 00:00 UTC | v1.1\nhttps://rel.example/v1.1\nFixes things"
+	if out := get("/atom"); out != wantAtom {
+		t.Errorf("atom:\n%s", out)
+	}
+	if out := get("/rdf"); !strings.Contains(out, "RSS 1.0 feed: 1 item,") || !strings.Contains(out, "2026-12-02 08:00 UTC | First\nhttps://rdf.example/1\nOne") {
+		t.Errorf("rdf:\n%s", out)
+	}
+
+	// Five items fit once the summaries are shortened; forty do not fit at all.
+	out := get("/some")
+	if !strings.Contains(out, "5 items") || strings.Count(out, "https://many.example/") != 5 || strings.Contains(out, "items shown") ||
+		!strings.Contains(out, "word…") || strings.Index(out, "Item 4") > strings.Index(out, "Item 0") {
+		t.Errorf("some:\n%s", out)
+	}
+	out = get("/many")
+	shown := strings.Count(out, "https://many.example/")
+	if shown < 10 || !strings.Contains(out, fmt.Sprintf("[%d of 40 items shown", shown)) || strings.Contains(out, "word") ||
+		!strings.Contains(out, "| Item 39\n") || strings.Contains(out, "| Item 0\n") || !strings.HasSuffix(out, fmt.Sprintf("https://many.example/%d", 40-shown)) {
+		t.Errorf("many: %d shown\n%s", shown, out)
+	}
+	if out := get("/huge"); !strings.Contains(out, "3000 items") || strings.Contains(out, "cut off") || !strings.Contains(out, "| Item 2999\n") {
+		t.Errorf("huge:\n%.400s", out)
+	}
+	if out := get("/cut"); !strings.Contains(out, "RSS 2.0 feed: 2 items") || !strings.Contains(out, "[The feed was cut off (the XML ends early)") ||
+		strings.Contains(out, "Newest") || !strings.Contains(out, "No date here") {
+		t.Errorf("cut:\n%s", out)
+	}
+
+	// Not a feed, or no item before the XML breaks: the text as before.
+	for _, p := range []string{"/notfeed", "/broken", "/rdf-only"} {
+		if out := get(p); strings.Contains(out, "feed:") || !strings.Contains(out, "<") {
+			t.Errorf("%s:\n%s", p, out)
+		}
 	}
 }
 

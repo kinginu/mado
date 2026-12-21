@@ -9,8 +9,9 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/arm64 darwin/amd64
 build:
 	$(GO) build -trimpath -ldflags "-X main.version=$(VERSION)" -o bin/mado ./cmd/mado
 
+# internal/hub takes about 14 minutes under -race, past go test's 10 minute default.
 test:
-	$(GO) test -race -count=1 ./...
+	$(GO) test -race -count=1 -timeout 30m ./...
 
 vet:
 	$(GO) vet ./...

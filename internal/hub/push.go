@@ -254,6 +254,11 @@ func shortTitle(t string) string {
 // notifyApproval tells the owner's devices that a request waits: no title, detail,
 // amounts or URLs of the request itself.
 func (h *Hub) notifyApproval(a *toolApproval) {
+	if a.SessionID == "" { // a card no session raised (an event job) is decided on the approvals page
+		h.enqueuePush(pushJob{owner: a.Owner, payload: pushPayload("Approval needed", shortTitle(a.Doc.Title), "/approvals", "approval-"+a.ID),
+			ttl: time.Hour, urgency: "high"})
+		return
+	}
 	h.notifyWaiting(a.Owner, a.SessionID, "/s/"+a.SessionID+"?approval="+a.ID, "approval-"+a.ID)
 }
 

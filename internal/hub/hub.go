@@ -85,6 +85,7 @@ type Hub struct {
 	push          *pushState         // nil: [push] off (DESIGN §31.9)
 	vaultState                       // credential broker requests in flight (DESIGN §32)
 	rec           *sessionRecord     // transcript ingestion and the storage pass (DESIGN §34)
+	events        eventState         // `mado event emit` (docs/events.md)
 
 	mu      sync.Mutex
 	workers map[string]*workerConn // machine id -> connection
@@ -234,6 +235,9 @@ func New(cfg *Config, store *Store, secrets *Secrets, opt Options) (*Hub, error)
 		return nil, err
 	}
 	if err := h.setupApprovals(); err != nil {
+		return nil, err
+	}
+	if err := h.setupEvents(); err != nil {
 		return nil, err
 	}
 	h.migrateInboxTasks()

@@ -378,3 +378,8 @@ allow_private = true                     # the SSRF guard refuses private/tailne
 # fetch_bodies = true                    # fetch the issue/PR body and the latest comment (≤ 4 KiB each)
 # received_events = false                # deferred: true is rejected
 # initial_days = 7                       # first poll looks back this far
+
+# Sessions started by `mado event emit` (docs/events.md). key_ref names the bearer token
+# in secrets.toml; leave [events] out to keep POST /api/events/emit off.
+# [events]
+# key_ref = "events"

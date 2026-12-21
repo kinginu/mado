@@ -150,6 +150,8 @@ session.
 | `DaemonLost` | Claude Code, a hub tool call cut off at the shim | 156 |  |
 | `HubLost` | Claude Code, a hub tool call cut off at the worker | 146 |  |
 | `DigestJobNoAsk` | Claude Code digest job, a permission prompt | 51 |  |
+| `FeedCut` | fetch_url result of a feed read only in part | 78 | the reason is a short phrase from `internal/tools` |
+| `FeedShown` | fetch_url result of a feed whose items do not all fit | 109 | quotes `fetch_max_chars` |
 
 ## Limits quoted in texts
 

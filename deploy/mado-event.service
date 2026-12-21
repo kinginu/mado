@@ -1,0 +1,14 @@
+# Sample systemd *user* unit, not installed by any script (docs/events.md).
+# Emits timer.hour.HH for the current hour in local time; the hub decides what runs.
+[Unit]
+Description=mado hourly event (timer.hour.HH)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# MADO_HUB_URL=https://mado.example.org and MADO_EVENT_TOKEN=<the [events] key>, mode 0600.
+EnvironmentFile=%h/.config/mado/event.env
+ExecStart=/bin/sh -c 'exec %h/.local/bin/mado event emit "timer.hour.$$(date +%%H)" --at "$$(date +%%Y-%%m-%%dT%%H:00:00%%:z)"'
+NoNewPrivileges=yes
+UMask=0077

@@ -970,6 +970,9 @@ func (h *Hub) appendNote(sessionID, text string) { h.appendNoteAs(sessionID, tex
 
 // appendNoteAs stores a note of a kind ("plan", "record_type") without running a turn.
 func (h *Hub) appendNoteAs(sessionID, text, kind string) {
+	if sessionID == "" { // a card no session raised (an event job) has no transcript
+		return
+	}
 	raw, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user",
 		"content": []any{messages.Block{Type: "text", Text: text}}}, "parent_tool_use_id": nil, "session_id": sessionID,
 		"mado_note": kind})

@@ -37,6 +37,8 @@ type startReq struct {
 	Profile   string `json:"profile,omitempty"`
 	Model     string `json:"model,omitempty"`
 	Caller    string `json:"caller,omitempty"` // the session that asked; "" from the UI
+	// Folder is the session's home; "" leaves it to the item's project (event jobs set it).
+	Folder string `json:"folder,omitempty"`
 }
 
 // normalize checks the request and fills the project's defaults (DESIGN §37.3).
@@ -45,6 +47,10 @@ func (h *Hub) normalizeStart(owner string, q *startReq) error {
 	q.Machine, q.CWD = strings.TrimSpace(q.Machine), strings.TrimSpace(q.CWD)
 	if q.Kind != "chat" && q.Kind != "code" {
 		return userError(`kind: "chat" or "code"`)
+	}
+	q.Folder = strings.Trim(strings.TrimSpace(q.Folder), "/")
+	if err := checkHome(q.Folder); err != nil {
+		return err
 	}
 	if q.Approach == "" || utf8.RuneCountInString(q.Approach) > 200 {
 		return userError("approach: 1 to 200 characters")
@@ -212,7 +218,11 @@ func (h *Hub) startWorkSession(ctx context.Context, owner string, q startReq) (s
 	if err != nil {
 		return id, 0, err
 	}
-	if err := h.startProject(ctx, owner, id, q.Project, nil); err != nil {
+	place := func() error { return h.startProject(ctx, owner, id, q.Project, nil) }
+	if q.Folder != "" { // the folder decides the project: the item's, another one, or none
+		place = func() error { return h.startHome(ctx, owner, id, q.Folder, nil) }
+	}
+	if err := place(); err != nil {
 		h.log.Warn("work session project", "session", id, "err", err)
 	}
 	s, err := h.store.Session(id)

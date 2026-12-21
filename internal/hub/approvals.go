@@ -296,8 +296,12 @@ func (h *Hub) setupApprovals() error {
 	return nil
 }
 
+// approvalAudit is "[session] id tool risk [scope]"; event job cards have no session.
 func approvalAudit(a *toolApproval) string {
-	s := a.SessionID + " " + a.ID + " " + a.Tool + " " + string(a.Doc.Risk)
+	s := a.ID + " " + a.Tool + " " + string(a.Doc.Risk)
+	if a.SessionID != "" {
+		s = a.SessionID + " " + s
+	}
 	if a.Scope != "" {
 		s += " " + a.Scope
 	}

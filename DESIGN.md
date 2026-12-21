@@ -1168,7 +1168,14 @@ parts. Not deployed. Deviations and choices:
   through go-readability and is rendered as text with headings (`## `) and list items
   (`- `); a page readability cannot parse falls back to the whole body. JSON, XML and
   `text/*` pass through; anything else (PDF, images) is a tool error. The result starts
-  with `Title:` and the final `URL:`.
+  with `Title:` and the final `URL:`. An RSS (0.9x, 1.0, 2.0) or Atom feed, known by its
+  root element in any XML, HTML or plain-text response, becomes an item list instead (date,
+  title, link, a summary without HTML; newest first, undated items last in feed order).
+  It is parsed as a stream up to 10 MB (`MaxFeedBytes`), keeping only the complete items,
+  so a feed past 2 MB or cut off still lists what it has and says so. To fit
+  `fetch_max_chars` the summaries shrink step by step down to none, then the oldest items
+  go, whole, with a note of how many are shown. A document that is not a feed, or breaks
+  before its first item, is text as before.
 * **Images.** gpt-image models get `output_format: "png"` and no `response_format` (the
   API refuses it for them, per the OpenAI spec); dall-e models get `response_format:
   "b64_json"`. The image is stored as a file of the session owner (`origin = generated`,

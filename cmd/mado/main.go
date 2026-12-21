@@ -56,6 +56,10 @@ const usage = `usage:
   mado hub tooleval --profile <p> | --chat-model <m> [--tasks a,b] [--repeat N] [--json] [--config hub.toml]
                                                  score a model on the hub tools (throwaway hub; calls the model)
   mado enroll --hub <url> --name <name> --code <code> [--token-file path]
+  mado event emit <name> --at <time> [--hub URL] [--token T]
+                                                 fire an event's jobs on the hub (docs/events.md)
+  mado event job set|list|rm … [--config hub.toml]
+  mado event log [--config hub.toml]             register event jobs; print what each event did
   mado worker [--config ~/.config/mado/worker.toml]
   mado vault check [--config ~/.config/mado/worker.toml] [--account name]
                                                  check the credential broker's setup (logs in, unlocks,
@@ -93,6 +97,8 @@ func main() {
 		err = runLocal(ctx, os.Args[2:])
 	case "enroll":
 		err = runEnroll(ctx, os.Args[2:])
+	case "event":
+		err = runEvent(ctx, os.Args[2:], os.Stdout)
 	case "worker":
 		err = runWorker(ctx, os.Args[2:])
 	case "vault":

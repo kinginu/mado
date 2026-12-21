@@ -25,9 +25,9 @@ export function ApprovalsView({ app, pending }) {
     ${recent === null ? html`<div class="muted">Loading…</div>` : decided.length === 0 ? html`<div class="muted empty">None yet.</div>`
       : html`<ul class="ta-recent">${decided.map((a) => html`<li key=${a.id}>
           <span class=${cx("ta-risk", "r-" + a.risk)}>${riskText[a.risk] || a.risk}</span>
-          <a href=${"/s/" + a.session_id + "?approval=" + a.id}>${a.title}</a>
+          ${a.session_id ? html`<a href=${"/s/" + a.session_id + "?approval=" + a.id}>${a.title}</a>` : html`<span>${a.title}</span>`}
           <span class=${"state s-ta-" + a.state}>${stateText[a.state] || a.state}</span>
-          <span class="muted small">${a.session_title} · ${fmtTime(new Date(a.decided_at || a.created_at).toISOString())}</span>
+          <span class="muted small">${a.session_title ? a.session_title + " · " : ""}${fmtTime(new Date(a.decided_at || a.created_at).toISOString())}</span>
         </li>`)}</ul>`}
   <//>`;
 }

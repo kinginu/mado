@@ -342,7 +342,8 @@ them, after offering to send unsent marks (or asking before discarding them offl
   (`kind = "brave"`, `key_ref`); the top 8 hits with title, URL and snippet. A local
   SearXNG: [docs/searxng.md](docs/searxng.md).
 * `fetch_url(url)`: on by default; 10 s, at most 2 MB, HTML turned into readable text
-  (go-readability), truncated at `fetch_max_chars` (20000).
+  (go-readability), truncated at `fetch_max_chars` (20000). An RSS or Atom feed (up to
+  10 MB) comes back as a list of its items, newest first, fitted to the same limit.
 * `generate_image(prompt, size?)`: the OpenAI Images API (`kind = "openai"`, `model`
   default `gpt-image-1`, `key_ref`). The image is stored as the user's file and shown in
   the chat; the model only hears that it was shown. Its token counts are priced through

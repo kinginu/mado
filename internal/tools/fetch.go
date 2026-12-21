@@ -25,7 +25,8 @@ const (
 	MaxFetchBytes = 2 << 20
 )
 
-// Fetcher is fetch_url: one guarded GET, HTML turned into readable text.
+// Fetcher is fetch_url: one guarded GET, HTML turned into readable text and an
+// RSS or Atom feed into a list of its items.
 type Fetcher struct {
 	Guard    Guard
 	MaxChars int
@@ -65,10 +66,11 @@ func (f *Fetcher) Fetch(ctx context.Context, raw string) (string, error) {
 	if resp.StatusCode >= 400 {
 		return "", Error(fmt.Sprintf("fetch failed: HTTP %d", resp.StatusCode))
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxFetchBytes+1))
-	if err != nil && len(data) == 0 {
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxFetchBytes+1))
+	if readErr != nil && len(body) == 0 {
 		return "", Error("fetch failed: could not read the page")
 	}
+	data := body
 	cut := len(data) > MaxFetchBytes
 	if cut {
 		data = data[:MaxFetchBytes]
@@ -79,6 +81,31 @@ func (f *Fetcher) Fetch(ctx context.Context, raw string) (string, error) {
 	if mt == "" {
 		mt = http.DetectContentType(data)
 		mt, _, _ = mime.ParseMediaType(mt)
+	}
+	max := f.MaxChars
+	if max <= 0 {
+		max = DefaultFetchMaxChars
+	}
+	if feedType(mt) {
+		// A feed is parsed as a stream, so it may go on past the first read.
+		more := &countReader{r: io.LimitReader(resp.Body, 0)}
+		if cut {
+			more.r = io.LimitReader(resp.Body, MaxFeedBytes+1-int64(len(body)))
+		}
+		fd, perr := parseFeed(io.MultiReader(bytes.NewReader(body), more))
+		if fd != nil {
+			if perr != nil {
+				if more.err == nil {
+					more.err = readErr
+				}
+				fd.cut = feedCutReason(int64(len(body))+more.n, more.err, perr)
+			}
+			out := "URL: " + final.String() + "\n"
+			if fd.title != "" {
+				out = "Title: " + oneLine(fd.title, 300) + "\n" + out
+			}
+			return out + "\n" + feedText(fd, max), nil
+		}
 	}
 	var title, text string
 	switch {
@@ -100,10 +127,6 @@ func (f *Fetcher) Fetch(ctx context.Context, raw string) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		text = "(no readable text on this page)"
-	}
-	max := f.MaxChars
-	if max <= 0 {
-		max = DefaultFetchMaxChars
 	}
 	if n := utf8.RuneCountInString(text); n > max {
 		r := []rune(text)

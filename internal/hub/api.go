@@ -93,6 +93,7 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	h.basisRoutes(mux)   // the basis of statements (DESIGN §39.7)
 	// The complete session record: lookup, storage, ingestion status (DESIGN §34.10).
 	h.sessionRecordRoutes(mux)
+	h.eventRoutes(mux) // `mado event emit` (docs/events.md)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

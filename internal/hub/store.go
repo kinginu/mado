@@ -65,6 +65,18 @@ CREATE INDEX IF NOT EXISTS plans_session ON plans(session_id);
 CREATE TABLE IF NOT EXISTS prices(model TEXT PRIMARY KEY, json TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'config', config_json TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '', config_value TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT 'config');
+CREATE TABLE IF NOT EXISTS event_jobs(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, event TEXT NOT NULL, owner_sub TEXT NOT NULL,
+  page_id TEXT NOT NULL, section_id TEXT NOT NULL, kind TEXT NOT NULL, profile TEXT NOT NULL DEFAULT '', folder TEXT NOT NULL DEFAULT '',
+  item INTEGER NOT NULL, rev INTEGER NOT NULL DEFAULT 1, approved_version INTEGER NOT NULL DEFAULT 0, approved_hash TEXT NOT NULL DEFAULT '',
+  approved_at INTEGER NOT NULL DEFAULT 0, last_session TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS event_jobs_event ON event_jobs(event);
+CREATE TABLE IF NOT EXISTS event_emits(id INTEGER PRIMARY KEY, name TEXT NOT NULL, at TEXT NOT NULL, received_at INTEGER NOT NULL,
+  done_at INTEGER NOT NULL DEFAULT 0, UNIQUE(name, at));
+CREATE TABLE IF NOT EXISTS event_log(id INTEGER PRIMARY KEY, emit_id INTEGER NOT NULL, event TEXT NOT NULL, at TEXT NOT NULL,
+  job_id INTEGER NOT NULL DEFAULT 0, job TEXT NOT NULL DEFAULT '', outcome TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '', approval_id TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS event_log_emit ON event_log(emit_id);
+CREATE INDEX IF NOT EXISTS event_log_approval ON event_log(approval_id) WHERE approval_id != '';
 `
 
 // migrations add columns to databases created by earlier versions.

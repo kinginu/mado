@@ -1,0 +1,11 @@
+# Sample systemd *user* timer for deploy/mado-event.service, not installed by any script.
+# No Persistent=: a run missed while the machine was off is not caught up (docs/events.md).
+[Unit]
+Description=mado hourly event
+
+[Timer]
+OnCalendar=hourly
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

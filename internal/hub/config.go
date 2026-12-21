@@ -49,6 +49,7 @@ type Config struct {
 	Archive     ArchiveConfig   `toml:"archive"`   // DESIGN §38
 	Work        WorkConfig      `toml:"work"`      // DESIGN §39
 	Drawio      DrawioConfig    `toml:"drawio"`
+	Events      EventsConfig    `toml:"events"` // docs/events.md
 }
 
 // DrawioConfig is [drawio]: the draw.io web app that draws and edits page diagrams.
@@ -56,6 +57,13 @@ type DrawioConfig struct {
 	// Dir is an unpacked copy of draw.io's src/main/webapp (deploy/install-drawio.sh);
 	// "" or a directory without the viewer turns diagrams into their text description.
 	Dir string `toml:"dir"`
+}
+
+// EventsConfig is [events]: sessions started by `mado event emit` (docs/events.md).
+type EventsConfig struct {
+	// KeyRef names the secrets-file key a caller sends as its bearer token; "" turns
+	// POST /api/events/emit off.
+	KeyRef string `toml:"key_ref"`
 }
 
 // WorkConfig is [work]: work items and the sessions started on them (DESIGN §39).

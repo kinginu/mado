@@ -52,7 +52,7 @@ const fieldOf = (/** @type {any} */ a, /** @type {string} */ k) => (((a.detail &
 /**
  * @param {{a:any, onDecided:(a:any)=>void, link?:boolean}} props
  */
-export function ToolApprovalCard({ a, onDecided, link }) {
+export function ToolApprovalCard({ a, onDecided, link: linkProp }) {
   const [busy, setBusy] = useState(false);
   const [scope, setScope] = useState("once");
   const [rejecting, setRejecting] = useState(false);
@@ -66,6 +66,7 @@ export function ToolApprovalCard({ a, onDecided, link }) {
     return () => clearInterval(t);
   }, [a && a.state]);
   if (!a) return null;
+  const link = linkProp && !!a.session_id; // a card no session raised (an event job) is decided where it is listed
   const scopes = a.scopes || ["once"];
   const pending = a.state === "pending" && !(a.expires_at && a.expires_at <= Date.now());
   const decide = async (/** @type {any} */ body) => {

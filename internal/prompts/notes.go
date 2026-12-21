@@ -72,3 +72,10 @@ const (
 	HubLost        = "mado: the connection to the hub was lost during this call, so its outcome is unknown (the tool may or may not have run); check before trying again"
 	DigestJobNoAsk = "mado: a digest job runs without permission prompts."
 )
+
+// Notes in fetch_url's item list of an RSS or Atom feed: why the feed was cut off
+// (a short reason), and the items shown when not all fit (shown, total, the limit).
+const (
+	FeedCut   = "[The feed was cut off (%s); its later items are missing.]"
+	FeedShown = "[%d of %d items shown, the newest; the older ones did not fit in %d characters, even without summaries.]"
+)
