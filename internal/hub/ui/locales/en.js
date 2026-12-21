@@ -7,6 +7,7 @@ import work from "./en_work.js";
 import files from "./en_files.js";
 import nav from "./en_nav.js";
 import panel from "./en_panel.js";
+import events from "./en_events.js";
 
 export default {
   ...kb,
@@ -15,6 +16,7 @@ export default {
   ...files,
   ...nav,
   ...panel,
+  ...events,
   "app.offline_boot": "Cannot reach the hub (offline, or the VPN is off)",
   "app.retry": "Retry",
   "api.timeout": "No answer from the hub in 60 s; the text was kept, try again",

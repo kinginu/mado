@@ -8,8 +8,9 @@ jobs decide what.
 
 ## Registering a job
 
-Jobs are kept in the hub database and edited with the CLI, which opens the database
-directly like the other admin commands (`--config` defaults to `hub.toml`):
+Jobs are kept in the hub database. Their owner edits them on the Schedules page (below);
+the CLI opens the database directly like the other admin commands (`--config` defaults to
+`hub.toml`):
 
 ```
 mado event job set nightly-check --event timer.hour.03 --user <owner sub> \
@@ -29,6 +30,31 @@ mado event job rm nightly-check
 
 A new job, and any change to a job's fields, leaves it **unapproved**. Every change is in
 the audit log (`event_job_create`, `event_job_change`, `event_job_remove`).
+
+## The Schedules page
+
+The account menu's **Schedules** (`/events`) lists your own jobs with their event, the
+section of the brief, the work item, whether the job is approved for the section's current
+text, and the last run with its detail. Below it are a form to add a job and the recent
+runs of your jobs.
+
+- **When** offers the hours of the hourly timer (`timer.hour.HH`, the local hour of the
+  machine that runs the timer; the hub does not convert it), or any other event name.
+- **Preview** reads the section exactly as an event would and shows the whole text with
+  its version. **Add and approve** is possible only after it, for that page and section.
+- Adding approves the text shown, in the same step as the job is stored
+  (`event_job_approve` in the audit log). If the section changed between the preview and
+  the press, the hub refuses and asks you to preview again. A job that could not start
+  (no such work item, a code job without the project's machine and directory) is refused
+  with the reason.
+- If the section changes later, the job shows "needs approval" and the next event raises
+  the card as described below. **Edit** fills the form with the job; adding it again
+  approves the new text.
+- **Remove** deletes the job; its log rows stay.
+
+Job names are unique across the hub. The page lists, changes and removes only your own
+jobs; a name another user's job holds is refused. When `[events] key_ref` is not set the
+page still works and says that events will not arrive.
 
 ## Approval
 
@@ -103,5 +129,6 @@ were updated. A row left at `starting` means the hub stopped during the start.
    `systemctl --user enable --now mado-event.timer`. The service emits
    `timer.hour.HH` (the local hour) with the hour's start as the time. mado's install
    scripts do not install these units.
-5. Register jobs for the hours you want (`--event timer.hour.03`), let the first event
-   raise the card, and approve it.
+5. Add jobs for the hours you want on the Schedules page, which approves them, or
+   register them with the CLI (`--event timer.hour.03`), let the first event raise the
+   card, and approve it.

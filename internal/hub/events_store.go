@@ -171,20 +171,105 @@ func (s *Store) SetEventJob(j *EventJob, by string) (changed bool, err error) {
 	return true, nil
 }
 
+// errEventJobTaken refuses a name that another user's job holds (names are unique).
+var errEventJobTaken = errors.New("the job name is taken")
+
+// setApprovedEventJob is SetEventJob for the owner's own form: in the same write the job is
+// approved for the section version and text the owner saw. Another owner's job is refused.
+func (s *Store) setApprovedEventJob(j *EventJob, version int64, hash, by string) (created bool, err error) {
+	if err := j.Check(); err != nil {
+		return false, err
+	}
+	if version <= 0 || hash == "" {
+		return false, errors.New("an approval needs the section version and hash")
+	}
+	now := time.Now().UnixMilli()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	old, err := scanEventJob(tx.QueryRow(`SELECT `+eventJobCols+` FROM event_jobs WHERE name=?`, j.Name))
+	var id int64
+	action, approve := "", true
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		res, err := tx.Exec(`INSERT INTO event_jobs(name, event, owner_sub, page_id, section_id, kind, profile, folder, item, rev,
+			approved_version, approved_hash, approved_at, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,?,?)`,
+			j.Name, j.Event, j.Owner, j.Page, j.Section, j.Kind, j.Profile, j.Folder, j.Item, version, hash, now, now, now)
+		if err != nil {
+			return false, err
+		}
+		id, _ = res.LastInsertId()
+		action, created = "event_job_create", true
+	case err != nil:
+		return false, err
+	case old.Owner != j.Owner:
+		return false, errEventJobTaken
+	case old.fields() == j.fields():
+		id = old.ID
+		approve = old.ApprovedVersion != version || old.ApprovedHash != hash
+		if !approve {
+			break
+		}
+		if _, err := tx.Exec(`UPDATE event_jobs SET approved_version=?, approved_hash=?, approved_at=? WHERE id=?`,
+			version, hash, now, id); err != nil {
+			return false, err
+		}
+	default:
+		id = old.ID
+		action = "event_job_change"
+		if _, err := tx.Exec(`UPDATE event_jobs SET event=?, page_id=?, section_id=?, kind=?, profile=?, folder=?, item=?,
+			rev=rev+1, approved_version=?, approved_hash=?, approved_at=?, updated_at=? WHERE id=?`,
+			j.Event, j.Page, j.Section, j.Kind, j.Profile, j.Folder, j.Item, version, hash, now, now, id); err != nil {
+			return false, err
+		}
+	}
+	cur, err := scanEventJob(tx.QueryRow(`SELECT `+eventJobCols+` FROM event_jobs WHERE id=?`, id))
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	*j = *cur
+	if action != "" {
+		s.Audit(by, action, eventJobAudit(j))
+	}
+	if approve {
+		s.Audit(by, "event_job_approve", fmt.Sprintf("%s rev=%d v=%d form", j.Name, j.Rev, version))
+	}
+	return created, nil
+}
+
 // RemoveEventJob deletes a job; false when there is none.
 func (s *Store) RemoveEventJob(name, by string) (bool, error) {
+	return s.removeEventJob(name, "", by)
+}
+
+// removeEventJob deletes a job of owner ("" = any owner); false when there is none.
+func (s *Store) removeEventJob(name, owner, by string) (bool, error) {
 	j, err := s.EventJob(name)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && owner != "" && j.Owner != owner) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if _, err := s.db.Exec(`DELETE FROM event_jobs WHERE id=?`, j.ID); err != nil {
+	res, err := s.db.Exec(`DELETE FROM event_jobs WHERE id=? AND owner_sub=?`, j.ID, j.Owner)
+	if err != nil {
 		return false, err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return false, nil
 	}
 	s.Audit(by, "event_job_remove", eventJobAudit(j))
 	return true, nil
+}
+
+// ownEventJobs are owner's jobs by event and name.
+func (s *Store) ownEventJobs(owner string) ([]*EventJob, error) {
+	return s.eventJobs(`owner_sub=? ORDER BY event, name`, owner)
 }
 
 func eventJobAudit(j *EventJob) string {
@@ -250,13 +335,13 @@ type EventLogRow struct {
 
 func (s *Store) addEventLog(emitID int64, event, at string, j *EventJob, outcome, detail, sid, aid string) int64 {
 	var jobID int64
-	var job string
+	var job, owner string
 	if j != nil {
-		jobID, job = j.ID, j.Name
+		jobID, job, owner = j.ID, j.Name, j.Owner
 	}
 	now := time.Now().UnixMilli()
-	res, err := s.db.Exec(`INSERT INTO event_log(emit_id, event, at, job_id, job, outcome, detail, session_id, approval_id, created_at, updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?)`, emitID, event, at, jobID, job, outcome, detail, sid, aid, now, now)
+	res, err := s.db.Exec(`INSERT INTO event_log(emit_id, event, at, job_id, job, owner_sub, outcome, detail, session_id, approval_id, created_at, updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, emitID, event, at, jobID, job, owner, outcome, detail, sid, aid, now, now)
 	if err != nil {
 		return 0
 	}
@@ -308,4 +393,19 @@ func (s *Store) EventLog(event string, limit int) ([]EventLogRow, error) {
 		rows[i], rows[j] = rows[j], rows[i]
 	}
 	return rows, err
+}
+
+// ownEventLog is owner's newest limit rows, newest first.
+func (s *Store) ownEventLog(owner string, limit int) ([]EventLogRow, error) {
+	return s.eventLog(`owner_sub=? ORDER BY id DESC LIMIT ?`, owner, limit)
+}
+
+// lastJobLog is the newest row of a job; rows from before the job was created belong to
+// an earlier job that had its id.
+func (s *Store) lastJobLog(j *EventJob) *EventLogRow {
+	rows, err := s.eventLog(`owner_sub=? AND job_id=? AND created_at>=? ORDER BY id DESC LIMIT 1`, j.Owner, j.ID, j.CreatedAt)
+	if err != nil || len(rows) == 0 {
+		return nil
+	}
+	return &rows[0]
 }

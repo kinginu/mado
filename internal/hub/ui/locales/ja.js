@@ -6,6 +6,7 @@ import work from "./ja_work.js";
 import files from "./ja_files.js";
 import nav from "./ja_nav.js";
 import panel from "./ja_panel.js";
+import events from "./ja_events.js";
 
 export default {
   ...kb,
@@ -14,6 +15,7 @@ export default {
   ...files,
   ...nav,
   ...panel,
+  ...events,
   "app.offline_boot": "ハブに接続できない（オフラインか，VPN が切れている）",
   "api.timeout": "60 秒たってもハブから返事がありません。本文は残してあります。もう一度送ってください",
   "app.retry": "もう一度",

@@ -131,6 +131,8 @@ var migrations = []string{
 	`ALTER TABLE users ADD COLUMN locale TEXT DEFAULT ''`,
 	// The colour theme (DESIGN §40): light, dark or system; '' = never set.
 	`ALTER TABLE users ADD COLUMN theme TEXT DEFAULT ''`,
+	// Event log rows carry their job's owner, so the browser lists a user's own rows only.
+	`ALTER TABLE event_log ADD COLUMN owner_sub TEXT DEFAULT ''`,
 }
 
 type Store struct {

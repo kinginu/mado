@@ -235,6 +235,7 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
         <div class="muted u-email">${me.email}</div>
         ${link("/settings", t("nav.settings"))}
         ${me.kb && link("/kb/access", t("nav.model_access"), t("nav.model_access_title"))}
+        ${link("/events", t("nav.schedules"))}
         ${link("/usage", t("nav.usage"))}
         ${link("/audit", t("nav.audit"))}
         ${me.is_admin && html`<div class="u-sub muted">${t("nav.admin")}</div>

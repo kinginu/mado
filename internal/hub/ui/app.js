@@ -19,6 +19,7 @@ import { DayView } from "./views/day.js";
 import { TypeView, TypesIndexView, RecordView } from "./views/records.js";
 import { LocationView } from "./views/location.js";
 import { ApprovalsView } from "./views/approvals.js";
+import { EventsView } from "./views/events.js";
 import { KBHomeView } from "./views/kb_home.js";
 import { HomeView } from "./views/home.js";
 import { Explorer, FolderView } from "./views/explorer.js";
@@ -45,7 +46,7 @@ import { t, initLocale, setLocale, onLocale } from "./i18n.js";
 initLocale();
 
 /** Paths the SPA handles (ui.go serves the shell for the same list). */
-const spaPaths = new Set(["/", "/new", "/usage", "/settings", "/admin/users", "/profiles", "/history", "/audit", "/admin/enroll", "/admin/machines", "/inbox", "/approvals"]);
+const spaPaths = new Set(["/", "/new", "/usage", "/settings", "/admin/users", "/profiles", "/history", "/audit", "/admin/enroll", "/admin/machines", "/inbox", "/approvals", "/events"]);
 function spaRoute(/** @type {string} */ path) {
   return spaPaths.has(path) || /^\/(s|history)\/[^/]+$/.test(path) ||
     /^\/(day|records)(\/[^/]+)?$/.test(path) || /^\/records\/id\/[^/]+$/.test(path) || // the records pages (DESIGN §29.9)
@@ -255,6 +256,7 @@ function App() {
     const name = decodeURIComponent(loc.path.slice("/machines/".length));
     view = html`<${MachineView} key=${name} app=${app} name=${name} />`;
   }
+  else if (loc.path === "/events") view = html`<${EventsView} app=${app} />`;
   else if (loc.path === "/approvals") view = html`<${ApprovalsView} app=${app} pending=${approvals} />`;
   else if (loc.path === "/usage") view = html`<${UsageView} app=${app} search=${loc.search} />`;
   else if (loc.path === "/settings") view = html`<${SettingsView} app=${app} />`;

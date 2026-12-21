@@ -50,6 +50,7 @@ func (h *Hub) setupEvents() error {
 func (h *Hub) eventRoutes(mux *http.ServeMux) {
 	// No cookie, no CSRF: the bearer token of [events] key_ref.
 	mux.HandleFunc("POST /api/events/emit", h.handleEmit)
+	h.eventUIRoutes(mux)
 }
 
 // EmitResult is the answer to an emit: the rows of the pair, earlier ones for a repeat.
