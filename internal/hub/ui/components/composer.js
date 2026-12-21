@@ -7,7 +7,7 @@ import { html, useState, useRef, useEffect } from "../lib.js";
 import { api } from "../api.js";
 import { toast } from "./toast.js";
 import { IconClip, IconSend, IconStop } from "./icons.js";
-import { cx, fmtBytes, permissionLabel, isSendKey, sendKeyLabel } from "../util.js";
+import { cx, fmtBytes, permissionLabel, isSendKey, sendKeyLabel, isApple } from "../util.js";
 import { uploadFile, refusal } from "./files.js";
 import { t } from "../i18n.js";
 
@@ -15,6 +15,8 @@ let nextLocal = 1;
 // A send the hub never answers (a dropped connection, a stuck hub) ends with an error
 // and the text kept, instead of a composer that stays disabled.
 const sendTimeoutMs = 60000;
+// Where the send-key hint goes: "bar" beside the send button, "below" on its own line under the box.
+const HINT_AT = "bar";
 
 /**
  * @param {{s:any, chatModels:any[], running:boolean, onSent:(r:any)=>void, onInterrupt:()=>void,
@@ -115,6 +117,7 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
   const placeholder = s.concierge ? "What do you want to start?" : isChat || cc ? "Message mado, or /new plan"
     : 'Message, or /new <machine> "<project>" [profile] [mode], or /new plan';
 
+  const hint = html`<span class=${cx("send-hint", HINT_AT === "below" && "below")} aria-hidden="true">${isApple() ? t("panel.send_hint_mac") : t("panel.send_hint")}</span>`;
   return html`<form class="composer" onSubmit=${(e) => { e.preventDefault(); send(); }}>
     ${files.length > 0 && html`<div class="chips">${files.map((f) => html`<span key=${f.local} class=${cx("chip", !f.id && "loading")}>
       <span class="c-name">${f.name}</span><span class="muted"> ${f.id ? fmtBytes(f.size) : inbox ? t("files.to_inbox") : "uploading…"}</span>
@@ -135,8 +138,8 @@ export function Composer({ s, chatModels, running, onSent, onInterrupt, onModel,
         : html`<span class="picker static" title="Permission mode (change it in the details panel)">${permissionLabel(s)}</span>`}
       <span class="spacer"></span>
       ${running && html`<button type="button" class="icon-btn stop" aria-label=${t("panel.stop_esc")} title=${t("panel.stop_esc")} onClick=${onInterrupt}><${IconStop} /></button>`}
-      <span class="send-hint" aria-hidden="true">${sendKeyLabel()}</span>
+      ${HINT_AT === "bar" && hint}
       <button type="submit" class="send" aria-label="Send" title=${`Send (${sendKeyLabel()})`} disabled=${!canSend}><${IconSend} /></button>
     </div>
-  </form>`;
+  </form>${HINT_AT === "below" && hint}`;
 }

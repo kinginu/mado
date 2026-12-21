@@ -6,7 +6,7 @@
 // sits under it when both are in the same list; the starter shows done/all of its children.
 import { html, useState, useWindowFocus } from "../lib.js";
 import { getCSRF } from "../api.js";
-import { IconChat, IconCode, IconDigest, IconInbox, IconPlan, IconPlus, IconSearch } from "./icons.js";
+import { IconChat, IconChevron, IconCode, IconDigest, IconInbox, IconPlan, IconPlus, IconSearch } from "./icons.js";
 import { IconDay } from "./icons.js";
 import { baseState, cx } from "../util.js";
 import { OriginMark } from "./sessionrecord.js";
@@ -195,7 +195,7 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
           return html`<div key=${key} class=${cx("r-done", cls)}>
             <div class="r-dhead">
               <button type="button" class="r-caret" aria-expanded=${shut ? "false" : "true"} title=${shut ? t("nav.expand") : t("nav.collapse")}
-                onClick=${() => toggleGroup(key)}>${shut ? "▸" : "▾"}</button>
+                onClick=${() => toggleGroup(key)}><${IconChevron} /></button>
               <span class="r-dtitle muted">${t("nav.done")} <span class="r-count">${done.length}</span></span>
             </div>
             ${!shut && rows(done)}</div>`;
@@ -214,7 +214,7 @@ export function Sidebar({ me, sessions, current, path, approvals = 0, onNewInPro
           return html`<div key=${"g:" + g.id} class=${cx("r-group", here && "here")}>
             <div class="r-ghead">
               <button type="button" class="r-caret" aria-expanded=${shut ? "false" : "true"} title=${shut ? t("nav.expand") : t("nav.collapse")}
-                onClick=${() => toggleGroup(g.id || "-")}>${shut ? "▸" : "▾"}</button>
+                onClick=${() => toggleGroup(g.id || "-")}><${IconChevron} /></button>
               ${g.id ? html`<a class="r-gtitle" href=${href} title=${g.id}>${g.title}</a>`
                 : html`<span class="r-gtitle muted">${t("nav.unfiled")}</span>`}
               ${g.id && plus && html`<button type="button" class="icon-btn r-plus" title=${t("nav.new_in_project", { name: g.title })}

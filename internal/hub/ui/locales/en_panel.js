@@ -96,6 +96,8 @@ export default {
   "panel.revoke": "Revoke",
   "panel.role_main": "main",
   "panel.role_sub": "subagent",
+  "panel.send_hint": "Ctrl + Enter to send",
+  "panel.send_hint_mac": "Command + Enter to send",
   "panel.session": "Session",
   "panel.session_details": "Session details",
   "panel.started_sessions": "Started sessions",

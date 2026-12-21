@@ -96,6 +96,8 @@ export default {
   "panel.revoke": "取り消す",
   "panel.role_main": "メイン",
   "panel.role_sub": "サブエージェント",
+  "panel.send_hint": "Ctrl + Enter to send",
+  "panel.send_hint_mac": "Command + Enter to send",
   "panel.session": "セッション",
   "panel.session_details": "セッションの詳細",
   "panel.started_sessions": "始めたセッション",

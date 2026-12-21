@@ -7,6 +7,7 @@ const svg = (path, cls = "icon") => html`<svg class=${cls} viewBox="0 0 24 24" w
 export const IconChat = () => svg(html`<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" />`);
 export const IconCode = () => svg(html`<path d="M4 17l6-5-6-5" /><path d="M12 19h8" />`);
 export const IconPlus = () => svg(html`<path d="M12 5v14M5 12h14" />`);
+export const IconChevron = () => svg(html`<path d="M6 9l6 6 6-6" />`);
 export const IconMenu = () => svg(html`<path d="M4 6h16M4 12h16M4 18h16" />`);
 export const IconInfo = () => svg(html`<circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" />`);
 export const IconClip = () => svg(html`<path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9" />`);

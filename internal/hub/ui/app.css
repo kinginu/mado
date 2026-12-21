@@ -151,23 +151,40 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent); }
 .recent.active { background: var(--bg-user); color: var(--fg); }
 /* recents grouped by project (DESIGN §37.5) */
 .r-group { margin: 2px 0 6px; }
-.r-ghead { display: flex; align-items: center; gap: 2px; padding: 2px 6px 0 8px; }
-.r-caret { background: none; border: 0; padding: 0 2px; width: 18px; color: var(--muted); font-size: 11px; cursor: pointer; }
-.r-gtitle { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 650; color: var(--fg-soft); text-decoration: none;
+.r-ghead, .r-dhead { position: relative; display: flex; align-items: center; gap: 2px; min-height: 30px; border-radius: 8px; }
+.r-ghead { padding: 0 6px; }
+.r-ghead:hover, .r-dhead:hover { background: var(--bg-soft); }
+.r-caret {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px;
+  background: none; border: 0; padding: 0; color: var(--muted); cursor: pointer;
+}
+/* the caret's hit area is the whole header row; the title link and the + button sit above it */
+.r-caret::after { content: ""; position: absolute; inset: 0; border-radius: 8px; }
+.r-caret:focus-visible { outline: none; }
+.r-caret:focus-visible::after { box-shadow: inset 0 0 0 2px var(--accent); }
+.r-caret .icon { width: 16px; height: 16px; transition: transform .15s; }
+.r-caret[aria-expanded="false"] .icon { transform: rotate(-90deg); }
+a.r-gtitle, .r-plus { position: relative; z-index: 1; }
+.r-gtitle { flex: 0 1 auto; min-width: 0; font-size: 12.5px; font-weight: 650; color: var(--fg-soft); text-decoration: none;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 a.r-gtitle:hover { text-decoration: underline; }
 .r-group.here .r-gtitle { color: var(--accent); }
-.r-plus { padding: 2px; }
+.r-plus { margin-left: auto; padding: 2px; }
+.r-ghead .r-plus:hover { background: var(--border); }
 .r-plus .icon { width: 15px; height: 15px; }
 .r-group .recent { padding-left: 22px; }
 /* done sessions: a sub-section at the end of each group, one level in (DESIGN §41.7) */
-.r-dhead { display: flex; align-items: center; gap: 2px; padding: 1px 6px 0 22px; }
+.r-dhead { min-height: 28px; padding: 0 6px 0 20px; }
 .r-dtitle { font-size: 12px; font-weight: 500; }
 .r-done .r-count { font-weight: 400; }
 .r-group .r-done .recent { padding-left: 36px; }
 .r-done .recent .r-title { color: var(--muted); }
 .r-done-flat { margin-top: 10px; padding-top: 4px; border-top: 1px solid var(--border); }
-.r-done-flat .r-dhead { padding-left: 8px; }
+.r-done-flat .r-dhead { padding-left: 6px; }
+@media (pointer: coarse) {
+  .r-ghead, .r-dhead { min-height: 44px; }
+  .r-plus { padding: 10px; }
+}
 /* sessions under the session that started them, and the starter's done/all count (§41.9) */
 .recent.nest-1 { padding-left: 26px; }
 .recent.nest-2 { padding-left: 42px; }
@@ -420,9 +437,10 @@ caption { text-align: left; color: var(--muted); font-size: 12px; padding: 4px 0
 .picker:hover { background: var(--bg-soft); }
 .picker.static { cursor: default; }
 .send { border-radius: 10px; padding: 7px; background: var(--accent); color: var(--accent-fg); }
-/* Shortcut hint beside the send button; touch-first devices have no such key */
-.send-hint { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; user-select: none; }
-@media (hover: none) and (pointer: coarse) { .send-hint { display: none; } }
+/* Shortcut hint, beside the send button or under the box; touch-first devices have no such key */
+.send-hint { flex: none; color: var(--muted); white-space: nowrap; user-select: none; }
+.send-hint.below { display: block; max-width: var(--col); margin: 6px auto 0; padding: 0 12px; text-align: right; }
+@media (hover: none) and (pointer: coarse) { .send-hint, .send-hint.below { display: none; } }
 .stop { color: var(--err); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .chip {
