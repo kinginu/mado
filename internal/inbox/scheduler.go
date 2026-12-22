@@ -35,6 +35,11 @@ type Scheduler struct {
 	FirstDelay func() time.Duration
 	// Now is the clock handed to collectors.
 	Now func() time.Time
+	// AfterPoll, when set, is called after every poll of an account that was not
+	// stopped, with the items it added (the hub's alerts judge them).
+	AfterPoll func(a *Account, added int)
+	// Rand returns a duration in [0, n); tests fix it (default math/rand).
+	Rand func(n time.Duration) time.Duration
 
 	mu      sync.Mutex
 	ctx     context.Context
@@ -153,8 +158,25 @@ func (s *Scheduler) run(ctx context.Context, id string) {
 		if err != nil && !errors.Is(err, ErrBusy) {
 			s.log().Warn("inbox: poll failed", "account", a.Name, "kind", a.Kind, "err", err)
 		}
-		wait = time.Duration(a.IntervalS+a.BackoffS) * time.Second
+		wait = s.nextWait(a)
 	}
+}
+
+// jitterPct is the share of the interval a poll may come early or late, so a fixed
+// period does not look mechanical to the source.
+const jitterPct = 10
+
+// nextWait is the interval ±10 % (never below MinInterval) plus the backoff.
+func (s *Scheduler) nextWait(a *Account) time.Duration {
+	iv := time.Duration(a.IntervalS) * time.Second
+	if span := iv * jitterPct / 100; span > 0 {
+		r := s.Rand
+		if r == nil {
+			r = func(n time.Duration) time.Duration { return rand.N(n) }
+		}
+		iv += r(2*span+1) - span
+	}
+	return max(iv, MinInterval*time.Second) + time.Duration(a.BackoffS)*time.Second
 }
 
 // PollNow runs one poll of an account out of band (the API's "Poll now"); ErrBusy
@@ -203,6 +225,9 @@ func (s *Scheduler) poll(ctx context.Context, id string) (int, error) {
 	}
 	if serr := s.Store.SaveRun(id, msg, backoff); serr != nil {
 		s.log().Error("inbox: save run", "account", a.Name, "err", serr)
+	}
+	if s.AfterPoll != nil {
+		s.AfterPoll(a, added)
 	}
 	return added, err
 }

@@ -3,7 +3,9 @@ package hub
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/kinginu/mado/internal/inbox"
@@ -34,6 +36,9 @@ func (h *Hub) saveInboxTask(owner, title, body string, digestID int64, itemIDs [
 	if h.records == nil {
 		return 0, fmt.Errorf("records are off")
 	}
+	if id := h.proposedFor(owner, itemIDs); id != 0 {
+		return 0, fmt.Errorf("work item #%d already proposes a task for these items; do not propose it again", id)
+	}
 	d := map[string]any{"kind": "task", "title": title, "status": "proposed", "updated": h.today(owner)}
 	if body != "" {
 		d["summary"] = body
@@ -48,6 +53,44 @@ func (h *Hub) saveInboxTask(owner, title, body string, digestID int64, itemIDs [
 		return 0, err
 	}
 	return r.ID, nil
+}
+
+// proposedFor is a proposed work item whose inbox links are exactly these items, 0 when none.
+func (h *Hub) proposedFor(owner string, itemIDs []int64) int64 {
+	if len(itemIDs) == 0 {
+		return 0
+	}
+	want := map[string]bool{}
+	for _, l := range inboxLinks(itemIDs) {
+		want[l] = true
+	}
+	rows, err := h.store.db.Query(`SELECT id, data FROM records WHERE user_id=? AND type=? AND deleted_at=0
+		AND json_extract(data,'$.status')='proposed' AND data LIKE ?`, owner, workType, `%"`+inboxLinks(itemIDs[:1])[0]+`"%`)
+	if err != nil {
+		return 0
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var data string
+		if rows.Scan(&id, &data) != nil {
+			continue
+		}
+		var d struct {
+			Links []string `json:"links"`
+		}
+		_ = json.Unmarshal([]byte(data), &d)
+		got := map[string]bool{}
+		for _, l := range d.Links {
+			if strings.HasPrefix(l, "inbox:") {
+				got[l] = true
+			}
+		}
+		if len(got) == len(want) && maps.EqualFunc(got, want, func(a, b bool) bool { return a == b }) {
+			return id
+		}
+	}
+	return 0
 }
 
 // inboxTaskWorkID is the work item an inbox task was copied to, 0 when none.

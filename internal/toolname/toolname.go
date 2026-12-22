@@ -81,3 +81,6 @@ const Approve = "approve"
 
 // Decide is the auto-mode classifier's forced tool.
 const Decide = "decide"
+
+// AlertVerdict is the inbox alert judge's forced tool.
+const AlertVerdict = "alert_verdict"

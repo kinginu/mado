@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -79,6 +80,11 @@ type Account struct {
 	LastError string          `json:"last_error"`
 	BackoffS  int             `json:"backoff_s"`
 	CreatedAt string          `json:"created_at"`
+	// Alert is "PAGE#SECTION", the page section that holds the owner's interests as
+	// prose; set, every new item is judged against it and a match is pushed.
+	Alert string `json:"alert"`
+	// NoDigest keeps the account's items out of digests (stored as digest = 0).
+	NoDigest bool `json:"-"`
 }
 
 // AllowPrivate reads the allow_private flag every kind may have in its config.
@@ -101,6 +107,17 @@ const (
 	StateNew      = "new"
 	StateRead     = "read"
 	StateArchived = "archived"
+	// StateExpired: a new item the digest window passed by; never summarised.
+	StateExpired = "expired"
+)
+
+// Alert verdicts of an item (inbox_items.verdict); "" for an item no alert looked at.
+const (
+	VerdictPending = "pending" // waits for the judge
+	VerdictStale   = "stale"   // older than [inbox.alert] max_age when its turn came
+	VerdictDup     = "dup"     // the same post as an earlier item (dup_of)
+	VerdictMatch   = "match"   // pushed
+	VerdictNo      = "no"
 )
 
 // Task states and sources.
@@ -180,10 +197,26 @@ func Validate(a *Account, keys map[string]string) error {
 	if len(a.Config) == 0 {
 		a.Config = json.RawMessage(`{}`)
 	}
+	if a.Alert != "" {
+		if _, _, ok := AlertRef(a.Alert); !ok {
+			return fmt.Errorf("account %s: alert must be a page section, PAGE#SECTION", a.Name)
+		}
+	}
 	if err := k.Validate(a.Config, a.KeyRef, keys); err != nil {
 		return fmt.Errorf("account %s: %w", a.Name, err)
 	}
 	return nil
+}
+
+var alertRefRe = regexp.MustCompile(`^([^#\s]{1,200})#([^#\s]{1,200})$`)
+
+// AlertRef splits an account's alert reference into page and section.
+func AlertRef(s string) (page, section string, ok bool) {
+	m := alertRefRe.FindStringSubmatch(strings.TrimSpace(s))
+	if m == nil {
+		return "", "", false
+	}
+	return m[1], m[2], true
 }
 
 // DecodeStrict decodes a kind's config with unknown fields refused.

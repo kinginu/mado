@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,6 +69,19 @@ type DigestTools struct {
 
 	mu    sync.Mutex
 	count int
+	sets  map[string]bool // the item sets proposed so far in this run
+}
+
+// itemSet is a set of ids as a key: sorted, without repeats.
+func itemSet(ids []int64) string {
+	u := slices.Clone(ids)
+	slices.Sort(u)
+	u = slices.Compact(u)
+	parts := make([]string, len(u))
+	for i, id := range u {
+		parts[i] = strconv.FormatInt(id, 10)
+	}
+	return strings.Join(parts, ",")
 }
 
 func (t *DigestTools) Defs() []messages.Tool { return []messages.Tool{ProposeTaskDef()} }
@@ -100,23 +114,34 @@ func (t *DigestTools) Propose(title, body string, itemIDs []int64) (tools.Result
 			ids = append(ids, id)
 		}
 	}
+	key := itemSet(ids)
+	if key != "" && t.sets[key] {
+		return tools.Result{}, tools.Error("a task for these items was already proposed in this digest; do not propose it again")
+	}
 	task := &Task{OwnerSub: t.Owner, Title: title, Body: body, State: TaskProposed, Source: TaskByModel, DigestID: t.DigestID, ItemIDs: ids}
+	var id int64
 	if t.Save != nil {
 		if err := CleanTask(task); err != nil {
 			return tools.Result{}, tools.Error(err.Error())
 		}
-		id, err := t.Save(t.Owner, task.Title, task.Body, t.DigestID, ids)
-		if err != nil {
+		var err error
+		if id, err = t.Save(t.Owner, task.Title, task.Body, t.DigestID, ids); err != nil {
 			return tools.Result{}, tools.Error(err.Error())
 		}
-		t.count++
-		return tools.Result{Text: fmt.Sprintf("Task #%d proposed to the user.", id)}, nil
-	}
-	if err := t.Store.InsertTask(task); err != nil {
-		return tools.Result{}, tools.Error(err.Error())
+	} else {
+		if err := t.Store.InsertTask(task); err != nil {
+			return tools.Result{}, tools.Error(err.Error())
+		}
+		id = task.ID
 	}
 	t.count++
-	return tools.Result{Text: fmt.Sprintf("Task #%d proposed to the user.", task.ID)}, nil
+	if key != "" {
+		if t.sets == nil {
+			t.sets = map[string]bool{}
+		}
+		t.sets[key] = true
+	}
+	return tools.Result{Text: fmt.Sprintf("Task #%d proposed to the user.", id)}, nil
 }
 
 // SaveTaskFunc stores a task a digest proposed and returns its id.

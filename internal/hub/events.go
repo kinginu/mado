@@ -242,23 +242,34 @@ func (h *Hub) jobBrief(ctx context.Context, j *EventJob) (string, int64, error) 
 	if h.kb == nil || h.records == nil {
 		return "", 0, userError("the knowledge base or the records are off on this hub")
 	}
-	p, err := h.kb.store.Page(ctx, j.Owner, j.Page)
+	text, version, err := h.sectionText(ctx, j.Owner, j.Page, j.Section)
 	if err != nil {
-		return "", 0, userError("no page " + j.Page)
+		return "", 0, err
 	}
-	sec, err := h.kb.store.GetSection(ctx, j.Owner, p.ID, j.Section)
-	if err != nil {
-		return "", 0, userError(fmt.Sprintf("page %s has no section %s", j.Page, j.Section))
-	}
-	text, err := h.kb.reader.Section(ctx, p, j.Section, kb.ReaderOptions{})
-	if err != nil {
-		return "", 0, userError(fmt.Sprintf("page %s has no section %s", j.Page, j.Section))
-	}
-	text = strings.TrimSpace(text)
 	if len(text) > maxBrief {
 		return "", 0, userError(fmt.Sprintf("the section text is %d bytes; a brief holds at most %d", len(text), maxBrief))
 	}
-	return text, sec.Version, nil
+	return text, version, nil
+}
+
+// sectionText is a page section's reader text (nested sections included) and its version.
+func (h *Hub) sectionText(ctx context.Context, owner, page, section string) (string, int64, error) {
+	if h.kb == nil {
+		return "", 0, userError("the knowledge base is off on this hub")
+	}
+	p, err := h.kb.store.Page(ctx, owner, page)
+	if err != nil {
+		return "", 0, userError("no page " + page)
+	}
+	sec, err := h.kb.store.GetSection(ctx, owner, p.ID, section)
+	if err != nil {
+		return "", 0, userError(fmt.Sprintf("page %s has no section %s", page, section))
+	}
+	text, err := h.kb.reader.Section(ctx, p, section, kb.ReaderOptions{})
+	if err != nil {
+		return "", 0, userError(fmt.Sprintf("page %s has no section %s", page, section))
+	}
+	return strings.TrimSpace(text), sec.Version, nil
 }
 
 func briefHash(s string) string {

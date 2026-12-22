@@ -42,7 +42,9 @@ function ItemBody({ it, onState }) {
     ${full.title && body && body !== full.title && html`<div class="item-title">${full.title}</div>`}
     ${body && html`<div class="item-text">${body}</div>`}
     <div class="item-meta muted small">${fmtTime(full.ts)} · ${full.account}${full.kind ? " · " + full.kind : ""}
-      ${full.author ? " · @" + full.author : ""} · #${full.id}</div>
+      ${full.author ? " · @" + full.author : ""} · #${full.id}${full.dup_count > 0 ? ` · posted ${full.dup_count + 1} times` : ""}
+      ${full.dup_of ? ` · repeats #${full.dup_of}` : ""}</div>
+    ${full.verdict && full.verdict !== "pending" && html`<div class="item-meta muted small">Alert: ${full.verdict}${full.verdict_reason ? " · " + full.verdict_reason : ""}</div>`}
     <div class="buttons">
       ${full.url && html`<a class="button secondary" href=${full.url} target="_blank" rel="noopener noreferrer nofollow">Open ↗</a>`}
       ${onState && full.state !== "read" && html`<button type="button" class="secondary" onClick=${() => onState(full, "read")}>Read</button>`}
@@ -59,6 +61,8 @@ function ItemRow({ it, open, onToggle, onState }) {
         <span class="item-time">${shortTime(it.ts)}</span>
         <span class="pill item-acct">${it.account}</span>
         ${it.author && html`<span class="item-author">${it.author}</span>`}
+        ${it.verdict === "match" && html`<span class="pill">match</span>`}
+        ${it.dup_count > 0 && html`<span class="pill" title="the same text was posted again">×${it.dup_count + 1}</span>`}
       </span>
       <span class="item-line2">${itemHead(it)}</span>
     </button>
@@ -66,7 +70,7 @@ function ItemRow({ it, open, onToggle, onState }) {
   </li>`;
 }
 
-function ItemsTab({ app, accounts }) {
+function ItemsTab({ app, accounts, focus }) {
   const [account, setAccount] = useState("");
   const [state, setState] = useState("new");
   const [q, setQ] = useState("");
@@ -76,7 +80,9 @@ function ItemsTab({ app, accounts }) {
   const [open, setOpen] = useState(0);
   const timer = useRef(0);
   const params = (/** @type {number} */ before) => {
-    const p = new URLSearchParams({ state, limit: "50" });
+    // "match" is not a state: every state, the items an alert pushed.
+    const p = new URLSearchParams({ state: state === "match" ? "all" : state, limit: "50" });
+    if (state === "match") p.set("verdict", "match");
     if (account) p.set("account", account);
     if (query) p.set("q", query);
     if (before) p.set("before", String(before));
@@ -119,10 +125,12 @@ function ItemsTab({ app, accounts }) {
         ${mine.map((a) => html`<option key=${a.id} value=${a.id}>${a.name}${a.new_items ? ` (${a.new_items})` : ""}</option>`)}
       </select>
       <select aria-label="State" value=${state} onChange=${(e) => setState(e.currentTarget.value)}>
-        <option value="new">New</option><option value="read">Read</option><option value="archived">Archived</option><option value="all">All</option>
+        <option value="new">New</option><option value="read">Read</option><option value="archived">Archived</option>
+        <option value="expired">Expired</option><option value="match">Matched</option><option value="all">All</option>
       </select>
       ${state === "new" && items && items.length > 0 && html`<button type="button" class="secondary" onClick=${markAll}>Mark all read</button>`}
     </div>
+    ${focus > 0 && html`<${RefItem} id=${focus} onClose=${() => app.navigate("/inbox", true)} />`}
     ${!items ? html`<div class="muted">Loading…</div>`
       : items.length === 0 ? html`<div class="muted empty-inbox">${query ? "No match." : state === "new" ? "Nothing new." : "No items."}
           ${mine.length === 0 && html`<div class="small">You have no inbox accounts yet${app.me.is_admin ? "; add one under Accounts." : "; an admin adds them."}</div>`}</div>`
@@ -151,8 +159,8 @@ function DigestCard({ d, currency, onRef }) {
   };
   return html`<section class="card digest">
     <div class="digest-meta muted small">
-      ${[fmtTime(d.created_at), d.item_count + " items", d.accounts.join(", "), d.executor + (d.model ? " (" + d.model + ")" : ""),
-        d.cost ? fmtMoney(d.cost, currency) : ""].filter(Boolean).join(" · ")}
+      ${[fmtTime(d.created_at), d.item_count + " items", d.expired ? d.expired + " expired" : "", d.accounts.join(", "),
+        d.executor + (d.model ? " (" + d.model + ")" : ""), d.cost ? fmtMoney(d.cost, currency) : ""].filter(Boolean).join(" · ")}
       ${d.session_id && html` · <a href=${"/s/" + d.session_id}>transcript</a>`}
     </div>
     ${d.state === "running" && html`<p class="notice">Writing the digest…</p>`}
@@ -167,6 +175,7 @@ function DigestsTab({ app }) {
   const [sel, setSel] = useState(null);
   const [ref, setRef] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [model, setModel] = useState(""); // "" = main_model
   const load = () => get("/api/inbox/digests").then((r) => { setD(r); return r; }, (e) => toast(e.message));
   useEffect(() => { load(); }, []);
   const running = d && (d.running || (d.digests[0] && d.digests[0].state === "running"));
@@ -181,7 +190,7 @@ function DigestsTab({ app }) {
   const now = async () => {
     setBusy(true);
     try {
-      await api("POST", "/api/inbox/digests", {});
+      await api("POST", "/api/inbox/digests", model ? { model } : {});
       setSel(null);
       await load();
     } catch (e) { toast(e.message); } finally { setBusy(false); }
@@ -190,7 +199,11 @@ function DigestsTab({ app }) {
   const shown = sel || d.digests[0];
   return html`<div class="inbox-tab">
     <div class="section-row first-row">
-      <div class="muted small">${d.schedule.length ? "Scheduled at " + d.schedule.join(", ") + " (" + d.timezone + ")" : "No schedule"}</div>
+      <div class="muted small">${d.schedule.length ? "Scheduled at " + d.schedule.join(", ") + " (" + d.timezone + ")" : "No schedule"}
+        ${d.window && d.window !== "0" ? ` · last ${d.window}, newest first` : ""}</div>
+      ${d.executor === "claude" && html`<select aria-label="Digest model" value=${model} onChange=${(e) => setModel(e.currentTarget.value)}>
+        <option value="">Default (${d.main_model})</option><option value="sonnet">sonnet</option><option value="haiku">haiku</option>
+      </select>`}
       <button type="button" onClick=${now} disabled=${busy || running || !d.has_new}
         title=${d.has_new ? "Summarize the new items now" : "No new items"}>${running ? "Running…" : "Digest now"}</button>
     </div>
@@ -207,10 +220,10 @@ function AccountEditor({ me, item, kinds, keys, onSaved, onClose }) {
   const tmpl = (/** @type {string} */ k) => {
     const kind = kinds.find((x) => x.name === k) || kinds[0];
     return JSON.stringify({ name: "", kind: kind.name, owner_sub: me.email || me.sub, interval_s: 900, enabled: true,
-      key_ref: "", config: kind.template }, null, 2);
+      key_ref: "", alert: "", digest: true, config: kind.template }, null, 2);
   };
   const initial = item ? JSON.stringify({ name: item.name, kind: item.kind, owner_sub: item.owner_sub, interval_s: item.interval_s,
-    enabled: item.enabled, key_ref: item.key_ref || "", config: item.config }, null, 2) : tmpl(kinds[0] ? kinds[0].name : "rss");
+    enabled: item.enabled, key_ref: item.key_ref || "", alert: item.alert || "", digest: item.digest, config: item.config }, null, 2) : tmpl(kinds[0] ? kinds[0].name : "rss");
   const [text, setText] = useState(initial);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -238,7 +251,8 @@ function AccountEditor({ me, item, kinds, keys, onSaved, onClose }) {
         <textarea class="code" rows="14" spellcheck="false" readonly=${readOnly} value=${text}
           onInput=${(e) => setText(e.currentTarget.value)}></textarea></label>
       ${err && html`<p class="notice bad" role="alert">${err}</p>`}
-      <p class="muted small">owner_sub: a user's sub or e-mail. interval_s ≥ 60. Secrets stay in the secrets file and are named by
+      <p class="muted small">owner_sub: a user's sub or e-mail. interval_s ≥ 60. alert: PAGE#SECTION, the interests in prose;
+        set, matching items are pushed. digest: false keeps the items out of digests. Secrets stay in the secrets file and are named by
         <code>key_ref</code>. Known key_refs: ${keys.length ? keys.map((k) => html`<code key=${k}>${k}</code> `) : "none"}</p>
       ${!readOnly && html`<div><button type="submit" disabled=${busy}>Save</button></div>`}
     </form>
@@ -274,7 +288,7 @@ function AccountsTab({ app, data, reload }) {
         ${!a.enabled && html` <span class="pill bad">disabled</span>`}
         ${a.source === "config" && html` <span class="muted small">· hub.toml</span>`}</div>
       <div class="muted small">${a.owner}${a.owner_resolved ? "" : " (not logged in yet)"} · ${a.new_items} new / ${a.total_items}
-        ${a.pollable && html` · every ${Math.round(a.interval_s / 60)} min`}${a.backoff_s ? ` · backoff ${Math.round(a.backoff_s / 60)} min` : ""}</div>
+        ${a.pollable && html` · every ${Math.round(a.interval_s / 60)} min`}${a.alert ? " · alert " + a.alert : ""}${a.digest ? "" : " · no digest"}${a.backoff_s ? ` · backoff ${Math.round(a.backoff_s / 60)} min` : ""}</div>
       ${a.pollable && html`<div class="muted small">last run ${a.last_run ? fmtTime(a.last_run) : "never"}${a.last_ok ? " · last ok " + fmtTime(a.last_ok) : ""}</div>`}
       ${a.ingest_path && html`<div class="small acct-ingest">POST <code>${a.ingest_path}</code></div>`}
       ${a.last_error && html`<div class="notice bad small">${a.last_error}</div>`}
@@ -306,6 +320,6 @@ export function InboxView({ app, search }) {
       : tab === "digests" ? html`<${DigestsTab} app=${app} />`
       : tab === "tasks" ? html`<${WorkBlock} app=${app} project="" title="Tasks" />`
       : tab === "accounts" ? html`<${AccountsTab} app=${app} data=${acc} reload=${loadAccounts} />`
-      : html`<${ItemsTab} app=${app} accounts=${acc.accounts} />`}
+      : html`<${ItemsTab} app=${app} accounts=${acc.accounts} focus=${Number(params.get("item")) || 0} />`}
   <//>`;
 }

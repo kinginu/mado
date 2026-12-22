@@ -53,10 +53,36 @@ CREATE TABLE IF NOT EXISTS inbox_tasks(
 CREATE INDEX IF NOT EXISTS inbox_tasks_owner ON inbox_tasks(owner_sub, state);
 `
 
+// migrations add columns to databases made before them; an older binary still reads
+// the tables, since every column is new and has a default.
+var migrations = []string{
+	// Account roles: the alert's interests section and whether items go into digests.
+	`ALTER TABLE inbox_accounts ADD COLUMN alert TEXT DEFAULT ''`,
+	`ALTER TABLE inbox_accounts ADD COLUMN digest INTEGER DEFAULT 1`,
+	// The normalised text's hash (NormHash), the copy an item repeats and the alert verdict.
+	`ALTER TABLE inbox_items ADD COLUMN norm_hash TEXT DEFAULT ''`,
+	`ALTER TABLE inbox_items ADD COLUMN dup_of INTEGER`,
+	`ALTER TABLE inbox_items ADD COLUMN dup_count INTEGER DEFAULT 0`,
+	`ALTER TABLE inbox_items ADD COLUMN verdict TEXT DEFAULT ''`,
+	`ALTER TABLE inbox_items ADD COLUMN verdict_reason TEXT DEFAULT ''`,
+	`ALTER TABLE inbox_items ADD COLUMN judged_at TEXT DEFAULT ''`,
+	// New items a digest's window passed by.
+	`ALTER TABLE inbox_digests ADD COLUMN expired INTEGER DEFAULT 0`,
+	`CREATE INDEX IF NOT EXISTS inbox_items_hash ON inbox_items(account_id, norm_hash)`,
+	`CREATE INDEX IF NOT EXISTS inbox_items_pending ON inbox_items(account_id) WHERE verdict='pending'`,
+}
+
 // Migrate creates the inbox tables in the hub database.
 func Migrate(db *sql.DB) error {
-	_, err := db.Exec(Schema)
-	return err
+	if _, err := db.Exec(Schema); err != nil {
+		return err
+	}
+	for _, m := range migrations {
+		if _, err := db.Exec(m); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	return nil
 }
 
 // Store is the inbox's view of the hub database.
@@ -94,14 +120,15 @@ func ConfigID(owner, name string) string {
 
 const accountCols = `id, name, kind, owner_sub, config, COALESCE(key_ref,''), COALESCE(enabled,1), COALESCE(interval_s,900),
 	COALESCE(source,'ui'), COALESCE(cursor,'{}'), COALESCE(last_run,''), COALESCE(last_ok,''), COALESCE(last_error,''),
-	COALESCE(backoff_s,0), COALESCE(created_at,'')`
+	COALESCE(backoff_s,0), COALESCE(created_at,''), COALESCE(alert,''), COALESCE(digest,1)`
 
 func scanAccount(sc interface{ Scan(...any) error }) (*Account, error) {
 	var a Account
 	var cfg, cur string
+	var digest int
 	err := sc.Scan(&a.ID, &a.Name, &a.Kind, &a.OwnerSub, &cfg, &a.KeyRef, &a.Enabled, &a.IntervalS, &a.Source, &cur,
-		&a.LastRun, &a.LastOK, &a.LastError, &a.BackoffS, &a.CreatedAt)
-	a.Config, a.Cursor = json.RawMessage(cfg), json.RawMessage(cur)
+		&a.LastRun, &a.LastOK, &a.LastError, &a.BackoffS, &a.CreatedAt, &a.Alert, &digest)
+	a.Config, a.Cursor, a.NoDigest = json.RawMessage(cfg), json.RawMessage(cur), digest == 0
 	return &a, err
 }
 
@@ -157,20 +184,20 @@ func (s *Store) CreateAccount(a *Account) error {
 		a.Config = json.RawMessage(`{}`)
 	}
 	a.CreatedAt = s.stamp()
-	_, err := s.DB.Exec(`INSERT INTO inbox_accounts(id,name,kind,owner_sub,config,key_ref,enabled,interval_s,source,cursor,created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,'{}',?)`, a.ID, a.Name, a.Kind, a.OwnerSub, string(a.Config), a.KeyRef, a.Enabled, a.IntervalS,
-		a.Source, a.CreatedAt)
+	_, err := s.DB.Exec(`INSERT INTO inbox_accounts(id,name,kind,owner_sub,config,key_ref,enabled,interval_s,source,cursor,created_at,alert,digest)
+		VALUES(?,?,?,?,?,?,?,?,?,'{}',?,?,?)`, a.ID, a.Name, a.Kind, a.OwnerSub, string(a.Config), a.KeyRef, a.Enabled, a.IntervalS,
+		a.Source, a.CreatedAt, a.Alert, !a.NoDigest)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return fmt.Errorf("an account named %s already exists for this owner", a.Name)
 	}
 	return err
 }
 
-// UpdateAccount saves name, config, key_ref, enabled and interval. A changed config
-// keeps the cursor: the kind decides what an old cursor means.
+// UpdateAccount saves name, config, key_ref, enabled, interval, alert and digest. A
+// changed config keeps the cursor: the kind decides what an old cursor means.
 func (s *Store) UpdateAccount(a *Account) error {
-	_, err := s.DB.Exec(`UPDATE inbox_accounts SET name=?, config=?, key_ref=?, enabled=?, interval_s=? WHERE id=?`,
-		a.Name, string(a.Config), a.KeyRef, a.Enabled, a.IntervalS, a.ID)
+	_, err := s.DB.Exec(`UPDATE inbox_accounts SET name=?, config=?, key_ref=?, enabled=?, interval_s=?, alert=?, digest=? WHERE id=?`,
+		a.Name, string(a.Config), a.KeyRef, a.Enabled, a.IntervalS, a.Alert, !a.NoDigest, a.ID)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return fmt.Errorf("an account named %s already exists for this owner", a.Name)
 	}
@@ -210,11 +237,12 @@ func (s *Store) SeedConfig(as []Account) error {
 		if len(a.Config) == 0 {
 			a.Config = json.RawMessage(`{}`)
 		}
-		if _, err := tx.Exec(`INSERT INTO inbox_accounts(id,name,kind,owner_sub,config,key_ref,enabled,interval_s,source,cursor,created_at)
-			VALUES(?,?,?,?,?,?,?,?,'config','{}',?)
+		if _, err := tx.Exec(`INSERT INTO inbox_accounts(id,name,kind,owner_sub,config,key_ref,enabled,interval_s,source,cursor,created_at,alert,digest)
+			VALUES(?,?,?,?,?,?,?,?,'config','{}',?,?,?)
 			ON CONFLICT(id) DO UPDATE SET name=excluded.name, kind=excluded.kind, config=excluded.config,
-			key_ref=excluded.key_ref, enabled=excluded.enabled, interval_s=excluded.interval_s, source='config'`,
-			a.ID, a.Name, a.Kind, a.OwnerSub, string(a.Config), a.KeyRef, a.Enabled, a.IntervalS, s.stamp()); err != nil {
+			key_ref=excluded.key_ref, enabled=excluded.enabled, interval_s=excluded.interval_s, source='config',
+			alert=excluded.alert, digest=excluded.digest`,
+			a.ID, a.Name, a.Kind, a.OwnerSub, string(a.Config), a.KeyRef, a.Enabled, a.IntervalS, s.stamp(), a.Alert, !a.NoDigest); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				return fmt.Errorf("[[inbox.accounts]] %s: an account of that name already exists for this owner", a.Name)
 			}
@@ -287,6 +315,13 @@ type ItemRow struct {
 	DigestID    int64  `json:"digest_id,omitempty"`
 	CreatedAt   string `json:"created_at"`
 	Truncated   bool   `json:"text_truncated,omitempty"`
+	NormHash    string `json:"-"`
+	// Verdict is the alert's (Verdict* constants), "" when no alert looked at the item.
+	Verdict       string `json:"verdict,omitempty"`
+	VerdictReason string `json:"verdict_reason,omitempty"`
+	// DupOf is the first copy of a repeated post; DupCount, on that copy, the repeats.
+	DupOf    int64 `json:"dup_of,omitempty"`
+	DupCount int   `json:"dup_count"`
 }
 
 // ClipUTF8 cuts s to at most n bytes on a rune boundary.
@@ -348,35 +383,50 @@ func normalize(it Item, maxText int, now time.Time) (Item, string) {
 // cursor in one transaction, so a crash re-fetches rather than loses. It returns the
 // number of new items.
 func (s *Store) InsertBatch(accountID string, items []Item, cursor json.RawMessage, maxText int) (int, error) {
+	ids, err := s.InsertBatchIDs(accountID, items, cursor, maxText)
+	return len(ids), err
+}
+
+// InsertBatchIDs is InsertBatch returning the ids of the rows really inserted. Each
+// row gets its NormHash; on an account with an alert it waits for the judge (pending).
+func (s *Store) InsertBatchIDs(accountID string, items []Item, cursor json.RawMessage, maxText int) ([]int64, error) {
 	if maxText <= 0 {
 		maxText = DefaultMaxItem
 	}
 	tx, err := s.DB.Begin()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer tx.Rollback()
+	var alert string
+	_ = tx.QueryRow(`SELECT COALESCE(alert,'') FROM inbox_accounts WHERE id=?`, accountID).Scan(&alert)
+	verdict := ""
+	if alert != "" {
+		verdict = VerdictPending
+	}
 	now := s.now()
 	stamp := now.UTC().Format(time.RFC3339Nano)
-	added := 0
+	var added []int64
 	for _, it := range items {
 		it, raw := normalize(it, maxText, now)
-		res, err := tx.Exec(`INSERT OR IGNORE INTO inbox_items(account_id,ext_id,ts,author,title,text,url,thread_key,kind,raw,state,created_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,'new',?)`, accountID, it.ExtID, it.TS.UTC().Format(time.RFC3339), it.Author, it.Title,
-			it.Text, it.URL, it.ThreadKey, it.Kind, raw, stamp)
-		if err != nil {
-			return 0, err
-		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			added++
+		var id int64
+		err := tx.QueryRow(`INSERT OR IGNORE INTO inbox_items(account_id,ext_id,ts,author,title,text,url,thread_key,kind,raw,state,created_at,
+			norm_hash,verdict) VALUES(?,?,?,?,?,?,?,?,?,?,'new',?,?,?) RETURNING id`, accountID, it.ExtID, it.TS.UTC().Format(time.RFC3339),
+			it.Author, it.Title, it.Text, it.URL, it.ThreadKey, it.Kind, raw, stamp, NormHash(it.Title, it.Text), verdict).Scan(&id)
+		switch {
+		case errors.Is(err, sql.ErrNoRows): // already stored
+		case err != nil:
+			return nil, err
+		default:
+			added = append(added, id)
 		}
 	}
 	if cursor != nil {
 		if !json.Valid(cursor) {
-			return 0, errors.New("the collector returned a cursor that is not JSON")
+			return nil, errors.New("the collector returned a cursor that is not JSON")
 		}
 		if _, err := tx.Exec(`UPDATE inbox_accounts SET cursor=? WHERE id=?`, string(cursor), accountID); err != nil {
-			return 0, err
+			return nil, err
 		}
 	}
 	return added, tx.Commit()
@@ -384,22 +434,27 @@ func (s *Store) InsertBatch(accountID string, items []Item, cursor json.RawMessa
 
 const itemCols = `i.id, i.account_id, a.name, a.kind, i.ext_id, i.ts, COALESCE(i.author,''), COALESCE(i.title,''),
 	COALESCE(i.text,''), COALESCE(i.url,''), COALESCE(i.thread_key,''), COALESCE(i.kind,''), COALESCE(i.state,'new'),
-	COALESCE(i.digest_id,0), COALESCE(i.created_at,'')`
+	COALESCE(i.digest_id,0), COALESCE(i.created_at,''), COALESCE(i.norm_hash,''), COALESCE(i.verdict,''),
+	COALESCE(i.verdict_reason,''), COALESCE(i.dup_of,0), COALESCE(i.dup_count,0)`
 
 func scanItem(sc interface{ Scan(...any) error }) (*ItemRow, error) {
 	var r ItemRow
 	err := sc.Scan(&r.ID, &r.AccountID, &r.AccountName, &r.AccountKind, &r.ExtID, &r.TS, &r.Author, &r.Title, &r.Text,
-		&r.URL, &r.ThreadKey, &r.Kind, &r.State, &r.DigestID, &r.CreatedAt)
+		&r.URL, &r.ThreadKey, &r.Kind, &r.State, &r.DigestID, &r.CreatedAt, &r.NormHash, &r.Verdict, &r.VerdictReason,
+		&r.DupOf, &r.DupCount)
 	return &r, err
 }
 
 // ItemQuery filters the owner's items. Before is an item id: rows older than it.
 type ItemQuery struct {
 	Owner, Account, State, Kind, Q, Since string
+	Verdict                               string
 	Before                                int64
 	Limit                                 int
-	Oldest                                bool // oldest first (digest input)
+	Oldest                                bool // oldest first
 	Accounts                              []string
+	// ForDigest keeps the items a digest takes: of accounts with digest on, no repeats.
+	ForDigest bool
 }
 
 // Items lists the owner's items, newest first (by the item's own time).
@@ -423,6 +478,12 @@ func (s *Store) Items(q ItemQuery) ([]*ItemRow, error) {
 	}
 	if q.Kind != "" {
 		where, args = append(where, "i.kind=?"), append(args, q.Kind)
+	}
+	if q.Verdict != "" {
+		where, args = append(where, "i.verdict=?"), append(args, q.Verdict)
+	}
+	if q.ForDigest {
+		where = append(where, "COALESCE(a.digest,1)=1", "COALESCE(i.dup_of,0)=0")
 	}
 	if q.Since != "" {
 		where, args = append(where, "i.ts>=?"), append(args, q.Since)
@@ -501,14 +562,16 @@ func (s *Store) Item(owner string, id int64) (*ItemRow, error) {
 	return r, err
 }
 
-// ValidItemState: new, read or archived.
-func ValidItemState(s string) bool { return s == StateNew || s == StateRead || s == StateArchived }
+// ValidItemState: new, read, archived or expired.
+func ValidItemState(s string) bool {
+	return s == StateNew || s == StateRead || s == StateArchived || s == StateExpired
+}
 
 // SetItemState changes the state of the owner's items among ids; it returns how
 // many changed.
 func (s *Store) SetItemState(owner string, ids []int64, state string) (int, error) {
 	if !ValidItemState(state) {
-		return 0, errors.New("state must be new, read or archived")
+		return 0, errors.New("state must be new, read, archived or expired")
 	}
 	n := 0
 	for start := 0; start < len(ids); start += 500 {
@@ -550,10 +613,10 @@ func (s *Store) ItemCounts(accountID string) (newCount, total int) {
 	return
 }
 
-// Retention deletes read and archived items whose time is before cutoff; new items
-// are kept however old. It returns the number deleted.
+// Retention deletes read, archived and expired items whose time is before cutoff; new
+// items are kept however old. It returns the number deleted.
 func (s *Store) Retention(cutoff time.Time) (int, error) {
-	res, err := s.DB.Exec(`DELETE FROM inbox_items WHERE state IN ('read','archived') AND ts < ?`, cutoff.UTC().Format(time.RFC3339))
+	res, err := s.DB.Exec(`DELETE FROM inbox_items WHERE state IN ('read','archived','expired') AND ts < ?`, cutoff.UTC().Format(time.RFC3339))
 	if err != nil {
 		return 0, err
 	}
@@ -561,9 +624,10 @@ func (s *Store) Retention(cutoff time.Time) (int, error) {
 	return int(n), nil
 }
 
-// OwnersWithNew lists the owners that have new items.
+// OwnersWithNew lists the owners that have new items in accounts with digest on.
 func (s *Store) OwnersWithNew() ([]string, error) {
-	rows, err := s.DB.Query(`SELECT DISTINCT a.owner_sub FROM inbox_items i JOIN inbox_accounts a ON a.id=i.account_id WHERE i.state='new'`)
+	rows, err := s.DB.Query(`SELECT DISTINCT a.owner_sub FROM inbox_items i JOIN inbox_accounts a ON a.id=i.account_id
+		WHERE i.state='new' AND COALESCE(a.digest,1)=1`)
 	if err != nil {
 		return nil, err
 	}
@@ -596,6 +660,8 @@ type Digest struct {
 	Cost       float64  `json:"cost"`
 	State      string   `json:"state"`
 	Error      string   `json:"error"`
+	// Expired counts the new items the run's window passed by (StateExpired).
+	Expired int `json:"expired"`
 }
 
 // Digest states.
@@ -606,13 +672,14 @@ const (
 )
 
 const digestCols = `id, owner_sub, COALESCE(created_at,''), COALESCE(since,''), COALESCE(until,''), account_ids, executor,
-	COALESCE(model,''), COALESCE(session_id,''), COALESCE(text,''), COALESCE(item_count,0), COALESCE(cost,0), state, COALESCE(error,'')`
+	COALESCE(model,''), COALESCE(session_id,''), COALESCE(text,''), COALESCE(item_count,0), COALESCE(cost,0), state, COALESCE(error,''),
+	COALESCE(expired,0)`
 
 func scanDigest(sc interface{ Scan(...any) error }) (*Digest, error) {
 	var d Digest
 	var ids string
 	err := sc.Scan(&d.ID, &d.OwnerSub, &d.CreatedAt, &d.Since, &d.Until, &ids, &d.Executor, &d.Model, &d.SessionID, &d.Text,
-		&d.ItemCount, &d.Cost, &d.State, &d.Error)
+		&d.ItemCount, &d.Cost, &d.State, &d.Error, &d.Expired)
 	_ = json.Unmarshal([]byte(ids), &d.AccountIDs)
 	if d.AccountIDs == nil {
 		d.AccountIDs = []string{}
@@ -634,9 +701,40 @@ func (s *Store) SetDigestSession(id int64, sessionID string) {
 	_, _ = s.DB.Exec(`UPDATE inbox_digests SET session_id=? WHERE id=?`, sessionID, id)
 }
 
-// FinishDigest stores a successful digest and marks its items read, in one
-// transaction. Only items still new are taken.
-func (s *Store) FinishDigest(d *Digest, itemIDs []int64) error {
+// Expiry names the new items a digest leaves out for good: those of its accounts
+// (every digest account of the owner when empty) older than Before; zero = none.
+type Expiry struct {
+	Before   time.Time
+	Accounts []string
+}
+
+// expireNew moves the owner's new items of digest accounts older than e.Before to expired.
+func expireNew(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, owner string, e Expiry) (int, error) {
+	if e.Before.IsZero() {
+		return 0, nil
+	}
+	q := `UPDATE inbox_items SET state='expired' WHERE state='new' AND ts < ? AND account_id IN
+		(SELECT id FROM inbox_accounts WHERE owner_sub=? AND COALESCE(digest,1)=1`
+	args := []any{e.Before.UTC().Format(time.RFC3339), owner}
+	if len(e.Accounts) > 0 {
+		q += ` AND id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(e.Accounts)), ",") + `)`
+		for _, a := range e.Accounts {
+			args = append(args, a)
+		}
+	}
+	res, err := db.Exec(q+`)`, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return int(n), nil
+}
+
+// FinishDigest stores a successful digest, marks its items read and expires what the
+// window passed by, in one transaction. Only items still new are taken.
+func (s *Store) FinishDigest(d *Digest, itemIDs []int64, exp Expiry) error {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
@@ -659,7 +757,14 @@ func (s *Store) FinishDigest(d *Digest, itemIDs []int64) error {
 			return err
 		}
 	}
-	d.State = DigestDone
+	n, err := expireNew(tx, d.OwnerSub, exp)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE inbox_digests SET expired=? WHERE id=?`, n, d.ID); err != nil {
+		return err
+	}
+	d.State, d.Expired = DigestDone, n
 	return tx.Commit()
 }
 

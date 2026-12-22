@@ -31,6 +31,8 @@ type DigestInput struct {
 	// System is the digest prompt; Message the records (the first user message).
 	System, Message string
 	ItemIDs         []int64
+	// Model, when set, is the model the run asked for instead of the configured one.
+	Model string
 	// Tools is the digest toolset (propose_task only).
 	Tools ToolSet
 	// OnSession, when set, is called as soon as the run's session exists, so the
@@ -65,6 +67,8 @@ type DigestConfig struct {
 	Language string
 	MaxItems int
 	MaxBytes int
+	// Window, when > 0, keeps only items younger than it; older new items expire.
+	Window time.Duration
 }
 
 // Errors of Start.
@@ -145,8 +149,17 @@ func (d *Digester) Running(owner string) bool {
 	return d.running[owner]
 }
 
-// Input selects the owner's new items, oldest first, within max_items and max_bytes,
-// and formats them as records grouped by account.
+// expiry is what a run of now leaves out for good: the new items before the window.
+func (d *Digester) expiry(accounts []string) Expiry {
+	if d.Cfg.Window <= 0 {
+		return Expiry{}
+	}
+	return Expiry{Before: d.Store.now().Add(-d.Cfg.Window), Accounts: accounts}
+}
+
+// Input selects the owner's new items of digest accounts, newest first, within the
+// window, max_items and max_bytes (so a cut keeps the newest), repeats left out, and
+// formats them as records grouped by account.
 func (d *Digester) Input(owner string, accounts []string) (string, []*ItemRow, error) {
 	maxItems, maxBytes := d.Cfg.MaxItems, d.Cfg.MaxBytes
 	if maxItems <= 0 {
@@ -155,7 +168,11 @@ func (d *Digester) Input(owner string, accounts []string) (string, []*ItemRow, e
 	if maxBytes <= 0 {
 		maxBytes = 300 << 10
 	}
-	items, err := d.Store.Items(ItemQuery{Owner: owner, State: StateNew, Oldest: true, Limit: maxItems, Accounts: accounts})
+	q := ItemQuery{Owner: owner, State: StateNew, Limit: maxItems, Accounts: accounts, ForDigest: true}
+	if e := d.expiry(accounts); !e.Before.IsZero() {
+		q.Since = e.Before.UTC().Format(time.RFC3339)
+	}
+	items, err := d.Store.Items(q)
 	if err != nil {
 		return "", nil, err
 	}
@@ -181,8 +198,9 @@ func (d *Digester) Input(owner string, accounts []string) (string, []*ItemRow, e
 	}
 	sort.Strings(groups)
 	var b strings.Builder
-	fmt.Fprintf(&b, "Inbox items for the digest: %d items from %s to %s (times in %s).\n", len(picked),
-		d.localTime(picked[0].TS), d.localTime(picked[len(picked)-1].TS), d.loc())
+	first, last := tsRange(picked)
+	fmt.Fprintf(&b, "Inbox items for the digest: %d items from %s to %s (times in %s), newest first.\n", len(picked),
+		d.localTime(first), d.localTime(last), d.loc())
 	b.WriteString(prompts.InboxItemsLead + "<inbox-items>\n")
 	for _, g := range groups {
 		b.WriteString("## " + g + "\n\n")
@@ -193,6 +211,19 @@ func (d *Digester) Input(owner string, accounts []string) (string, []*ItemRow, e
 	}
 	b.WriteString("</inbox-items>\n")
 	return b.String(), picked, nil
+}
+
+// tsRange is the oldest and newest item time.
+func tsRange(items []*ItemRow) (oldest, newest string) {
+	for i, it := range items {
+		if i == 0 || it.TS < oldest {
+			oldest = it.TS
+		}
+		if i == 0 || it.TS > newest {
+			newest = it.TS
+		}
+	}
+	return oldest, newest
 }
 
 func (d *Digester) localTime(ts string) string {
@@ -233,8 +264,12 @@ func (d *Digester) record(it *ItemRow) string {
 	if kind == "" {
 		kind = it.AccountKind
 	}
+	copies := ""
+	if it.DupCount > 0 {
+		copies = fmt.Sprintf(" ×%d", it.DupCount+1)
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "[#%d] %s %s @%s (%s) %s\n", it.ID, d.localTime(it.TS), kind, author, it.AccountName, clipRunes(head, 300))
+	fmt.Fprintf(&b, "[#%d] %s %s @%s (%s)%s %s\n", it.ID, d.localTime(it.TS), kind, author, it.AccountName, copies, clipRunes(head, 300))
 	text := strings.TrimSpace(it.Text)
 	if text != "" && text != head {
 		b.WriteString(clipRunes(text, recordTextChars))
@@ -249,6 +284,11 @@ func (d *Digester) record(it *ItemRow) string {
 // Start begins a digest of the owner's new items (of the given accounts, all when
 // empty) and returns its row; the run continues in the background.
 func (d *Digester) Start(owner string, accounts []string, trigger string) (*Digest, error) {
+	return d.StartWith(owner, accounts, trigger, "")
+}
+
+// StartWith is Start on a model the caller chose ("" = the configured one).
+func (d *Digester) StartWith(owner string, accounts []string, trigger, model string) (*Digest, error) {
 	if d.Executor == nil {
 		return nil, errors.New("no digest executor is configured")
 	}
@@ -289,8 +329,9 @@ func (d *Digester) Start(owner string, accounts []string, trigger string) (*Dige
 			acctIDs = append(acctIDs, it.AccountID)
 		}
 	}
-	dg := &Digest{OwnerSub: owner, Since: items[0].TS, Until: items[len(items)-1].TS, AccountIDs: acctIDs,
-		Executor: d.Executor.Name(), ItemCount: len(items)}
+	since, until := tsRange(items)
+	dg := &Digest{OwnerSub: owner, Since: since, Until: until, AccountIDs: acctIDs, Executor: d.Executor.Name(), Model: model,
+		ItemCount: len(items)}
 	if err := d.Store.InsertDigest(dg); err != nil {
 		release()
 		return nil, err
@@ -301,7 +342,7 @@ func (d *Digester) Start(owner string, accounts []string, trigger string) (*Dige
 		allowed[id] = true
 	}
 	in := DigestInput{DigestID: dg.ID, Owner: owner, System: DigestPrompt(d.Cfg.Language, time.Now(), d.loc()), Message: msg,
-		ItemIDs: ids, Tools: &DigestTools{Store: d.Store, Owner: owner, DigestID: dg.ID, Allowed: allowed, Save: d.SaveTask},
+		ItemIDs: ids, Model: model, Tools: &DigestTools{Store: d.Store, Owner: owner, DigestID: dg.ID, Allowed: allowed, Save: d.SaveTask},
 		OnSession: func(sid string) {
 			d.Store.SetDigestSession(dg.ID, sid)
 			if d.Changed != nil {
@@ -315,7 +356,7 @@ func (d *Digester) Start(owner string, accounts []string, trigger string) (*Dige
 		rctx, cancel := context.WithTimeout(ctx, digestTimeout)
 		defer cancel()
 		res, err := d.Executor.Run(rctx, in)
-		d.finish(dg, ids, res, err)
+		d.finish(dg, ids, d.expiry(accounts), res, err)
 	}()
 	if d.Changed != nil {
 		d.Changed(owner, dg.ID)
@@ -323,7 +364,7 @@ func (d *Digester) Start(owner string, accounts []string, trigger string) (*Dige
 	return dg, nil
 }
 
-func (d *Digester) finish(dg *Digest, ids []int64, res DigestResult, err error) {
+func (d *Digester) finish(dg *Digest, ids []int64, exp Expiry, res DigestResult, err error) {
 	if res.Executor != "" {
 		dg.Executor = res.Executor
 	}
@@ -348,11 +389,14 @@ func (d *Digester) finish(dg *Digest, ids []int64, res DigestResult, err error) 
 		d.log().Warn("inbox: digest failed", "id", dg.ID, "err", err)
 	} else {
 		dg.Text, dg.Error = res.Text, ClipUTF8(res.Note, 1000)
-		if ferr := d.Store.FinishDigest(dg, ids); ferr != nil {
+		if ferr := d.Store.FinishDigest(dg, ids, exp); ferr != nil {
 			d.log().Error("inbox: store digest", "id", dg.ID, "err", ferr)
 		}
-		d.audit(dg.OwnerSub, "inbox_digest", fmt.Sprintf("%d done executor=%s items=%d cost=%s", dg.ID, dg.Executor, len(ids),
-			strconv.FormatFloat(dg.Cost, 'f', 4, 64)))
+		if dg.Expired > 0 {
+			d.log().Info("inbox: expired new items outside the digest window", "digest", dg.ID, "items", dg.Expired)
+		}
+		d.audit(dg.OwnerSub, "inbox_digest", fmt.Sprintf("%d done executor=%s items=%d expired=%d cost=%s", dg.ID, dg.Executor, len(ids),
+			dg.Expired, strconv.FormatFloat(dg.Cost, 'f', 4, 64)))
 	}
 	if d.Changed != nil {
 		d.Changed(dg.OwnerSub, dg.ID)

@@ -296,7 +296,7 @@ classifier = "glm-5.3-flash"             # a [[chat.models]] name; omit = rules 
 [inbox]
 enabled = false
 max_item_bytes = 65536                   # per item text
-retention_days = 90                      # read/archived items older than this are deleted
+retention_days = 90                      # read/archived/expired items older than this are deleted
 
 [inbox.digest]
 executor = "claude"                      # claude (a job on a worker with jobs, chat as fallback) | chat
@@ -306,8 +306,20 @@ main_model = "sonnet"                    # claude executor: --model
 schedule = ["08:00", "20:00"]            # local times; [] = only "Digest now"
 timezone = "Asia/Tokyo"
 language = "ja"                          # the digest's language
-max_items = 400                          # per run; the rest waits for the next one
+max_items = 400                          # per run, newest first; older items wait or expire
 max_bytes = 307200
+# window = "72h"                         # only items younger than this; older new items expire
+                                         # when a digest finishes; "0" = no window
+# main_model accepts fable, opus, sonnet, haiku or a claude-* id; "Digest now" may pick
+# another one per run (claude executor only).
+
+# Alerts (DESIGN §23.14): accounts with `alert` get each new item judged against the
+# owner's interests, written as prose in a page section, and matches pushed to devices.
+[inbox.alert]
+# model = ""                             # a [[chat.models]] name; omit = the [records.digest] model
+# max_age = "6h"                         # older items are never judged
+# dup_window = "72h"                     # how far back repeats and earlier notifications count
+# recent = 5                             # earlier notifications the judge sees
 
 # Accounts from this file are read-only in the UI (source = config). owner is a user's
 # sub or e-mail; an e-mail is resolved when that user first logs in.
@@ -315,7 +327,9 @@ max_bytes = 307200
 name = "x-ai"
 kind = "rss"                             # RSS/Atom/JSON Feed, e.g. an RSSHub route
 owner = "me@example.org"
-interval = "15m"                         # >= 1m
+interval = "15m"                         # >= 1m; each wait varies by ±10 %
+# alert = "interests#deals"              # PAGE#SECTION with the interests; set = push matches
+# digest = true                          # false: the items stay out of digests
 [inbox.accounts.config]
 url = "http://home-twitter-rss.example.ts.net:1200/twitter/home_latest"
 allow_private = true                     # the SSRF guard refuses private/tailnet hosts otherwise

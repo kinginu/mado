@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -68,6 +69,13 @@ func newFakeLLM(t *testing.T) *fakeLLM {
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		body := chatStream(fmt.Sprintf("msg_%d", n), "**Hello** from the model")
+		if st, body, ok := strings.Cut(strings.TrimPrefix(scripted, "HTTP "), "\n"); ok && strings.HasPrefix(scripted, "HTTP ") {
+			code, _ := strconv.Atoi(st) // "HTTP 402\n{json}": an upstream refusal
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(code)
+			io.WriteString(w, body)
+			return
+		}
 		if scripted != "" {
 			io.WriteString(w, scripted)
 			return

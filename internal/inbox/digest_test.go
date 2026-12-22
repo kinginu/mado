@@ -64,12 +64,16 @@ func TestDigestInputBatching(t *testing.T) {
 	if err != nil || len(items) != 6 {
 		t.Fatalf("max_items: %d %v", len(items), err)
 	}
-	// Grouped by account (sorted), oldest first within.
+	// Grouped by account (sorted), newest first within; the cut keeps the newest.
 	ia, ib := strings.Index(msg, "## a-acct (fake)"), strings.Index(msg, "## b-acct (fake)")
 	if ia < 0 || ib < 0 || ia > ib || strings.Contains(msg, "c-acct") {
 		t.Fatalf("groups:\n%s", msg)
 	}
-	if !strings.Contains(msg, fmt.Sprintf("[#%d] 2026-10-20 09:00 feed @alice (b-acct) title 0\nwwwwwwwwww\nhttps://example.org/b-acct-0\n", items[0].ID)) {
+	if items[0].Title != "title 4" || items[5].Title != "title 2" || !strings.Contains(msg, "newest first") {
+		t.Fatalf("not the newest: %s .. %s", items[0].Title, items[5].Title)
+	}
+	if !strings.Contains(msg, fmt.Sprintf("[#%d] 2026-10-20 09:04 feed @alice (b-acct) title 4\nwwwwwwwwww\nhttps://example.org/b-acct-4\n", items[1].ID)) ||
+		strings.Index(msg, "(b-acct) title 4") > strings.Index(msg, "(b-acct) title 3") {
 		t.Fatalf("record format:\n%s", msg)
 	}
 	// The rule for third-party text is in the system prompt once; the message points at it.

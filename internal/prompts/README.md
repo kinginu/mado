@@ -60,8 +60,9 @@ Sizes are bytes with sample arguments (as of 2026-12-08).
 | `ChatDigestRepair` | chat digest model (second user message after an invalid answer) | 185 |  |
 | `AttemptDraft` | attempt draft model (system prompt) | 820 |  |
 | `SessionTitle` | session title model, the digest model (system prompt) | 1081 | quotes `SessionTitleMax`; the hub cuts the answer at the stored title's 120 runes |
-| `InboxDigest` | inbox digest run (system prompt; hub runner or Claude Code job) | 2053 |  |
+| `InboxDigest` | inbox digest run (system prompt; hub runner or Claude Code job) | 2280 |  |
 | `InboxItemsLead` | inbox digest run (user message, before the items) | 108 |  |
+| `InboxAlert` | inbox alert judge (system prompt; one call per new item of an account with an alert) | 1048 | the forced tool is `InboxAlertTool` |
 | `Classifier` | auto-mode classifier (system prompt) | 1117 |  |
 | `ClassifierPolicy` | auto-mode classifier (user message) | 288 |  |
 
@@ -94,6 +95,7 @@ session.
 | `GenerateImage` | light chat | 151 |  |
 | `Approve` | Claude Code (the permission prompt tool) | 67 |  |
 | `ClassifierDecide` | auto-mode classifier (its forced tool) | 46 |  |
+| `InboxAlertTool` | inbox alert judge (its forced tool) | 31 |  |
 
 ## Guides and notes the hub tools return (`kb_guide.go`, `tools_hub.go`, `work.go`)
 

@@ -43,6 +43,9 @@ func (f FallbackExecutor) Run(ctx context.Context, in DigestInput) (DigestResult
 	res2, err2 := f.Secondary.Run(ctx, in)
 	res2.Executor = f.Secondary.Name()
 	note := f.Primary.Name() + " executor: " + fb.Note
+	if in.Model != "" {
+		note += "; the requested model " + in.Model + " did not run"
+	}
 	if res2.Note != "" {
 		note += "; " + res2.Note
 	}

@@ -24,6 +24,7 @@ type inboxState struct {
 	store  *inbox.Store
 	sched  *inbox.Scheduler
 	digest *inbox.Digester
+	alerts *alerter // nil when no judge model resolves
 	ingest ingestLimiter
 	stop   chan struct{}
 	done   chan struct{}
@@ -78,8 +79,14 @@ func (h *Hub) setupInbox() error {
 		}}
 	ib.digest = &inbox.Digester{Store: st, Log: h.log, Executor: h.digestExecutor(),
 		Cfg: inbox.DigestConfig{Schedule: c.Digest.ScheduleTimes(), Location: loc, Language: c.Digest.Language,
-			MaxItems: c.Digest.MaxItems, MaxBytes: c.Digest.MaxBytes},
+			MaxItems: c.Digest.MaxItems, MaxBytes: c.Digest.MaxBytes, Window: c.Digest.window},
 		Audit: h.store.Audit, SaveTask: h.saveInboxTask}
+	ib.alerts = h.newAlerter(st)
+	ib.sched.AfterPoll = func(a *inbox.Account, _ int) {
+		if a.Alert != "" {
+			ib.alerts.enqueue(a.ID)
+		}
+	}
 	h.inbox = ib
 	ib.sched.Start()
 	go func() {
@@ -114,7 +121,15 @@ func (h *Hub) closeInbox() {
 	close(ib.stop)
 	<-ib.done
 	ib.sched.Stop()
+	ib.alerts.stop()
 	ib.digest.Stop()
+}
+
+// startInboxAlerts runs the judge once the knowledge base and push are set up.
+func (h *Hub) startInboxAlerts() {
+	if h.inbox != nil {
+		h.inbox.alerts.start()
+	}
 }
 
 // inboxHousekeep deletes read and archived items past retention_days.

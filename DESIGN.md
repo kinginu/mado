@@ -2992,6 +2992,61 @@ account in `deploy/hub.toml.example`. Not deployed. Decisions and deviations:
   run from the implementing session (no outbound network in its sandbox); field names
   follow the REST documentation (API version 2022-11-28).
 
+### 23.14 Alerts, account roles and the digest window (decided 2026-12-22)
+
+Some feeds lose their value within hours (a fare sale, an error fare), so reading them
+in a digest twice a day is too late, and a digest that walks the oldest unread items
+first never reaches the fresh ones.
+
+* **Roles per account.** `alert` (`"PAGE#SECTION"`, default empty) and `digest` (default
+  true), in `[[inbox.accounts]]`, the account API and the account editor's JSON. Alert set:
+  each new item is judged and a match is pushed. `digest = false`: the items stay out of
+  digests. Both off is "store only" (searchable, nothing else). Columns
+  `inbox_accounts.alert` and `.digest`, added by `ALTER` in `inbox.Migrate`.
+* **The interests are prose in a page section**, not rules: the owner writes what they want
+  to hear about in their own words in any page section they own and names it as
+  `alert = "<page id>#<section id>"` (the ids `read page:<id>` shows). The judge reads the
+  section's reader text fresh (cached one minute, at most 4000 bytes like an event brief),
+  so editing the section changes the next verdict.
+* **Ingest.** `InsertBatchIDs` returns the rows really inserted; every row gets
+  `norm_hash` (SHA-256 of title and text lowercased, URLs removed, runs of characters other
+  than letters and digits as one space; `inbox.NormText`), and on an alert account
+  `verdict = 'pending'`. After every poll (and every push ingest) the account is queued for
+  one hub goroutine, so a slow model never holds up the pollers.
+* **The round** over an account's pending items, oldest first: older than
+  `[inbox.alert] max_age` (6h) → `stale`, never judged (a first enable or a backlog does
+  not flood the phone); the same `norm_hash` as an earlier item of the account within
+  `dup_window` (72h) → `dup`: `dup_of` names the first copy, its `dup_count` grows, the
+  repeat is marked read, nothing is deleted; otherwise one call to the judge
+  (`prompts.InboxAlert`, the forced tool `alert_verdict`, no other tool) with the
+  interests, the item (text clipped to 1500 characters) and the account's last `recent`
+  (5) pushed items within `dup_window`. `duplicate_of` must be one of those ids (others
+  are ignored) and makes the item a `dup` of it; `match` pushes; else `no`. Verdict,
+  reason and time are stored on the item. A failure (an upstream error such as 402, the
+  budget, an answer still malformed after one retry) leaves the item pending, ends the
+  round, logs one WARN per account per 30 minutes, and the next poll retries it until
+  `max_age` makes it stale. Never a push on failure.
+* **Model and cost.** `[inbox.alert] model` (a `[[chat.models]]` name), else the
+  `[records.digest]` model; none → alerts off with one log line at start. `checkBudget`
+  before each call; usage kind `inbox_alert`, paid by the account owner.
+* **Push.** Title "account · @author", body an excerpt (180 characters) of the post
+  itself, never the model's words (the post is third-party text and the reason is
+  unchecked), url `/inbox?item=<id>` (the item's card, with the link to the original),
+  tag per item, urgency high, TTL 3 h. No device: the verdict is still recorded.
+* **Digest.** Newest first; `max_items`/`max_bytes` cut the oldest. Accounts with
+  `digest = false` and repeats (`dup_of` set) are left out; a record shows `×N` when the
+  same text came N times. `[inbox.digest] window` (default 72h, `"0"` = off): only items
+  younger than it are digested, and when a digest finishes successfully the older new
+  items of digest accounts (of the run's accounts) become `expired` (not summarised;
+  deleted by retention like read items); the row's `expired` counts them. A failed run
+  expires nothing. "Digest now" takes the same path, plus an optional `model` (claude
+  executor only, validated like `main_model`); when the run falls back to chat the row's
+  note says the requested model did not run.
+* **Task proposals.** `propose_task` refuses a second proposal for the same set of items in
+  one run, and the hub refuses one whose items equal the inbox links of a work item still
+  `proposed`.
+* **Polling** waits the interval ±10 % (never below 60 s) plus the backoff.
+
 ## 24. Machine removal (M21, decided 2026-10-21)
 
 A decommissioned worker (e.g. a temporary host deleted at the end of a semester) used to

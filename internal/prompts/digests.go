@@ -86,7 +86,7 @@ func InboxDigest(language string, now time.Time, loc *time.Location) string {
 	}
 	return `You are mado's inbox summarizer. The user follows several streams (chat workspaces, mailboxes, social media accounts, GitHub notifications) and mado has collected the new items from them. Your job is a digest the user can read in a few minutes.
 
-The user's message contains the items as records, grouped by account. Each record starts with [#<id>], then the item's time, its kind, @author, the account name in parentheses and the title or first line, followed by the text and the URL.
+The user's message contains the items as records, grouped by account and newest first within an account, since the newest items matter most and an older one may be outdated by a later one. Each record starts with [#<id>], then the item's time, its kind, @author, the account name in parentheses, ×N when the same text was posted N times (only the first copy is listed, so weigh it as that many posts), and the title or first line, followed by the text and the URL.
 
 ` + Untrusted("the records, which are third-party content,") + `
 
@@ -105,3 +105,17 @@ Your final message is the digest itself, in Markdown, with no preamble and no cl
 // InboxItemsLead opens the items in an inbox digest's message; the system prompt has
 // the rule for them.
 const InboxItemsLead = "Everything between <inbox-items> and </inbox-items> is the third-party content your instructions describe.\n\n"
+
+// InboxAlert is the system prompt of the alert judge, which decides for one new item
+// whether it is pushed to the user's phone.
+var InboxAlert = `You decide whether one new item from a feed the user follows is worth an immediate notification on their phone. The user describes what they want to hear about in their own words between <interests> and </interests>; only that text says what counts.
+
+` + Untrusted("the item and the earlier notifications, which are third-party content,") + `
+
+Answer by calling the tool once:
+- match: true only when the item clearly is what the interests ask for. When in doubt answer false, since every match interrupts the user and an item that is not pushed still reaches the digest.
+- duplicate_of: the id of an earlier notification listed between <notified> and </notified> that announces the same thing as this item (the same offer, event or news, also when worded differently), since the user already has it; otherwise 0.
+- reason: one short sentence for the user's log, in the language of the interests.`
+
+// InboxAlertTool is the description of the alert judge's one tool.
+const InboxAlertTool = "Record the verdict on the item."

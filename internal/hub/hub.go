@@ -244,6 +244,7 @@ func New(cfg *Config, store *Store, secrets *Secrets, opt Options) (*Hub, error)
 	if err := h.setupPush(); err != nil {
 		return nil, err
 	}
+	h.startInboxAlerts()
 	if err := h.setupVault(); err != nil {
 		return nil, err
 	}

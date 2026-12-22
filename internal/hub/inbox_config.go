@@ -19,7 +19,22 @@ type InboxConfig struct {
 	MaxItemBytes  int                  `toml:"max_item_bytes"`
 	RetentionDays int                  `toml:"retention_days"`
 	Digest        InboxDigestConfig    `toml:"digest"`
+	Alert         InboxAlertConfig     `toml:"alert"`
 	Accounts      []InboxAccountConfig `toml:"accounts"`
+}
+
+// InboxAlertConfig is [inbox.alert]: the judge of the accounts with an alert.
+type InboxAlertConfig struct {
+	// Model is a [[chat.models]] name; "" = the [records.digest] model.
+	Model string `toml:"model"`
+	// MaxAge: older items are not judged (default 6h), so a backlog never floods the phone.
+	MaxAge string `toml:"max_age"`
+	// DupWindow: how far back a repeat or an earlier notification counts (default 72h).
+	DupWindow string `toml:"dup_window"`
+	// Recent is how many earlier notifications the judge sees (default 5).
+	Recent int `toml:"recent"`
+
+	maxAge, dupWindow time.Duration
 }
 
 // InboxDigestConfig is [inbox.digest].
@@ -34,6 +49,11 @@ type InboxDigestConfig struct {
 	Language string    `toml:"language"`
 	MaxItems int       `toml:"max_items"`
 	MaxBytes int       `toml:"max_bytes"`
+	// Window digests only items younger than it; older new items of digest accounts
+	// expire when a digest finishes. Unset = 72h, "0" = no window.
+	Window string `toml:"window"`
+
+	window time.Duration
 }
 
 // InboxAccountConfig is one [[inbox.accounts]] entry, seeded like profiles.
@@ -45,6 +65,10 @@ type InboxAccountConfig struct {
 	KeyRef   string         `toml:"key_ref"`
 	Enabled  *bool          `toml:"enabled"`
 	Config   map[string]any `toml:"config"`
+	// Alert is "PAGE#SECTION", the interests section; set, matching items are pushed.
+	Alert string `toml:"alert"`
+	// Digest (default true): whether the account's items go into digests.
+	Digest *bool `toml:"digest"`
 }
 
 // Digest executors.
@@ -108,6 +132,17 @@ func (c *InboxConfig) applyDefaults() error {
 	if d.MaxItems < 1 || d.MaxItems > 5000 || d.MaxBytes < 4096 || d.MaxBytes > 4<<20 {
 		return fmt.Errorf("[inbox.digest]: max_items 1..5000, max_bytes 4096..4194304")
 	}
+	if d.Window == "" {
+		d.Window = defaultDigestWindow
+	}
+	w, err := time.ParseDuration(d.Window)
+	if err != nil || w < 0 {
+		return fmt.Errorf("[inbox.digest] window %q is not a duration such as \"72h\" (\"0\" turns it off)", d.Window)
+	}
+	d.window = w
+	if err := c.Alert.applyDefaults(); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	for i := range c.Accounts {
 		a, err := c.Accounts[i].account()
@@ -122,6 +157,35 @@ func (c *InboxConfig) applyDefaults() error {
 			return fmt.Errorf("[[inbox.accounts]] %s: the name is used twice for one owner", a.Name)
 		}
 		seen[k] = true
+	}
+	return nil
+}
+
+// defaultDigestWindow: posts older than three days are not worth summarising.
+const defaultDigestWindow = "72h"
+
+func (a *InboxAlertConfig) applyDefaults() error {
+	if a.Model != "" && !chat.ValidModelName(a.Model) {
+		return fmt.Errorf("[inbox.alert] model must be a [[chat.models]] name")
+	}
+	if a.MaxAge == "" {
+		a.MaxAge = "6h"
+	}
+	if a.DupWindow == "" {
+		a.DupWindow = "72h"
+	}
+	if a.Recent == 0 {
+		a.Recent = 5
+	}
+	var err error
+	if a.maxAge, err = time.ParseDuration(a.MaxAge); err != nil || a.maxAge <= 0 {
+		return fmt.Errorf("[inbox.alert] max_age %q is not a duration such as \"6h\"", a.MaxAge)
+	}
+	if a.dupWindow, err = time.ParseDuration(a.DupWindow); err != nil || a.dupWindow <= 0 {
+		return fmt.Errorf("[inbox.alert] dup_window %q is not a duration such as \"72h\"", a.DupWindow)
+	}
+	if a.Recent < 0 || a.Recent > 20 {
+		return fmt.Errorf("[inbox.alert] recent must be 0..20")
 	}
 	return nil
 }
@@ -148,7 +212,7 @@ func (d *InboxDigestConfig) ScheduleTimes() []string {
 
 func (a InboxAccountConfig) account() (inbox.Account, error) {
 	out := inbox.Account{Name: a.Name, Kind: a.Kind, OwnerSub: strings.TrimSpace(a.Owner), KeyRef: a.KeyRef, Enabled: true,
-		Source: inbox.SourceConfig}
+		Source: inbox.SourceConfig, Alert: strings.TrimSpace(a.Alert), NoDigest: a.Digest != nil && !*a.Digest}
 	if out.OwnerSub == "" {
 		return out, fmt.Errorf("[[inbox.accounts]] %s: owner (a user's sub or e-mail) is required", a.Name)
 	}

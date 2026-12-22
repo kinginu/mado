@@ -74,12 +74,15 @@ type apiInboxAccount struct {
 	NewItems   int             `json:"new_items"`
 	TotalItems int             `json:"total_items"`
 	IngestPath string          `json:"ingest_path,omitempty"`
+	Alert      string          `json:"alert"`
+	Digest     bool            `json:"digest"`
 }
 
 func (h *Hub) accountView(a *inbox.Account, admin bool) apiInboxAccount {
 	v := apiInboxAccount{ID: a.ID, Name: a.Name, Kind: a.Kind, OwnerSub: a.OwnerSub, Owner: a.OwnerSub, Config: a.Config,
 		Enabled: a.Enabled, IntervalS: a.IntervalS, Source: a.Source, Editable: a.Source == inbox.SourceUI,
-		LastRun: a.LastRun, LastOK: a.LastOK, LastError: a.LastError, BackoffS: a.BackoffS, CreatedAt: a.CreatedAt}
+		LastRun: a.LastRun, LastOK: a.LastOK, LastError: a.LastError, BackoffS: a.BackoffS, CreatedAt: a.CreatedAt,
+		Alert: a.Alert, Digest: !a.NoDigest}
 	if u, err := h.store.User(a.OwnerSub); err == nil {
 		v.Resolved = true
 		v.Owner = u.Email
@@ -160,6 +163,18 @@ type accountBody struct {
 	KeyRef    *string          `json:"key_ref"`
 	Enabled   *bool            `json:"enabled"`
 	IntervalS *int             `json:"interval_s"`
+	Alert     *string          `json:"alert"`
+	Digest    *bool            `json:"digest"`
+}
+
+// applyRoles sets the account's alert and digest from the body.
+func (q *accountBody) applyRoles(a *inbox.Account) {
+	if q.Alert != nil {
+		a.Alert = strings.TrimSpace(*q.Alert)
+	}
+	if q.Digest != nil {
+		a.NoDigest = !*q.Digest
+	}
 }
 
 func (h *Hub) apiInboxCreateAccount(w http.ResponseWriter, r *http.Request, ws *WebSession) {
@@ -186,6 +201,7 @@ func (h *Hub) apiInboxCreateAccount(w http.ResponseWriter, r *http.Request, ws *
 	if q.IntervalS != nil {
 		a.IntervalS = *q.IntervalS
 	}
+	q.applyRoles(a)
 	owner := ws.User.Sub
 	if q.OwnerSub != nil && *q.OwnerSub != "" {
 		sub, ok := h.resolveUser(*q.OwnerSub)
@@ -258,6 +274,7 @@ func (h *Hub) apiInboxPatchAccount(w http.ResponseWriter, r *http.Request, ws *W
 	if q.IntervalS != nil {
 		a.IntervalS = *q.IntervalS
 	}
+	q.applyRoles(a)
 	if err := inbox.Validate(a, h.secrets.Keys); err != nil {
 		apiError(w, http.StatusBadRequest, err.Error())
 		return
@@ -325,12 +342,19 @@ const listTextChars = 2000
 
 func (h *Hub) apiInboxItems(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 	q := r.URL.Query()
-	iq := inbox.ItemQuery{Owner: ws.User.Sub, Account: q.Get("account"), State: q.Get("state"), Kind: q.Get("kind"), Q: q.Get("q")}
+	iq := inbox.ItemQuery{Owner: ws.User.Sub, Account: q.Get("account"), State: q.Get("state"), Kind: q.Get("kind"), Q: q.Get("q"),
+		Verdict: q.Get("verdict")}
 	if iq.State == "" {
 		iq.State = inbox.StateNew
 	}
 	if iq.State != "all" && !inbox.ValidItemState(iq.State) {
-		apiError(w, http.StatusBadRequest, "state must be new, read, archived or all")
+		apiError(w, http.StatusBadRequest, "state must be new, read, archived, expired or all")
+		return
+	}
+	switch iq.Verdict {
+	case "", inbox.VerdictPending, inbox.VerdictStale, inbox.VerdictDup, inbox.VerdictMatch, inbox.VerdictNo:
+	default:
+		apiError(w, http.StatusBadRequest, "verdict must be pending, stale, dup, match or no")
 		return
 	}
 	iq.Before, _ = strconv.ParseInt(q.Get("before"), 10, 64)
@@ -463,10 +487,10 @@ func (h *Hub) apiInboxDigests(w http.ResponseWriter, r *http.Request, ws *WebSes
 		}
 		out = append(out, h.digestView(d, i == 0))
 	}
-	newItems, _ := h.inbox.store.Items(inbox.ItemQuery{Owner: ws.User.Sub, State: inbox.StateNew, Limit: 1})
+	newItems, _ := h.inbox.store.Items(inbox.ItemQuery{Owner: ws.User.Sub, State: inbox.StateNew, Limit: 1, ForDigest: true})
 	writeJSON(w, http.StatusOK, map[string]any{"digests": out, "running": h.inbox.digest.Running(ws.User.Sub),
-		"has_new": len(newItems) > 0, "executor": h.cfg.Inbox.Digest.Executor, "schedule": h.cfg.Inbox.Digest.ScheduleTimes(),
-		"timezone": digestLoc(h).String()})
+		"has_new": len(newItems) > 0, "executor": h.cfg.Inbox.Digest.Executor, "main_model": h.cfg.Inbox.Digest.MainModel,
+		"window": h.cfg.Inbox.Digest.Window, "schedule": h.cfg.Inbox.Digest.ScheduleTimes(), "timezone": digestLoc(h).String()})
 }
 
 func (h *Hub) apiInboxDigest(w http.ResponseWriter, r *http.Request, ws *WebSession) {
@@ -482,9 +506,21 @@ func (h *Hub) apiInboxDigest(w http.ResponseWriter, r *http.Request, ws *WebSess
 func (h *Hub) apiInboxStartDigest(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 	var q struct {
 		Accounts []string `json:"accounts"`
+		// Model overrides main_model for this run (claude executor only).
+		Model string `json:"model"`
 	}
 	if r.ContentLength != 0 && !decodeBody(w, r, &q) {
 		return
+	}
+	if q.Model != "" {
+		if h.cfg.Inbox.Digest.Executor != ExecutorClaude {
+			apiError(w, http.StatusBadRequest, "model: a model choice needs the claude executor; the chat executor uses [inbox.digest] model")
+			return
+		}
+		if !validJobModel(q.Model) {
+			apiError(w, http.StatusBadRequest, "model must be fable, opus, sonnet, haiku or a claude-* model id")
+			return
+		}
 	}
 	for _, id := range q.Accounts {
 		if a, err := h.inbox.store.Account(id); err != nil || a.OwnerSub != ws.User.Sub {
@@ -492,7 +528,7 @@ func (h *Hub) apiInboxStartDigest(w http.ResponseWriter, r *http.Request, ws *We
 			return
 		}
 	}
-	d, err := h.inbox.digest.Start(ws.User.Sub, q.Accounts, "api")
+	d, err := h.inbox.digest.StartWith(ws.User.Sub, q.Accounts, "api", q.Model)
 	switch {
 	case errors.Is(err, inbox.ErrDigestRunning):
 		apiError(w, http.StatusConflict, err.Error())
@@ -615,6 +651,9 @@ func (h *Hub) handleIngest(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		apiError(w, http.StatusInternalServerError, "internal error")
 		return
+	}
+	if a.Alert != "" && n > 0 {
+		h.inbox.alerts.enqueue(a.ID)
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"items_added": n})
 }

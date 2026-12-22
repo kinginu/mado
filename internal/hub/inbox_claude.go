@@ -163,7 +163,10 @@ func (claudeDigestExecutor) Name() string { return ExecutorClaude }
 
 func (e claudeDigestExecutor) Run(ctx context.Context, in inbox.DigestInput) (inbox.DigestResult, error) {
 	h := e.h
-	model := h.cfg.Inbox.Digest.MainModel
+	model := in.Model
+	if model == "" {
+		model = h.cfg.Inbox.Digest.MainModel
+	}
 	if model == "" {
 		model = "sonnet"
 	}
