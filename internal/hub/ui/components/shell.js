@@ -1,12 +1,12 @@
 // The left shell on every screen: an icon rail (Home, the Sessions and Pages panel switches,
-// Today, Approvals, the user menu) and one panel whose content switches. Below 900px rail and
+// Inbox, Today, Approvals, the user menu) and one panel whose content switches. Below 900px rail and
 // panel together are the drawer. The choice of panel and its collapsed state are kept per device.
 import { html, useState, useEffect, useRef } from "../lib.js";
 import { getCSRF } from "../api.js";
 import { Sidebar } from "./sidebar.js";
 import { ResizeHandle } from "./resize.js";
 import { PagesTree } from "../kb/pages_panel.js";
-import { IconChat, IconFolder, IconDay, IconCheck, IconWindow } from "./icons.js";
+import { IconChat, IconFolder, IconInbox, IconDay, IconCheck, IconWindow } from "./icons.js";
 import { cx } from "../util.js";
 import { t } from "../i18n.js";
 
@@ -93,6 +93,7 @@ export function Shell({ me, sessions, current, path, approvals = 0, onNewInProje
       ${sw("sessions", IconChat, t("shell.sessions"))}
       ${me.kb && sw("pages", IconFolder, t("nav.pages"))}
       <div class="rail-sep"></div>
+      ${me.inbox && go("/inbox", IconInbox, t("nav.inbox"), path === "/inbox" || (!!pt && pt.route.view === "inbox"))}
       ${me.records && go("/day", IconDay, t("nav.today"), path.startsWith("/day"))}
       ${go("/approvals", IconCheck, t("nav.approvals"), path === "/approvals", approvals)}
       <span class="spacer"></span>

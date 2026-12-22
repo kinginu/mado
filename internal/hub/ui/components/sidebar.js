@@ -5,7 +5,7 @@
 // sit in a closed "done" sub-section at the end of their group. A session another one started
 // sits under it when both are in the same list; the starter shows done/all of its children.
 import { html, useState, useWindowFocus } from "../lib.js";
-import { IconChat, IconChevron, IconCode, IconDigest, IconInbox, IconPlan, IconPlus, IconSearch } from "./icons.js";
+import { IconChat, IconChevron, IconCode, IconDigest, IconPlan, IconPlus, IconSearch } from "./icons.js";
 import { baseState, cx } from "../util.js";
 import { OriginMark } from "./sessionrecord.js";
 import { t } from "../i18n.js";
@@ -162,7 +162,6 @@ export function Sidebar({ me, sessions, current, path, onNewInProject = null, on
     <div class="side-new">
       ${me.chat_enabled && html`<a class="new-btn" href="/new?kind=chat"><${IconPlus} /> ${t("nav.new_chat")}</a>`}
       <a class=${cx("new-btn", me.chat_enabled && "secondary")} href="/new?kind=code"><${IconCode} /> ${t("nav.new_code")}</a>
-      ${me.inbox && !me.kb && html`<a class=${cx("new-btn", "secondary", path === "/inbox" && "active")} href="/inbox"><${IconInbox} /> ${t("nav.inbox")}</a>`}
     </div>
     ${!me.kb && html`<nav class="side-links" aria-label=${t("nav.main")}>${link("/sessions", t("nav.all_sessions"))}${me.records && link("/records", t("nav.records"))}</nav>`}
     <label class="search"><${IconSearch} />
