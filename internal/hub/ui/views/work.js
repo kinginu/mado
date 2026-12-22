@@ -47,22 +47,7 @@ export function WorkBlock({ app, project, title = "" }) {
     if (m) setOpen(+m[1]);
   }, []);
   if (items === null) return html`<section class="wk-block"><h2>${title || t("work.title")}</h2><p class="muted">${t("work.loading")}</p></section>`;
-  const val = (/** @type {any} */ it, /** @type {string} */ k) => {
-    const d = it.data || {};
-    switch (k) {
-      case "id": return d.number || it.id;
-      case "attempts": return it.attempts || 0;
-      case "updated": return d.updated || it.date || "";
-      case "next": return d.next_step || d.blocker || "";
-      default: return d[k] || "";
-    }
-  };
-  const rows = items.filter((it) => (!kind || it.data.kind === kind) && (status === "all" || (status === "open" ? OPEN.includes(it.data.status) : it.data.status === status)));
-  rows.sort((a, b) => {
-    const x = val(a, sort.key), y = val(b, sort.key);
-    const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
-    return sort.desc ? -c : c;
-  });
+  const rows = workRows(items, kind, status, sort);
   const th = (/** @type {string} */ k, /** @type {string} */ label) => html`<th scope="col"><button type="button" class="wk-sort"
     aria-sort=${sort.key === k ? (sort.desc ? "descending" : "ascending") : "none"}
     onClick=${() => setSort({ key: k, desc: sort.key === k ? !sort.desc : k === "updated" })}>${label}${sort.key === k ? (sort.desc ? " ▾" : " ▴") : ""}</button></th>`;
@@ -95,8 +80,56 @@ export function WorkBlock({ app, project, title = "" }) {
   </section>`;
 }
 
+/** The items a filter keeps, in the order of `sort` ({key, desc}). */
+function workRows(/** @type {any[]} */ items, /** @type {string} */ kind, /** @type {string} */ status, /** @type {{key: string, desc: boolean}} */ sort) {
+  const val = (/** @type {any} */ it, /** @type {string} */ k) => {
+    const d = it.data || {};
+    switch (k) {
+      case "id": return d.number || it.id;
+      case "attempts": return it.attempts || 0;
+      case "updated": return d.updated || it.date || "";
+      case "next": return d.next_step || d.blocker || "";
+      default: return d[k] || "";
+    }
+  };
+  const rows = items.filter((it) => (!kind || it.data.kind === kind) && (status === "all" || (status === "open" ? OPEN.includes(it.data.status) : it.data.status === status)));
+  rows.sort((a, b) => {
+    const x = val(a, sort.key), y = val(b, sort.key);
+    const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
+    return sort.desc ? -c : c;
+  });
+  return rows;
+}
+
+/**
+ * The Work block as a share shows it: the rows the block opens with (not done, newest
+ * first) in the same columns, as a plain table without filters, sheets or controls.
+ */
+export function StaticWorkTable({ items, title = "" }) {
+  const rows = workRows(items || [], "", "open", { key: "updated", desc: true });
+  return html`<section class="wk-block" id="kbs-work">
+    <h2>${title || t("work.title")}</h2>
+    ${rows.length === 0 ? html`<p class="muted">${t("work.none")}</p>`
+      : html`<div class="wk-tablewrap"><table class="wk-table"><thead><tr>
+        <th scope="col">${t("work.col.id")}</th><th scope="col">${t("work.col.title")}</th><th scope="col">${t("work.col.kind")}</th>
+        <th scope="col">${t("work.status")}</th><th scope="col">${t("work.col.next")}</th><th scope="col">${t("work.col.attempts")}</th>
+        <th scope="col">${t("work.col.updated")}</th></tr></thead>
+        <tbody>${rows.map((it) => {
+          const d = it.data || {};
+          return html`<tr>
+            <td class="wk-id">${itemRef(it)}</td>
+            <td class="wk-title"><b>${d.title}</b>${d.summary && html`<div class="wk-sum">${d.summary}</div>`}</td>
+            <td><span class=${"wk-kind k-" + d.kind}>${kindLabel(d.kind)}</span></td>
+            <td><span class=${"wk-status s-" + d.status}>${statusLabel(d.status)}</span></td>
+            <td class="wk-next">${d.next_step || ""}${d.blocker && html`<div class="wk-blocked">${t("work.blocked", { x: d.blocker })}</div>`}</td>
+            <td class="wk-n">${it.attempts || 0}</td>
+            <td class="wk-upd">${shortDay(d.updated || it.date)}</td></tr>`;
+        })}</tbody></table></div>`}
+  </section>`;
+}
+
 /** Renders its children into a node of its own on the body, above the page's columns. */
-function Portal({ children }) {
+export function Portal({ children }) {
   const ref = useRef(/** @type {HTMLDivElement|null} */ (null));
   useEffect(() => {
     const d = document.createElement("div");

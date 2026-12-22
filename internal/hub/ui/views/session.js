@@ -17,6 +17,7 @@ import { IconInfo, IconMenu, IconPanel } from "../components/icons.js";
 import { baseState, cx, fmtClock, fmtUntil, tzName, windowName } from "../util.js";
 import { BodyContext, ExpandContext, ExternalNotice, isExternal, replaceSeq } from "../components/sessionrecord.js";
 import { PinSession } from "../kb/offline_ui.js";
+import { ShareButton } from "../kb/share_dialog.js";
 import { ResizeHandle } from "../components/resize.js";
 import { t } from "../i18n.js"; // the transcript kept for offline reading (DESIGN §33.22)
 
@@ -439,7 +440,7 @@ export function SessionView({ id, app, dock = null }) {
       ${dock ? html`<${DockHead} s=${s} connected=${connected} onBack=${dock.onBack} full=${dock.full} />`
         : html`<${TopBar} app=${app} title=${s ? s.title || "Untitled" : ""} renaming=${renaming} onRename=${saveTitle}
         onStartRename=${() => setRenaming(true)} state=${s && (isExternal(s) ? "recorded" : s.state)} connected=${connected}
-        extra=${html`${app.me && app.me.kb && s && html`<${PinSession} id=${s.id} />`}${noiseToggle}`} />`}
+        extra=${html`${app.me && app.me.kb && s && html`<${PinSession} id=${s.id} />`}${s && html`<${ShareButton} kind="session" refID=${s.id} title=${s.title || ""} className="secondary sh-btn" />`}${noiseToggle}`} />`}
       ${hasFiles && html`<div class="session-tabs" role="tablist">
         <button type="button" role="tab" aria-selected=${String(tab === "transcript")} onClick=${() => showTab("transcript")}>${t("files.transcript")}</button>
         <button type="button" role="tab" aria-selected=${String(tab === "files")} onClick=${() => showTab("files")}>${t("files.tab")}</button>

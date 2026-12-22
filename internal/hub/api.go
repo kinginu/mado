@@ -94,6 +94,7 @@ func (h *Hub) apiRoutes(mux *http.ServeMux) {
 	// The complete session record: lookup, storage, ingestion status (DESIGN §34.10).
 	h.sessionRecordRoutes(mux)
 	h.eventRoutes(mux) // `mado event emit` (docs/events.md)
+	h.shareRoutes(mux) // share links and export: browser only, no tool
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

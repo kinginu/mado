@@ -50,6 +50,7 @@ type Config struct {
 	Work        WorkConfig      `toml:"work"`      // DESIGN §39
 	Drawio      DrawioConfig    `toml:"drawio"`
 	Events      EventsConfig    `toml:"events"` // docs/events.md
+	Share       ShareConfig     `toml:"share"`
 }
 
 // DrawioConfig is [drawio]: the draw.io web app that draws and edits page diagrams.
@@ -424,6 +425,9 @@ func loadConfig(path string, defaults func(*Config) error) (*Config, error) {
 		return nil, err
 	}
 	if err := c.Vault.validate(); err != nil {
+		return nil, err
+	}
+	if err := c.Share.applyDefaults(); err != nil {
 		return nil, err
 	}
 	return &c, nil

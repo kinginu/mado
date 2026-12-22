@@ -1,0 +1,160 @@
+/* Page bodies in a shared document: the page view's look (ui/kb/page.css, work.css, nav.css)
+   with the light theme's values resolved, since a share has no app.css or theme switch. */
+.share-page {
+  --sp-fg: #222222; --sp-muted: #5c5c5c; --sp-bg: #ffffff; --sp-soft: #efefef; --sp-fg-soft: #3c3c3c;
+  --sp-stroke: #636363; --sp-text: #2e2e2e; --sp-tint: #f0f0f0; --sp-chip: #e4e4e4; --sp-line: #e0e0e0;
+  --sp-warn: #d24a2c; --sp-warn-tint: #fbe3dc; --sp-warn-ink: #9a2c12;
+  --sp-ok: #24703e; --sp-err: #c4303c; --sp-err-soft: #fde8ea; --sp-cred: #2563a8; --sp-cred-soft: #e4edf8; --sp-amber: #8f5300;
+  --sp-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* ------------------------------------------------------------- article */
+.share-page .pg-article { font-size: 16.5px; line-height: 1.9; letter-spacing: 0.01em; line-break: strict; overflow-wrap: anywhere; color: var(--sp-fg); }
+.share-page .pg-article p { margin: 0.7em 0; }
+.share-page .pg-article strong { font-weight: 650; color: var(--sp-text); }
+.share-page .pg-article em { font-style: normal; font-weight: 600; }
+.share-page .pg-article code { font-family: var(--sp-mono); font-size: 0.88em; padding: 0.05em 0.3em; border-radius: 4px; background: #ececec; }
+.share-page .pg-article pre { margin: 1em 0; padding: 10px 14px; border: 0; border-radius: 8px; overflow-x: auto; line-height: 1.55; white-space: pre; background: #f3f3f3; }
+.share-page .pg-article pre code { padding: 0; background: none; font-size: 13.5px; }
+.share-page .pg-article .pg-code { margin: 1em 0; }
+.share-page .pg-article .pg-code > pre { margin: 0; border-top-left-radius: 0; }
+.share-page .pg-article .pg-code-lang { display: inline-block; padding: 1px 9px; border-radius: 6px 6px 0 0; font: 11px/1.6 var(--sp-mono); color: var(--sp-muted); background: #f3f3f3; }
+.share-page .pg-article .pg-tk-kw { color: var(--sp-text); font-weight: 650; }
+.share-page .pg-article .pg-tk-com { color: var(--sp-muted); font-style: italic; }
+.share-page .pg-article .pg-tk-str { color: #4f4f4f; }
+.share-page .pg-article .pg-tk-num { color: var(--sp-stroke); }
+.share-page .pg-article ul, .share-page .pg-article ol { padding-left: 1.5em; margin: 0.6em 0; }
+.share-page .pg-article li { margin: 0.25em 0; }
+.share-page .pg-article li::marker { color: var(--sp-stroke); }
+.share-page .pg-article a { color: inherit; text-decoration-color: color-mix(in srgb, var(--sp-stroke) 70%, transparent); text-underline-offset: 0.2em; text-decoration-thickness: 1.5px; }
+/* a link the share does not follow: its text stays, quietly */
+.share-page .share-link { color: inherit; }
+
+/* the page's header values above the body */
+.share-page .share-props { display: flex; flex-wrap: wrap; gap: 2px 16px; margin: 0 0 8px; font-size: 12.5px; color: var(--sp-muted); line-height: 1.5; }
+.share-page .share-props div { display: flex; gap: 5px; align-items: baseline; }
+.share-page .share-props dt::after { content: "："; }
+.share-page .share-props dd { margin: 0; color: var(--sp-fg); }
+
+/* ------------------------------------------------------------ sections */
+.share-page .pg-article > section { margin: 34px 0 0; }
+.share-page .pg-article section section { margin: 22px 0 0; }
+.share-page .pg-article h2 { font-size: 20px; line-height: 1.45; margin: 0 0 4px; font-weight: 700; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.share-page .pg-article h2::before { content: ""; flex: none; width: 6px; height: 0.95em; border-radius: 2px; background: var(--sp-stroke); transform: translateY(0.12em); }
+.share-page .pg-article h3 { font-size: 17.5px; line-height: 1.45; margin: 0 0 2px; font-weight: 650; color: var(--sp-text); }
+.share-page .pg-article section[data-role="summary"] > p { font-size: 18px; line-height: 1.85; margin-top: 6px; }
+.share-page .pg-article section[data-role="checkpoints"] { padding: 14px 18px 10px; border-radius: 12px; background: var(--sp-tint); }
+.share-page .pg-article section[data-role="checkpoints"] ul { list-style: none; padding: 0; counter-reset: cp; }
+.share-page .pg-article section[data-role="checkpoints"] li { counter-increment: cp; position: relative; padding-left: 2em; margin: 0.45em 0; }
+.share-page .pg-article section[data-role="checkpoints"] li::before { content: counter(cp); position: absolute; left: 0; top: 0.32em; width: 1.45em; height: 1.45em;
+  border-radius: 50%; font-size: 0.8em; line-height: 1.45em; text-align: center; font-weight: 700; background: var(--sp-stroke); color: var(--sp-bg); }
+.share-page .pg-article section[data-role="steps"] { counter-reset: step; }
+.share-page .pg-article section[data-role="steps"] > section > h3::before { counter-increment: step; content: counter(step); display: inline-block; min-width: 1.45em;
+  height: 1.45em; margin-right: 0.45em; border-radius: 50%; text-align: center; font-size: 0.78em; line-height: 1.45em; vertical-align: 0.12em;
+  background: var(--sp-stroke); color: var(--sp-bg); }
+.share-page .pg-article section dl { margin: 0.8em 0; }
+.share-page .pg-article section dt { font-weight: 650; color: var(--sp-text); }
+.share-page .pg-article section dd { margin: 0 0 0.6em 1.2em; }
+
+/* the basis of a section, as text beside its heading */
+.share-page .bs-chip { display: inline-block; font-size: 11px; font-weight: 650; line-height: 1.6; padding: 1px 8px; border-radius: 999px; vertical-align: middle; letter-spacing: 0; }
+.share-page .bs-chip.b-observed { background: #dbe8df; color: #1f5a33; }
+.share-page .bs-chip.b-observed::before { content: "● "; }
+.share-page .bs-chip.b-settled { background: var(--sp-soft); color: var(--sp-fg-soft); }
+.share-page .bs-chip.b-hypothesis { border: 1px dashed var(--sp-amber); color: #6e4a1a; }
+.share-page .bs-chip.b-hypothesis::before { content: "? "; }
+
+/* ----------------------------------------------------- asides and notes */
+.share-page .pg-article aside { margin: 1em 0; padding: 8px 14px; border-radius: 8px; font-size: 15px; line-height: 1.8; background: #f6f6f6; border-left: 4px solid var(--sp-muted); }
+.share-page .pg-article aside p { margin: 0.2em 0; }
+.share-page .pg-article aside::before { display: block; font-size: 12px; font-weight: 700; letter-spacing: 0.05em; color: var(--sp-muted); }
+.share-page .pg-article aside[data-kind="caution"] { border-left-color: var(--sp-warn); background: #fdf0ec; }
+.share-page .pg-article aside[data-kind="caution"]::before { content: "注意"; color: var(--sp-warn-ink); }
+.share-page .pg-article aside[data-kind="tip"] { border-left-color: var(--sp-stroke); background: var(--sp-tint); }
+.share-page .pg-article aside[data-kind="tip"]::before { content: "ヒント"; color: var(--sp-text); }
+.share-page .pg-article aside[data-kind="note"]::before { content: "メモ"; }
+/* a part the share leaves out (a widget, an image too large, a diagram that did not export) */
+.share-page .share-omitted { margin: 0.4em 0; padding: 8px 12px; border: 1px dashed #c4c4c4; border-radius: 8px; font-size: 13.5px; line-height: 1.6; color: var(--sp-muted); }
+
+/* --------------------------------------------------------------- tables */
+.share-page .pg-tablewrap, .share-page .wk-tablewrap { margin: 1em 0; overflow-x: auto; }
+.share-page .pg-article table { border-collapse: collapse; width: 100%; margin: 0; font-size: 14.5px; line-height: 1.6; }
+.share-page .pg-article caption { caption-side: top; text-align: left; font-size: 13px; color: var(--sp-muted); padding-bottom: 4px; }
+.share-page .pg-article th, .share-page .pg-article td { text-align: left; vertical-align: top; padding: 6px 10px; border: 0; border-bottom: 1px solid var(--sp-line); background: none; }
+.share-page .pg-article thead th { font-weight: 650; font-size: 13px; color: var(--sp-muted); border-bottom: 2px solid var(--sp-stroke); }
+.share-page .pg-article tbody th { font-weight: 600; color: var(--sp-text); white-space: nowrap; }
+.share-page .pg-article .pg-num { text-align: right; font-variant-numeric: tabular-nums; }
+.share-page .pg-recmeta { font-size: 11.5px; color: var(--sp-muted); margin: 2px 0 0; }
+.share-page .pg-rq-table td { white-space: nowrap; }
+.share-page .pl-table td.pl-tc { white-space: normal; min-width: 12em; }
+.share-page .pl-title { font-weight: 600; }
+.share-page .pl-lead { display: block; font-size: 12.5px; color: var(--sp-muted); line-height: 1.5; }
+
+/* the Work rows of a project page */
+.share-page .wk-block { margin: 28px 0 32px; }
+.share-page .wk-block > h2 { margin-bottom: 12px; }
+.share-page .wk-table { font-size: 13.5px; }
+.share-page .pg-article .wk-table th { white-space: nowrap; }
+.share-page .pg-article .wk-table td { padding: 9px 8px; }
+.share-page .wk-id, .share-page .wk-upd { color: var(--sp-muted); font-size: 12px; white-space: nowrap; }
+.share-page .wk-title { min-width: 13em; }
+.share-page .wk-title b { font-weight: 650; }
+.share-page .wk-sum { color: var(--sp-muted); font-size: 12.5px; margin-top: 2px; }
+.share-page .wk-blocked { color: var(--sp-err); font-size: 12px; margin-top: 2px; }
+.share-page .wk-n { text-align: center; }
+.share-page .wk-kind, .share-page .wk-status { display: inline-block; font-size: 11.5px; line-height: 1.6; padding: 1px 8px; border-radius: 999px; background: var(--sp-soft); color: var(--sp-fg-soft); white-space: nowrap; }
+.share-page .wk-kind.k-issue { background: var(--sp-err-soft); color: var(--sp-err); }
+.share-page .wk-kind.k-design { background: var(--sp-cred-soft); color: var(--sp-cred); }
+.share-page .wk-kind.k-investigation, .share-page .wk-status.s-waiting { background: #f3e6d4; color: #6e4a1a; }
+.share-page .wk-status.s-active { background: #dbe8df; color: #1f5a33; }
+.share-page .wk-status.s-done, .share-page .wk-status.s-merged { background: var(--sp-fg); color: var(--sp-bg); }
+
+/* -------------------------------------------------------------- figures */
+.share-page .pg-article figure { margin: 1.3em 0; }
+.share-page .pg-article figure svg { display: block; width: 100%; max-width: 640px; height: auto; margin: 0 auto; }
+.share-page .pg-article .pg-figbox { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+.share-page .pg-article figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.share-page .pg-article figure.pg-imgfig img { border-radius: 6px; }
+.share-page .pg-article img.share-dgm-img { padding: 8px; border-radius: 10px; box-shadow: 0 0 0 1px var(--sp-line); background: #fff; }
+.share-page .pg-article figcaption { font-size: 13.5px; line-height: 1.65; color: var(--sp-muted); margin-top: 6px; }
+.share-page .pg-article figcaption::before { content: "図　"; font-weight: 700; color: var(--sp-text); }
+.share-page .pg-article figure.pg-record figcaption::before { content: "データ　"; }
+.share-page .pg-article figure.pg-widget figcaption::before { content: "対話図　"; }
+.share-page .pg-article figure details { font-size: 13.5px; color: var(--sp-muted); margin-top: 2px; line-height: 1.7; }
+.share-page .pg-article figure summary { width: max-content; max-width: 100%; }
+.share-page .pg-article figure details p { margin: 4px 0 0; }
+.share-page .pg-article .pg-imgmissing { color: var(--sp-muted); font-size: 13.5px; }
+/* the page's own drawn figures (the classes of the vocabulary's svg) */
+.share-page .pg-article svg .box { fill: var(--sp-chip); stroke: none; }
+.share-page .pg-article svg .box-accent { fill: #c9c9c9; stroke: none; }
+.share-page .pg-article svg .line { fill: none; stroke: var(--sp-muted); }
+.share-page .pg-article svg .line-accent { fill: none; stroke: var(--sp-stroke); }
+.share-page .pg-article svg .line:not([stroke-width]):not([stroke-width] *) { stroke-width: 1.2; }
+.share-page .pg-article svg .line-accent:not([stroke-width]):not([stroke-width] *) { stroke-width: 1.6; }
+.share-page .pg-article svg .txt, .share-page .pg-article svg .txt-small, .share-page .pg-article svg .txt-strong, .share-page .pg-article svg .txt-mono { fill: var(--sp-fg); font-family: inherit; }
+.share-page .pg-article svg .txt { font-size: 15px; }
+.share-page .pg-article svg .txt-small { font-size: 12.5px; fill: var(--sp-muted); }
+.share-page .pg-article svg .txt-strong { font-size: 15px; font-weight: 650; }
+.share-page .pg-article svg .txt-mono { font-size: 14px; font-family: var(--sp-mono); fill: var(--sp-text); }
+
+/* ----------------------------------------------------- math, references */
+.share-page .pg-article math { font-size: 1.05em; }
+.share-page .pg-article div.math { margin: 0.6em 0; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+.share-page .pg-article div.math math { font-size: 1.08em; }
+.share-page .pg-article .math[data-tex]:not(:has(math)) { font-family: var(--sp-mono); font-size: 0.9em; color: var(--sp-muted); }
+.share-page .pg-texerr { color: var(--sp-warn-ink); font-family: var(--sp-mono); }
+.share-page .pg-cite { font-style: normal; }
+.share-page .pg-cite-kind { font-size: 11px; padding: 0 6px; margin-right: 4px; border-radius: 8px; background: var(--sp-chip); color: var(--sp-text); vertical-align: 0.1em; }
+.share-page .muted { color: var(--sp-muted); }
+
+/* ---------------------------------------------------------------- print */
+@media print {
+  .share-page .pg-article { font-size: 11pt; line-height: 1.7; }
+  .share-page .pg-article pre { white-space: pre-wrap; }
+  .share-page .pg-article section[data-role="checkpoints"], .share-page .pg-code, .share-page .pg-tablewrap tr,
+  .share-page .wk-table tr, .share-page .share-omitted, .share-page aside, .share-page div.math { break-inside: avoid; page-break-inside: avoid; }
+  .share-page .pg-article h2, .share-page .pg-article h3 { break-after: avoid; page-break-after: avoid; }
+  .share-page .pg-tablewrap, .share-page .wk-tablewrap, .share-page .pg-figbox, .share-page div.math { overflow: visible; }
+  .share-page .pg-article section[data-role="checkpoints"], .share-page .bs-chip, .share-page .wk-kind, .share-page .wk-status, .share-page .pg-code-lang,
+  .share-page .pg-article pre, .share-page .pg-article aside { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

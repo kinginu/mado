@@ -13,6 +13,7 @@ import { AdminUsersView } from "./views/admin_users.js";
 import { ProfilesView } from "./views/profiles.js";
 import { HistoryListView, HistoryFileView } from "./views/history.js";
 import { AuditView } from "./views/audit.js";
+import { SharesView } from "./views/shares.js";
 import { EnrollView } from "./views/enroll.js";
 import { MachinesView } from "./views/machines.js";
 import { InboxView } from "./views/inbox.js";
@@ -52,6 +53,7 @@ function spaRoute(/** @type {string} */ path) {
   return spaPaths.has(path) || /^\/(s|history)\/[^/]+$/.test(path) ||
     /^\/(day|records)(\/[^/]+)?$/.test(path) || /^\/records\/id\/[^/]+$/.test(path) || // the records pages (DESIGN §29.9)
     path === "/location" || // the location settings (DESIGN §30.12)
+    path === "/shares" || // the published share links
     path === "/sessions" || /^\/machines\/[^/]+$/.test(path) || // the session record (DESIGN §34.11)
     /^\/kb(\/(reading|links|access|offline)|\/(pages|maps|sessions)\/[^/]+)?$/.test(path); // the knowledge base (DESIGN §33.12)
 }
@@ -272,6 +274,7 @@ function App() {
   else if (loc.path === "/history") view = html`<${HistoryListView} app=${app} search=${loc.search} />`;
   else if (hm) view = html`<${HistoryFileView} key=${hm[1]} app=${app} id=${decodeURIComponent(hm[1])} />`;
   else if (loc.path === "/audit") view = html`<${AuditView} app=${app} search=${loc.search} />`;
+  else if (loc.path === "/shares" && !isOff) view = html`<${SharesView} app=${app} />`;
   else if (loc.path === "/admin/enroll") view = html`<${EnrollView} app=${app} />`;
   else if (loc.path === "/admin/machines") view = html`<${MachinesView} app=${app} />`;
   else if (loc.path === "/inbox" && me.inbox) view = html`<${InboxView} app=${app} search=${loc.search} />`;

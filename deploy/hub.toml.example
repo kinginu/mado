@@ -397,3 +397,15 @@ allow_private = true                     # the SSRF guard refuses private/tailne
 # in secrets.toml; leave [events] out to keep POST /api/events/emit off.
 # [events]
 # key_ref = "events"
+
+# Share links and export (DESIGN §42). The hub renders a snapshot, encrypts it and
+# pushes it to a static file host; nothing reaches the hub from outside. Leave [share]
+# out to turn publishing off (preview, print and download still work). base_url must be
+# https (readers decrypt with WebCrypto).
+# [share]
+# base_url = "https://share.example.org/s"          # what the host serves the target directory as
+# target = "sftp://share@vps.example.ts.net/srv/share"  # or "dir:/var/www/share" on this host
+# key_file = "~/.ssh/mado_share"                   # ssh identity for the sftp target
+# known_hosts_file = "~/.ssh/mado_share_known_hosts"  # optional; host key checking is strict
+# timeout = "60s"                                   # one upload, delete or listing
+# max_mb = 32                                       # one published file

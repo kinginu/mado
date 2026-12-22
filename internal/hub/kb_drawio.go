@@ -35,25 +35,45 @@ const kbDiagramHostCSP = "sandbox allow-scripts; default-src 'none'; script-src 
 	"frame-src 'none'; child-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; " +
 	"base-uri 'none'; frame-ancestors 'self'"
 
-// kbDiagramHostHTML takes the viewer script and one diagram from its parent, draws the
-// diagram and reports its height. What the policy refused is reported too, so a diagram
-// that wants a file from the network is visible as such.
+// kbDiagramHostHTML draws one diagram from its parent and reports its height, refused
+// fetches and, when asked, the drawing as a static light SVG (for shares).
 const kbDiagramHostHTML = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>diagram</title>
 <style>html,body{margin:0;background:transparent}.mxgraph{max-width:100%}.geDiagramContainer{overflow:hidden!important}</style>
 </head><body><script>
 (function () {
-  var done = false, last = 0;
+  var done = false, last = 0, viewer = null;
   function say(m) { parent.postMessage(m, "*"); }
   function height() {
     var v = Math.ceil(document.documentElement.getBoundingClientRect().height);
     if (v !== last) { last = v; say({ type: "mado-diagram-height", h: v }); }
+  }
+  function svg() {
+    if (!viewer || !viewer.graph) return { type: "mado-diagram-svg-result", ok: false, error: "no diagram" };
+    var g = viewer.graph, ld = mxUtils.lightDarkColorSupported, pd = mxUtils.preferDarkColor;
+    // a fixed light theme as draw.io's own light exports do it, without the "text is not SVG" link
+    mxUtils.lightDarkColorSupported = false;
+    mxUtils.preferDarkColor = false;
+    g.addForeignObjectWarning = function () {};
+    try {
+      // getSvg(background, scale, border, nocrop, crisp, ignoreSelection, showText, imgExport,
+      // linkTarget, hasShadow, incExtFonts, theme, exportType, cells, noCssClass, disableLinks)
+      var el = g.getSvg("#ffffff", 1, 8, false, true, true, true, null, null, false, false, "light", null, null, false, true);
+      return { type: "mado-diagram-svg-result", ok: true, svg: new XMLSerializer().serializeToString(el) };
+    } catch (err) {
+      return { type: "mado-diagram-svg-result", ok: false, error: String(err) };
+    } finally {
+      mxUtils.lightDarkColorSupported = ld;
+      mxUtils.preferDarkColor = pd;
+      delete g.addForeignObjectWarning;
+    }
   }
   addEventListener("securitypolicyviolation", function (e) {
     say({ type: "mado-diagram-blocked", uri: String(e.blockedURI || ""), directive: String(e.violatedDirective || "") });
   });
   addEventListener("message", function (e) {
     var d = e.data;
+    if (e.source === parent && d && d.type === "mado-diagram-svg") { say(svg()); return; }
     if (done || e.source !== parent || !d || d.type !== "mado-diagram-load" || typeof d.js !== "string" || typeof d.xml !== "string") return;
     done = true;
     try {
@@ -67,7 +87,10 @@ const kbDiagramHostHTML = `<!DOCTYPE html>
       window.mxLoadStylesheets = false;
       (0, eval)(d.js);
       if (window.ResizeObserver) new ResizeObserver(height).observe(document.documentElement);
-      if (window.GraphViewer) GraphViewer.processElements();
+      // what processElements does for the one element, keeping the viewer for svg()
+      if (window.GraphViewer) {
+        try { GraphViewer.createViewerForElement(box, function (v) { viewer = v; }); } catch (err) { box.innerText = err.message; }
+      }
       setTimeout(function () { height(); say({ type: "mado-diagram-drawn", ok: !!document.querySelector("svg") }); }, 0);
     } catch (err) {
       say({ type: "mado-diagram-drawn", ok: false, error: String(err) });

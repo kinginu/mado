@@ -8994,3 +8994,82 @@ which chat started what, to judge whether the chat can be marked done.
   informs; nothing is marked done by it.
 * The Details section planned first was dropped before it had a UI; the attempt card's
   "Mark this chat done" button (§41.7) stays as it was.
+
+## 42. Share links and HTML/PDF export (decided 2026-12-21)
+
+The owner can show a page or a session to someone without a mado account, and keep a copy
+as an HTML file or a PDF. Both rest on one artifact: a standalone HTML document that needs
+neither the SPA nor a login.
+
+**Decisions.**
+* *Push, never pull.* The hub renders a static snapshot and uploads it to a static file
+  host; nothing outside reaches the hub. The host is a plain web server over a directory
+  (a VPS on the tailnet is the intended one).
+* Every share is a fresh snapshot with a new random id (24 of `[a-z0-9]` from
+  `crypto/rand`). There is no expiry and no update in place: publish again for a newer
+  state. The owner lists the shares and revokes them.
+* Creating, listing and revoking are owner-only browser actions on `requireAPI` routes.
+  No hub tool shares anything (`TestShareIsNoTool`), like the archive actions (§38.5).
+* A session's export holds the main thread's human and assistant prose. Tool calls and
+  results, and the images tools generated (shown as the assistant's), are added only when
+  the owner asks for them (`options.tools`). Thinking, subagents (`parent_tool_use_id` or
+  an imported line's `isSidechain`), system lines, mado's notes to the model (which may
+  carry approved restricted reads), `isMeta` and compaction lines and user text made only
+  of Claude Code wrapper tags are left out. Known secret patterns are masked (the chat
+  digest's `redactSecrets`); the rest is published as written, so the dialog asks the
+  owner to read the preview. A link stays only when it is an absolute http(s) URL outside
+  the hub; file path, relative and in-page links become plain text. Owned attachment
+  images are inlined as `data:` URIs (5 MB each, 25 MB in all); other files show their
+  name, and remote or inline images an "image omitted" note.
+* A page's body comes from the browser: the SPA already renders pages (formulas, maps,
+  diagrams, record tables), so it sends the rendered body fragment and the hub only wraps
+  it. A session's transcript is rendered by the hub (`render.Blocks`, `render.Markdown`).
+* PDF is the browser's print of the preview tab (`@media print` in `share.css`); the hub
+  makes no PDF.
+
+**Formats** (`internal/share`). `Build` writes the plaintext document: a strict CSP meta
+(`default-src 'none'; style-src 'unsafe-inline'; img-src data:`, no script at all),
+`share.css` and `page.css` inlined, and `<main class="share share-page|share-session">`
+with the title and the snapshot time. This is what the owner previews, prints and
+downloads. `Seal` makes the published file from it: a small shell whose only script is an
+inline decrypt script allowed by its CSP hash. The payload is AES-256-GCM over the gzipped
+JSON `{t, c, b, l}` (title, css, main HTML, lang). Without a password the 32-byte key goes
+into the link's fragment (`#k=`, never sent to the host); with one the key is
+PBKDF2-HMAC-SHA256 (600 000 iterations, random 16-byte salt, both in the shell) and the
+link has no key. The script uses WebCrypto and `DecompressionStream`, then sets the title
+and injects the HTML; it says so when the key is missing or wrong, the password is wrong,
+or the page is not on https. The shell has `noindex` and `no-referrer`. A host that only
+serves the files learns nothing but sizes and times. A host that served a modified shell
+could capture the key or the password as the reader opens the page, so the host must be
+one the owner controls.
+
+**Flow.** `POST /api/shares/preview {kind, ref, title, html, options}` builds the document
+and keeps it in memory under a token (owner-bound, 15 minutes, eight per user, 256 MB
+across users) with the warnings the owner should see: the page's effective view label
+(`label_ask`, `label_never`), or for a session `scope_unrecorded`, `restricted_reads`
+(approved read grants) and `vault_releases`; for both, `private_links` when the body
+links to a tailnet, single-label, local or private address. `label_never`,
+`scope_unrecorded` and `vault_releases` need an extra confirmation. A page list embed
+leaves out pages whose own label is not normal (`pages_hidden`). `GET /share-preview/{token}` serves it with
+`Content-Security-Policy: sandbox; ...` and `no-store` (`?download=1` as an attachment).
+`POST /api/shares {token, password}` seals exactly the previewed bytes, stores the row as
+`uploading` and uploads in the background; the row becomes `live` or `failed` with the
+error, and a restart turns rows left `uploading` into `failed`. `DELETE /api/shares/{id}`
+removes the directory on the host: `revoked` (the stored key is cleared), or
+`revoke_failed` with a 502 so the UI can say the file may still be public.
+`POST /api/shares/check` compares the host's directories with the live rows and deletes
+nothing. The `shares` table keeps the key of a share without a password so the list can
+show the whole link; the audit log (`share_create`, `share_revoke`) never holds it.
+
+**Config.** `[share]` with `base_url` (https, or a loopback host for tests: WebCrypto
+needs a secure context), `target` (`dir:/abs/path` or `sftp://user@host[:port]/abs/path`),
+`key_file`, `known_hosts_file`, `timeout` (60s) and `max_mb` (32, one published file).
+Without a target publishing is off: `GET /api/shares` says `enabled: false` and publish,
+revoke and check answer 404, while preview, print and download work as with a host.
+
+**Why SFTP through the system client.** It needs only an ssh account on the host, no
+daemon or API of ours there, and adds no Go dependency. The hub runs `sftp -b -` with
+`BatchMode`, `IdentitiesOnly`, the configured key and strict host key checking; the batch
+is built from validated ids and paths only, and each file is uploaded to a temporary name
+and renamed into place. A delete ignores missing entries and then lists the directory to
+confirm the id is gone.

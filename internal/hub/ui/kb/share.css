@@ -1,0 +1,40 @@
+/* The share dialog and the list of shares (kb/share_dialog.js, views/shares.js). The shared
+   document's own styles are internal/share/page.css. */
+.sh-overlay { z-index: 60; }
+.sh-dlg { width: min(36rem, calc(100vw - 32px)); max-height: 80vh; overflow: auto; padding: 16px 18px; border-radius: 12px; background: var(--bg-elev);
+  border: 1px solid var(--border-strong); box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; line-height: 1.5; }
+.sh-head { display: flex; align-items: center; gap: 8px; }
+.sh-head h2 { margin: 0; font-size: 16px; flex: 1; }
+.sh-x { font-size: 20px; line-height: 1; color: var(--muted); }
+.sh-dlg h3 { margin: 0 0 2px; font-size: 13.5px; }
+.sh-what { margin: 0; }
+.sh-small { font-size: 12px; margin: 0; }
+.sh-opt { display: flex; gap: 6px; align-items: center; }
+.sh-warn { margin: 0; padding: 8px 12px 8px 28px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.sh-warn li { margin: 2px 0; }
+.sh-strong { color: var(--err); font-weight: 650; }
+.sh-sure { color: var(--err); }
+.sh-err { color: var(--err); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0; }
+.sh-export { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sh-export p { flex-basis: 100%; }
+.sh-publish { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; padding-top: 10px; border-top: 1px solid var(--border); }
+.sh-pw { display: flex; flex-direction: column; gap: 3px; width: 100%; }
+.sh-pw input { font-size: 14px; max-width: 20rem; }
+.sh-note { margin: 0; color: var(--warn); }
+.sh-done { width: 100%; }
+.sh-done p { margin: 0 0 4px; }
+.sh-url { display: flex; gap: 6px; }
+.sh-url input { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12.5px; }
+.topbar .sh-btn { padding: 3px 10px; font-size: 13px; }
+
+.sh-list { display: flex; flex-direction: column; gap: 10px; }
+.sh-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.sh-check { font-size: 13px; }
+.sh-table td { vertical-align: top; }
+.sh-nowrap { white-space: nowrap; }
+table.data.sh-table td.sh-urlcell, table.data.sh-table td.sh-state { min-width: 12rem; max-width: 24rem; white-space: normal; }
+.sh-urlcell code { font-size: 12px; overflow-wrap: anywhere; word-break: break-all; }
+.sh-table .pill.sh-st-live { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.sh-table .pill.sh-st-failed, .sh-table .pill.sh-st-revoke_failed { background: var(--err-soft); color: var(--err); }
+.sh-table button.danger { color: var(--err); }
+.sh-history summary { cursor: pointer; color: var(--muted); }

@@ -22,6 +22,8 @@ import { typeName, labelName, hueClass, itemLabel, fmtDay, fmtMin, canEdit, tree
 import { t, fmtList, fmtDate } from "../i18n.js";
 import { getBasis, BasisChips, BasisUnder, BasisRail } from "../kb/page_basis.js";
 import { WorkBlock } from "./work.js";
+import { ShareButton } from "../kb/share_dialog.js";
+import { renderPageForShare } from "../kb/page_share.js";
 
 const POLL_MS = 20000;
 
@@ -393,6 +395,8 @@ export function KBPageView({ app, id }) {
     <${PinButton} kind="page" id=${id} path=${d.page.path} maps=${[...new Set((d.placements || []).map((/** @type {any} */ x) => x.map_id))]} />
     ${off && canEdit() && html`<span class="pg-offnote muted" role="status">${t("kb.page.offline_note")}</span>`}
     ${editable && html`<button type="button" class="pg-seg1 pg-deskonly" aria-pressed=${versions ? "true" : "false"} onClick=${() => setVersions(!versions)}>${t("kb.page.versions")}</button>`}
+    ${editable && html`<${ShareButton} kind="page" refID=${id} title=${head.title} className="pg-seg1"
+      renderPage=${() => renderPageForShare({ id, html: st.html, items, targets, records, basis: st.basis })} />`}
     ${editable && html`<${PageMenu} app=${app} page=${d.page} label=${d.label} onChanged=${reload} />`}
   </div>`;
   const lbl = d.label || {};

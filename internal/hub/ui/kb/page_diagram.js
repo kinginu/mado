@@ -48,6 +48,47 @@ function viewerScript() {
 /** A frame's own message: its window and the opaque origin the sandbox gives it. */
 const from = (/** @type {MessageEvent} */ e, /** @type {HTMLIFrameElement} */ f) => e.source === f.contentWindow && e.origin === "null";
 
+/**
+ * The diagram as a static light SVG (serialised markup), drawn by the viewer in a hidden
+ * frame of its own that is removed afterwards. Rejects after `ms` or when it cannot draw.
+ */
+export function diagramSVG(/** @type {string} */ xml, ms = 10000) {
+  return new Promise((resolve, reject) => {
+    const f = document.createElement("iframe");
+    f.setAttribute("sandbox", "allow-scripts");
+    f.setAttribute("referrerpolicy", "no-referrer");
+    f.setAttribute("aria-hidden", "true");
+    f.setAttribute("tabindex", "-1");
+    f.className = "pg-dgm-offscreen";
+    let gone = false;
+    const end = (/** @type {any} */ err, /** @type {string} */ svg) => {
+      if (gone) return;
+      gone = true;
+      clearTimeout(timer);
+      window.removeEventListener("message", onMsg);
+      f.remove();
+      if (err) reject(err instanceof Error ? err : new Error(String(err))); else resolve(svg);
+    };
+    const timer = setTimeout(() => end(new Error("timeout"), ""), ms);
+    const onMsg = (/** @type {MessageEvent} */ e) => {
+      if (!from(e, f)) return;
+      const d = e.data || {};
+      if (d.type === "mado-diagram-ready") {
+        viewerScript().then((js) => { if (!gone && f.contentWindow) f.contentWindow.postMessage({ type: "mado-diagram-load", js, xml, dark: false }, "*"); },
+          (err) => end(err, ""));
+      } else if (d.type === "mado-diagram-drawn") {
+        if (!d.ok) end(new Error(d.error || "not drawn"), "");
+        else if (f.contentWindow) f.contentWindow.postMessage({ type: "mado-diagram-svg", theme: "light" }, "*");
+      } else if (d.type === "mado-diagram-svg-result") {
+        if (d.ok && typeof d.svg === "string") end(null, d.svg); else end(new Error(d.error || "no svg"), "");
+      } else if (d.type === "mado-diagram-blocked") blocked.push({ uri: String(d.uri), directive: String(d.directive) });
+    };
+    window.addEventListener("message", onMsg);
+    f.src = HOST_SRC;
+    document.body.appendChild(f);
+  });
+}
+
 /** The one mxGraphModel of what the editor saves (an mxfile of uncompressed pages). */
 export function modelOf(/** @type {string} */ fileXML) {
   const doc = new DOMParser().parseFromString(fileXML, "application/xml");

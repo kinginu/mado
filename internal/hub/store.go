@@ -77,6 +77,11 @@ CREATE TABLE IF NOT EXISTS event_log(id INTEGER PRIMARY KEY, emit_id INTEGER NOT
   session_id TEXT NOT NULL DEFAULT '', approval_id TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS event_log_emit ON event_log(emit_id);
 CREATE INDEX IF NOT EXISTS event_log_approval ON event_log(approval_id) WHERE approval_id != '';
+CREATE TABLE IF NOT EXISTS shares(id TEXT PRIMARY KEY, owner_sub TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '', options TEXT NOT NULL DEFAULT '{}', key TEXT NOT NULL DEFAULT '', has_password INTEGER NOT NULL DEFAULT 0,
+  size INTEGER NOT NULL DEFAULT 0, sha256 TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, last_error TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL, revoked_at INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS shares_owner ON shares(owner_sub, created_at);
 `
 
 // migrations add columns to databases created by earlier versions.

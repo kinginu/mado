@@ -85,12 +85,12 @@ export function ResumeBar({ heading, at, onGo, onClose }) {
     <button type="button" class="pg-resume-x" aria-label=${t("kb.close")} onClick=${onClose}>×</button></div>`;
 }
 
-/** A record embed from GET …/records (`rec` undefined while loading, null when absent). */
-export function RecordTable({ id, rec }) {
+/** A record embed from GET …/records (`rec` undefined while loading, null when absent); `fixed` is a share's plain table. */
+export function RecordTable({ id, rec, fixed = false }) {
   if (rec === undefined) return html`<div class="pg-recmeta muted">${t("kb.parts.rec_loading", { id })}</div>`;
   if (!rec) return html`<div class="pg-recmeta">${t("kb.parts.rec_missing", { id })}</div>`;
   if (rec.error) return html`<div class="pg-recmeta">${t("kb.parts.rec_error", { id, error: rec.error })}</div>`;
-  if (rec.query) return rec.view === "map" ? html`<${MapTable} rec=${rec} />` : html`<${QueryTable} rec=${rec} />`;
+  if (rec.query) return rec.view === "map" && !fixed ? html`<${MapTable} rec=${rec} />` : html`<${QueryTable} rec=${rec} fixed=${fixed} />`;
   const num = (rec.columns || []).map((/** @type {string} */ _, /** @type {number} */ i) =>
     i > 0 && (rec.rows || []).length > 0 && (rec.rows || []).every((/** @type {string[]} */ r) => r[i] === "" || /^-?[\d.,]+%?$/.test(r[i] || "")));
   return html`<div class="pg-tablewrap"><table>
@@ -98,7 +98,7 @@ export function RecordTable({ id, rec }) {
     <thead><tr>${(rec.columns || []).map((/** @type {string} */ c, /** @type {number} */ i) => html`<th scope="col" class=${num[i] ? "pg-num" : ""}>${c}</th>`)}</tr></thead>
     <tbody>${(rec.rows || []).map((/** @type {any[]} */ r) => html`<tr>${r.map((v, i) => i === 0
       ? html`<th scope="row">${String(v)}</th>` : html`<td class=${num[i] ? "pg-num" : ""}>${String(v)}</td>`)}</tr>`)}</tbody>
-  </table></div><p class="pg-recmeta">${t("kb.parts.rec_live", { id })}${rec.type ? t("kb.paren", { x: rec.type }) : ""}${rec.more ? t("kb.parts.rec_more") : ""}</p>`;
+  </table></div><p class="pg-recmeta">${fixed ? t("share.rec_frozen") : t("kb.parts.rec_live", { id })}${rec.type ? t("kb.paren", { x: rec.type }) : ""}${rec.more ? t("kb.parts.rec_more") : ""}</p>`;
 }
 
 const isNum = (/** @type {string} */ v) => /^-?[\d.,]+%?$/.test(v);
@@ -140,8 +140,8 @@ function MapTable({ rec }) {
     <p class="pg-recmeta">${t("kb.parts.rq_live", { type: rec.type || "" })}${rec.project ? t("kb.paren", { x: rec.project }) : ""}${rec.more ? t("kb.parts.rq_more") : ""}</p></div>`;
 }
 
-/** A records query table (DESIGN §38.2): sorted by a header click, filtered by text. */
-function QueryTable({ rec }) {
+/** A records query table (DESIGN §38.2): sorted by a header click, filtered by text; `fixed` has neither. */
+function QueryTable({ rec, fixed = false }) {
   const [sort, setSort] = useState({ col: -1, desc: false });
   const [q, setQ] = useState("");
   const cols = rec.columns || [];
@@ -164,20 +164,20 @@ function QueryTable({ rec }) {
   const click = (/** @type {number} */ i) => setSort(sort.col === i ? { col: i, desc: !sort.desc } : { col: i, desc: false });
   const arrow = (/** @type {number} */ i) => sort.col === i ? (sort.desc ? " ▼" : " ▲") : "";
   return html`<div class="pg-rq">
-    <div class="pg-rq-bar"><input type="search" class="pg-rq-filter" placeholder=${t("kb.parts.rq_filter")} aria-label=${t("kb.parts.rq_filter")}
+    ${!fixed && html`<div class="pg-rq-bar"><input type="search" class="pg-rq-filter" placeholder=${t("kb.parts.rq_filter")} aria-label=${t("kb.parts.rq_filter")}
       value=${q} onInput=${(/** @type {any} */ e) => setQ(e.target.value)} />
-      <span class="pg-recmeta">${t("kb.parts.rq_count", { n: rows.length, total: rec.total || 0 })}</span></div>
+      <span class="pg-recmeta">${t("kb.parts.rq_count", { n: rows.length, total: rec.total || 0 })}</span></div>`}
     <div class="pg-tablewrap"><table class="pg-rq-table">
     ${rec.title && html`<caption>${rec.title}</caption>`}
     <thead><tr>${cols.map((/** @type {string} */ c, /** @type {number} */ i) => html`<th scope="col" class=${num[i] ? "pg-num" : ""}
       aria-sort=${sort.col === i ? (sort.desc ? "descending" : "ascending") : undefined}>
-      <button type="button" class="pg-rq-sort" title=${t("kb.parts.rq_sort", { col: c })} onClick=${() => click(i)}>${c}${arrow(i)}</button></th>`)}</tr></thead>
+      ${fixed ? c : html`<button type="button" class="pg-rq-sort" title=${t("kb.parts.rq_sort", { col: c })} onClick=${() => click(i)}>${c}${arrow(i)}</button>`}</th>`)}</tr></thead>
     <tbody>${rows.map((/** @type {string[]} */ r) => html`<tr>${r.map((v, i) => html`<td class=${num[i] ? "pg-num" : ""}>${String(v)}</td>`)}</tr>`)}</tbody>
   </table></div>
-  <p class="pg-recmeta">${t("kb.parts.rq_live", { type: rec.type || "" })}${rec.project ? t("kb.paren", { x: rec.project }) : ""}${rec.more ? t("kb.parts.rq_more") : ""}</p></div>`;
+  <p class="pg-recmeta">${fixed ? t("share.rq_frozen", { type: rec.type || "" }) : t("kb.parts.rq_live", { type: rec.type || "" })}${rec.project ? t("kb.paren", { x: rec.project }) : ""}${rec.more ? t("kb.parts.rq_more") : ""}</p></div>`;
 }
 
-const citeName = (/** @type {string} */ k) => ({ issue: "issue", pr: "PR", paper: t("kb.cite.paper"), book: t("kb.cite.book"), web: "Web", session: t("kb.cite.session") })[k] || t("kb.cite.other");
+export const citeName = (/** @type {string} */ k) => ({ issue: "issue", pr: "PR", paper: t("kb.cite.paper"), book: t("kb.cite.book"), web: "Web", session: t("kb.cite.session") })[k] || t("kb.cite.other");
 /** The external URL of a typed reference, or "" (only https and known forms). */
 export function citeHref(/** @type {string} */ kind, /** @type {string} */ ref) {
   let m;
@@ -188,12 +188,13 @@ export function citeHref(/** @type {string} */ kind, /** @type {string} */ ref) 
   if (/^https:\/\/[^\s"<>]+$/.test(ref) && kind !== "book" && kind !== "session") return ref;
   return "";
 }
-export function Cite({ kind, refv, kids }) {
-  const href = citeHref(kind, refv);
+/** A typed reference; `fixed` (a share) links only to https addresses and shows no raw ref. */
+export function Cite({ kind, refv, kids, fixed = false }) {
+  const href = fixed && !citeHref(kind, refv).startsWith("https://") ? "" : citeHref(kind, refv);
   const ext = href.startsWith("https://");
   return html`<cite class=${"pg-cite pg-cite-" + (kind || "other")}><span class="pg-cite-kind">${citeName(kind)}</span>
     ${href ? html`<a href=${href} target=${ext ? "_blank" : undefined} rel=${ext ? "noopener noreferrer" : undefined}>${kids}</a>` : kids}
-    ${!href && refv && html` <small class="muted">${refv}</small>`}</cite>`;
+    ${!href && refv && !fixed && html` <small class="muted">${refv}</small>`}</cite>`;
 }
 
 /** The model's view: the reader view as the tools page it (16 KB parts), with its section ids. */
