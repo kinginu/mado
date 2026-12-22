@@ -233,10 +233,12 @@ a.r-gtitle:hover { text-decoration: underline; }
 /* the title row of Details (DESIGN §41.8) */
 .title-row { display: grid; grid-template-columns: 92px 1fr; gap: 4px 8px; align-items: center; margin-bottom: 6px; font-size: 14px; }
 .title-row .k { color: var(--muted); }
-.title-row .title-field { width: 100%; min-width: 0; font-size: 14px; padding: 3px 6px; }
+.title-row .title-field { width: 100%; }
 .title-row .title-buttons, .title-row .err-text { grid-column: 2; }
 .title-row .title-buttons:empty { display: none; }
 .title-row .small-btn { margin: 0 6px 0 0; }
+/* a button that starts a Details value lines up with the fields above it */
+.panel .kv .v > .small-btn:first-child { margin-left: 0; }
 .r-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
 .dot.live { background: var(--ok); animation: pulse 1.6s ease-in-out infinite; }
@@ -792,8 +794,15 @@ button.item-ref {
   .ft-foot { display: none; } /* no dragging on a phone: each folder has its upload button */
 }
 
-/* M22: the panel's permission mode select (DESIGN §25.4) */
-.mode-select { border: 1px solid var(--border-strong); border-radius: 8px; padding: 2px 6px; background: var(--bg-elev); color: var(--fg); max-width: 100%; min-width: 0; }
+/* the Details panel's fields (title, folder, permission mode, scope, approvals): the app's field
+   look (as .stack and .toolbar), one line as tall as its small buttons */
+.panel :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]), select, textarea) {
+  border: 1px solid var(--border-strong); border-radius: 8px; padding: 4px 8px; background: var(--bg-elev); color: var(--fg);
+  font-size: 14px; max-width: 100%; min-width: 0;
+}
+.panel :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]), select) { height: 30px; }
+.panel :is(input, select, textarea):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 0; }
+@media (pointer: coarse) { .panel :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="hidden"]), select), .panel .small-btn { min-height: 40px; } }
 /* M23: the usage-limit banner and the panel's Limits block (DESIGN §26.3) */
 .notice.limited { display: flex; flex-direction: column; gap: 4px; background: color-mix(in srgb, var(--warn) 16%, transparent); max-width: var(--col); margin-left: auto; margin-right: auto; }
 .switch.small { font-size: 13px; margin: 4px 0 0; }
