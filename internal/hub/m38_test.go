@@ -173,6 +173,20 @@ func seedArchive(t *testing.T) *archFixture {
 		t.Fatal(err)
 	}
 	f.sessions = append(f.sessions, chat.ID)
+	// The chat's browser rows (an ended browser session) move with it.
+	for _, q := range []string{
+		`INSERT INTO browser_sessions(id, owner_sub, session_id, machine_id, state, started_at, ended_at) VALUES('bs1',?,?,'m','stopped',1,2)`,
+		`INSERT INTO browser_actions(browser_session_id, session_id, owner_sub, at, tool, host, control, outcome) VALUES('bs1',?,?,1,'browser_open','example.com','agent','ok')`,
+		`INSERT INTO browser_sites(owner_sub, session_id, site, source, at) VALUES(?,?,'example.com','user',1)`,
+	} {
+		args := []any{f.sub, chat.ID}
+		if strings.Contains(q, "browser_actions") {
+			args = []any{chat.ID, f.sub}
+		}
+		if _, err := x.store.db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var other struct{ ID string }
 	x.mustDo(t, "POST", "/api/sessions", map[string]any{"kind": "chat", "model": "glm-5.3", "project": "beta"}, &other, 201)
 	// Let the background passes finish, so only the archive changes rows from here on.
@@ -264,6 +278,11 @@ func TestProjectArchiveRoundTrip(t *testing.T) {
 	}
 	if n := f.count(t, `SELECT COUNT(*) FROM event_cold WHERE session_id IN `+inList, jsonList(f.sessions)); n != 0 {
 		t.Fatalf("%d cold chunks left", n)
+	}
+	for _, tb := range []string{"browser_sessions", "browser_actions", "browser_sites"} {
+		if n := f.count(t, `SELECT COUNT(*) FROM `+tb+` WHERE session_id IN `+inList, jsonList(f.sessions)); n != 0 {
+			t.Fatalf("%d rows left in %s", n, tb)
+		}
 	}
 	if n := f.count(t, `SELECT COUNT(*) FROM records WHERE project='beta'`); n != 1 {
 		t.Fatal("beta lost its record")

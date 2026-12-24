@@ -51,6 +51,7 @@ type Config struct {
 	Drawio      DrawioConfig    `toml:"drawio"`
 	Events      EventsConfig    `toml:"events"` // docs/events.md
 	Share       ShareConfig     `toml:"share"`
+	Browser     BrowserConfig   `toml:"browser"` // DESIGN §36
 }
 
 // DrawioConfig is [drawio]: the draw.io web app that draws and edits page diagrams.
@@ -428,6 +429,9 @@ func loadConfig(path string, defaults func(*Config) error) (*Config, error) {
 		return nil, err
 	}
 	if err := c.Share.applyDefaults(); err != nil {
+		return nil, err
+	}
+	if err := c.Browser.validate(); err != nil {
 		return nil, err
 	}
 	return &c, nil

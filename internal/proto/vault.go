@@ -45,10 +45,42 @@ const (
 	VaultRateLimited      = "rate_limited"
 	VaultBadRequest       = "bad_request"
 	VaultInternal         = "internal"
+	// The browser's filler (DESIGN §36.24). next_step is a success: one step was filled,
+	// and the sign-in window stays open for the next page of the same login.
+	VaultNextStep     = "next_step"
+	VaultFrameOrigin  = "frame_origin"  // the form is in a frame of a site the login does not match
+	VaultFramedLogin  = "framed_login"  // the login's site is framed inside a page of another site
+	VaultSignupForm   = "signup_form"   // the form asks for a new password (sign-up, change password)
+	VaultNoFields     = "no_fields"     // nothing on the page mado can fill
+	VaultClosedShadow = "closed_shadow" // the form is inside a closed shadow root mado cannot reach
+	VaultPasskeyOnly  = "passkey_only"  // the page offers a passkey only: the person signs in
+	VaultCodeNeeded   = "code_needed"   // the page asks for a one-time code the login does not have
+	VaultWindowClosed = "window_closed" // no open sign-in window for this login: a new approval is needed
 	// Hub only: refused before anything was sent, or the worker is gone.
 	VaultNotApproved = "not_approved"
 	VaultOffline     = "offline"
 )
+
+// The filler's actions, carried by browser_action on the user's browser session
+// (DESIGN §36.24): a probe of the page for the card, and the next step of a sign-in
+// under the window an approved release opened. Args are {"ref"}; results carry a vault
+// reason code in Code and FillReport in Data.
+const (
+	VaultActionProbe = "vault_probe"
+	VaultActionStep  = "vault_step"
+)
+
+// FillReport is what the filler says about a page or a step: kinds and counts only,
+// never a value. Title is the page's own title, for the person's card.
+type FillReport struct {
+	Step        string   `json:"step,omitempty"`  // username, password, login, otp, none
+	Kinds       []string `json:"kinds,omitempty"` // filled (step) or found (probe): username, password, otp
+	Frame       string   `json:"frame,omitempty"` // top, same_origin, cross_origin
+	FrameOrigin string   `json:"frame_origin,omitempty"`
+	Title       string   `json:"title,omitempty"`
+	Window      bool     `json:"window,omitempty"` // a sign-in window is open after this
+	Steps       int      `json:"steps,omitempty"`  // steps used in the window so far
+}
 
 // VaultUser is one mado user with an agent account on the worker. User is the sub or
 // the e-mail written in the worker's vault file; Filler says a browser is attached.

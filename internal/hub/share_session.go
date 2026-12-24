@@ -16,8 +16,11 @@ import (
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 
+	"github.com/kinginu/mado/internal/approve"
 	"github.com/kinginu/mado/internal/chat"
+	"github.com/kinginu/mado/internal/kb"
 	"github.com/kinginu/mado/internal/render"
+	"github.com/kinginu/mado/internal/toolname"
 )
 
 // The transcript of a shared session (rendered here, not by the SPA): the human and
@@ -149,6 +152,9 @@ type sessionExport struct {
 	imageBytes int
 	warnings   []shareWarning
 	omitted    int
+	// The browser's calls: their page content and screenshots stay out of an export.
+	browserCalls map[string]bool
+	browserLeft  int
 }
 
 // renderSession is a session's transcript as a share body. The caller checked ownership.
@@ -171,6 +177,9 @@ func (h *Hub) renderSession(s *Session, opts shareSessionOpts) (title string, bo
 	x.flush()
 	if x.omitted > 0 {
 		x.warnings = append(x.warnings, shareWarning{Code: "images_omitted", Detail: fmt.Sprint(x.omitted)})
+	}
+	if x.browserLeft > 0 {
+		x.warnings = append(x.warnings, shareWarning{Code: "browser_omitted", Detail: fmt.Sprint(x.browserLeft)})
 	}
 	title = strings.TrimSpace(s.Title)
 	if title == "" {
@@ -195,8 +204,14 @@ func (x *sessionExport) event(e shareEvent) {
 	if top.Type != "user" && top.Type != "assistant" {
 		return
 	}
-	for _, b := range render.Blocks(e.Raw) {
+	bs := render.Blocks(e.Raw)
+	browserEvent := x.browserBlocks(bs)
+	for _, b := range bs {
 		if b.Subagent || b.Noise {
+			continue
+		}
+		if x.browserCalls[b.ToolID] && (b.Kind == render.KindToolUse || b.Kind == render.KindToolResult) ||
+			browserEvent && b.Kind == render.KindFile {
 			continue
 		}
 		switch b.Kind {
@@ -230,6 +245,38 @@ func (x *sessionExport) event(e shareEvent) {
 			}
 		}
 	}
+}
+
+// browserBlocks notes the event's browser tool calls and says whether it carries the
+// result of one (whose files are the browser's screenshots).
+func (x *sessionExport) browserBlocks(bs []render.Block) bool {
+	res := false
+	for _, b := range bs {
+		switch {
+		case b.Kind == render.KindToolUse && b.ToolID != "" && browserCall(b):
+			if x.browserCalls == nil {
+				x.browserCalls = map[string]bool{}
+			}
+			x.browserCalls[b.ToolID] = true
+			if x.opts.Tools {
+				x.browserLeft++
+			}
+		case b.Kind == render.KindToolResult && x.browserCalls[b.ToolID]:
+			res = true
+		}
+	}
+	return res
+}
+
+// browserCall: a call of a browser tool, or a read of the rest of a page through a
+// browser handle (its id says so even after the handle expired).
+func browserCall(b render.Block) bool {
+	name := strings.TrimPrefix(b.Label, approve.MCPToolName(""))
+	if strings.HasPrefix(name, "browser_") {
+		return true
+	}
+	return (name == toolname.Read || name == toolname.KBMore) &&
+		(strings.Contains(b.Text, kb.BrowserHandlePrefix) || strings.Contains(b.Detail, kb.BrowserHandlePrefix))
 }
 
 // turn is the open turn of role, starting a new one (and a day line) when the role changes.

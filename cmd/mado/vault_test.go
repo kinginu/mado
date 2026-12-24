@@ -44,7 +44,7 @@ vault_dir = "`+filepath.Join(dir, "vault")+`"
 	if err := runVault(context.Background(), []string{"check", "--config", wt}, &out); err != nil {
 		t.Fatalf("check: %v\n%s", err, out.String())
 	}
-	for _, want := range []string{"account agent (mado user me@example.org)", "login and unlock: ok", "visible logins: 1 (0 with TOTP)", "locked again"} {
+	for _, want := range []string{"account agent (mado user me@example.org)", "login and unlock: ok", "visible logins: 1 (0 with TOTP)", "locked and logged out again"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in:\n%s", want, out.String())
 		}

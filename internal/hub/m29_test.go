@@ -244,6 +244,7 @@ func (x *chatHub) noVaultSecrets(t *testing.T) {
 func TestVaultToolsOnlyWithABrowser(t *testing.T) {
 	x := newChatHub(t)
 	sid := x.newChat(t, "glm-5.3", "")
+	x.store.SetSessionBrowser(sid, SessionBrowser{On: true}) // the tools need the browser switch (DESIGN §36.24)
 	x.send(t, sid, "hello")
 	if n := toolNames(x.llm.req(0)); slices.Contains(n, toolname.SiteLogin) || slices.Contains(n, toolname.SiteLogins) {
 		t.Fatalf("vault tools without a vault worker: %v", n)
@@ -286,6 +287,7 @@ func TestVaultSignInEndToEnd(t *testing.T) {
 		chatStream("m3", "Waiting for your approval."),
 		chatStream("m4", "Signed in."))
 	sid := x.newChat(t, "glm-5.3", "")
+	x.store.SetSessionBrowser(sid, SessionBrowser{On: true}) // the tools need the browser switch (DESIGN §36.24)
 	x.send(t, sid, "sign in to example.com")
 	x.waitRequests(t, 3)
 	listing := lastUserText(x.llm.req(1))
@@ -385,6 +387,7 @@ func TestVaultFillNeedsAnApprovedRequest(t *testing.T) {
 		toolStream("m3", "t2", toolname.SiteLogin, map[string]any{"ref": vItemB}), chatStream("m4", "Waiting."),
 		toolStream("m5", "t3", toolname.DemoApproval, map[string]any{"text": "x"}), chatStream("m6", "Waiting."))
 	sid := x.newChat(t, "glm-5.3", "")
+	x.store.SetSessionBrowser(sid, SessionBrowser{On: true}) // the tools need the browser switch (DESIGN §36.24)
 	w.filler.set("https://example.com/login", "")
 	x.send(t, sid, "one")
 	w.filler.set("https://shop.example.net/", "")
@@ -456,6 +459,7 @@ func TestVaultNavigationAndMismatch(t *testing.T) {
 		toolStream("m3", "t2", toolname.SiteLogin, map[string]any{"ref": vItem}), chatStream("m4", "Waiting."),
 		chatStream("m5", "The page moved."))
 	sid := x.newChat(t, "glm-5.3", "")
+	x.store.SetSessionBrowser(sid, SessionBrowser{On: true}) // the tools need the browser switch (DESIGN §36.24)
 	// The page is elsewhere: no card at all.
 	w.filler.set("https://examp1e.com/login", "")
 	x.send(t, sid, "one")
@@ -504,6 +508,7 @@ func TestVaultRateLimitAndOffline(t *testing.T) {
 		chatStream("m3", "Done."),
 		toolStream("m4", "t2", toolname.SiteLogin, map[string]any{"ref": vItem}), chatStream("m5", "Limited."))
 	sid := x.newChat(t, "glm-5.3", "")
+	x.store.SetSessionBrowser(sid, SessionBrowser{On: true}) // the tools need the browser switch (DESIGN §36.24)
 	x.send(t, sid, "one")
 	ps := x.pending(t)
 	x.do(t, "POST", "/api/approvals/"+ps[0].ID, map[string]any{"decision": "approve"}, nil)

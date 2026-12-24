@@ -69,6 +69,7 @@ type Hub struct {
 	pricesMu      sync.Mutex
 	prices        usage.Prices       // cache of the prices table; nil = load (DESIGN §28.2)
 	upModels      upstreamModelCache // GET /api/admin/upstream-models (DESIGN §28.6)
+	stopCalls     sessionCalls       // relayed tool calls and approved runs, cancelled by Stop
 	stop, done    chan struct{}      // housekeeping
 	planState                        // running concierge plans (DESIGN §20)
 	inbox         *inboxState        // nil: [inbox] off (DESIGN §23)
@@ -87,6 +88,7 @@ type Hub struct {
 	rec           *sessionRecord     // transcript ingestion and the storage pass (DESIGN §34)
 	events        eventState         // `mado event emit` (docs/events.md)
 	share         *shareState        // up is nil when [share] is off
+	br            *browserHub        // the browser the model drives (DESIGN §36)
 
 	mu      sync.Mutex
 	workers map[string]*workerConn // machine id -> connection
@@ -106,6 +108,8 @@ type workerConn struct {
 	jobDir      string // with capability jobs: the cwd of job sessions (DESIGN §23.6)
 	// From vault_status, guarded by Hub.mu: the mado users with an agent account there.
 	vaultUsers []proto.VaultUser
+	// From browser_status, guarded by Hub.mu: the users with a browser there (DESIGN §36).
+	browserUsers []proto.BrowserUser
 	// A long transcript line arriving in pieces (DESIGN §34.4), guarded by pieceMu.
 	pieceMu sync.Mutex
 	piece   *ingestPiece
@@ -252,6 +256,9 @@ func New(cfg *Config, store *Store, secrets *Secrets, opt Options) (*Hub, error)
 	if err := h.setupVault(); err != nil {
 		return nil, err
 	}
+	if err := h.setupBrowser(); err != nil { // DESIGN §36
+		return nil, err
+	}
 	if err := h.setupSessionRecord(); err != nil {
 		return nil, err
 	}
@@ -273,6 +280,7 @@ func (h *Hub) Handler() http.Handler {
 	h.appRoutes(mux)
 	mux.HandleFunc("GET /s/{id}/events", h.requireUser(h.handleSSE))
 	h.apiRoutes(mux)
+	h.browserRoutes(mux) // DESIGN §36
 	return logRequests(securityHeaders(mux), h.log)
 }
 
@@ -350,19 +358,28 @@ func (h *Hub) handleWorkerWS(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
-		if h.workers[m.ID] == wc {
+		gone := h.workers[m.ID] == wc
+		if gone {
 			delete(h.workers, m.ID)
 			h.store.SetMachineConnected(m.ID, false)
 		}
 		h.mu.Unlock()
+		if gone {
+			h.liveMachine(m.ID, false)
+		}
 	}()
+	h.liveMachine(m.ID, true)
 	h.log.Info("worker connected", "machine", m.Name)
 	ctx := r.Context()
 	for {
-		_, b, err := c.Read(ctx)
+		typ, b, err := c.Read(ctx)
 		if err != nil {
 			h.log.Info("worker disconnected", "machine", m.Name, "err", err)
 			return
+		}
+		if typ == websocket.MessageBinary { // browser media (DESIGN §36.10); never blocks
+			h.onWorkerMedia(wc, b)
+			continue
 		}
 		f, err := proto.Decode(b)
 		if err != nil {
@@ -402,7 +419,7 @@ func (h *Hub) handleWorkerFrame(ctx context.Context, wc *workerConn, f proto.Fra
 			jobDir = m.JobDir
 		}
 		h.mu.Lock()
-		wc.caps, wc.roots, wc.jobDir, wc.vaultUsers = m.Capabilities, roots, jobDir, nil
+		wc.caps, wc.roots, wc.jobDir, wc.vaultUsers, wc.browserUsers = m.Capabilities, roots, jobDir, nil, nil
 		h.mu.Unlock()
 		if slices.Contains(m.Capabilities, proto.CapIngest) && h.cfg.Ingest.on() {
 			_ = wc.send(ctx, ingestRescan()) // DESIGN §34.3: the worker may send
@@ -466,6 +483,12 @@ func (h *Hub) handleWorkerFrame(ctx context.Context, wc *workerConn, f proto.Fra
 		h.onVaultStatus(wc, m)
 	case *proto.VaultResult:
 		h.onVaultResult(wc, m)
+	case *proto.BrowserStatus:
+		h.onBrowserStatus(wc, m)
+	case *proto.BrowserResult:
+		h.onBrowserResult(wc, m)
+	case *proto.BrowserEvent:
+		h.onBrowserEvent(ctx, wc, m)
 	case *proto.ModeResult:
 		h.onModeResult(wc, m)
 	case *proto.Ack:

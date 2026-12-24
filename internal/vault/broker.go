@@ -93,6 +93,7 @@ func New(o Options) (*Broker, error) {
 	if err := privateDir(o.Dir); err != nil {
 		return nil, err
 	}
+	noCoreDumps(o.Log)
 	for _, a := range accounts {
 		for _, d := range []string{filepath.Join(o.Dir, a.Name), filepath.Join(o.Dir, a.Name, "bw")} {
 			if err := privateDir(d); err != nil {
@@ -106,6 +107,19 @@ func New(o Options) (*Broker, error) {
 		return nil, fmt.Errorf("release log: %w", err)
 	}
 	return b, nil
+}
+
+// noCoreDumps sets this process's soft core-size limit to 0: a dump of the worker or
+// of a bw child (which inherits the limit) would hold secrets in clear.
+func noCoreDumps(log *slog.Logger) {
+	var rl syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_CORE, &rl); err != nil || rl.Cur == 0 {
+		return
+	}
+	rl.Cur = 0
+	if err := syscall.Setrlimit(syscall.RLIMIT_CORE, &rl); err != nil {
+		log.Warn("vault: cannot turn core dumps off", "err", err)
+	}
 }
 
 func privateDir(d string) error {
@@ -143,7 +157,7 @@ func (b *Broker) account(user string) *Account {
 }
 
 func (b *Broker) cli(a *Account) *CLI {
-	return &CLI{Bin: b.o.Bin, AppDir: filepath.Join(b.o.Dir, a.Name, "bw"), Timeout: b.o.CallTimeout, Env: b.o.Env}
+	return &CLI{Bin: b.o.Bin, AppDir: filepath.Join(b.o.Dir, a.Name, "bw"), CAFile: a.CAFile, Timeout: b.o.CallTimeout, Env: b.o.Env}
 }
 
 func (b *Broker) accountDir(a *Account) string { return filepath.Join(b.o.Dir, a.Name) }
@@ -295,6 +309,9 @@ func (b *Broker) prepare(ctx context.Context, m *proto.VaultPrepare) *proto.Vaul
 	if it.Reprompt {
 		return result(m.RequestID, proto.VaultReprompt)
 	}
+	if it.NoPassword {
+		return result(m.RequestID, proto.VaultNotLogin)
+	}
 	f := b.o.Fillers.Get(a.User)
 	if f == nil {
 		return result(m.RequestID, proto.VaultNoBrowser)
@@ -379,46 +396,71 @@ func (b *Broker) logEntry(e LogEntry) {
 	}
 }
 
+// cliCode is the reason code of a failed bw call; fallback for the kinds the call
+// itself decides (an unknown error text among them).
 func cliCode(err error, fallback string) string {
 	switch KindOf(err) {
 	case KindTimeout:
 		return proto.VaultTimeout
-	case KindNetwork:
+	case KindNetwork, KindTLS:
 		return proto.VaultUnreachable
+	case KindBadAPIKey, KindNotLoggedIn:
+		return proto.VaultLoginFailed
 	}
 	return fallback
 }
 
-// session logs in when needed and unlocks; the caller locks and zeroes the key.
-func (b *Broker) session(ctx context.Context, a *Account, c *CLI) (Secret, string) {
+// open logs in and unlocks for one release or check; the caller must call close. The
+// data directory is left logged out between uses, so it holds no API key, access
+// token or vault copy at rest, and a rotated key or password takes effect at once.
+func (b *Broker) open(ctx context.Context, a *Account, c *CLI) (Secret, string, error) {
 	sec, err := readSecrets(b.o.File, a.Name)
 	if err != nil {
 		b.o.Log.Error("vault file", "err", err)
-		return nil, proto.VaultNotConfigured
+		return nil, proto.VaultNotConfigured, err
 	}
 	defer sec.zero()
 	st, err := c.Status(ctx)
 	if err != nil {
-		return nil, cliCode(err, proto.VaultInternal)
+		return nil, cliCode(err, proto.VaultInternal), fmt.Errorf("status: %w", err)
 	}
-	if st.Status == StatusUnauthenticated {
-		if a.Server != "" && strings.TrimRight(st.ServerURL, "/") != strings.TrimRight(a.Server, "/") {
-			if err := c.ConfigServer(ctx, a.Server); err != nil {
-				return nil, cliCode(err, proto.VaultLoginFailed)
-			}
+	if st.Status != StatusUnauthenticated {
+		// Left logged in by an interrupted run: start clean.
+		if err := c.Logout(ctx); err != nil {
+			return nil, cliCode(err, proto.VaultInternal), fmt.Errorf("logout of a stale login: %w", err)
 		}
-		if err := c.Login(ctx, sec.ClientID, sec.ClientSecret); err != nil {
-			return nil, cliCode(err, proto.VaultLoginFailed)
+	}
+	if a.Server != "" && strings.TrimRight(st.ServerURL, "/") != strings.TrimRight(a.Server, "/") {
+		if err := c.ConfigServer(ctx, a.Server); err != nil {
+			return nil, cliCode(err, proto.VaultLoginFailed), fmt.Errorf("config server: %w", err)
 		}
+	}
+	// A call killed by the timeout may still have logged in or stored a key: log out.
+	if err := c.Login(ctx, sec.ClientID, sec.ClientSecret); err != nil && KindOf(err) != KindLoggedIn {
+		b.close(ctx, a, c, nil)
+		return nil, cliCode(err, proto.VaultLoginFailed), fmt.Errorf("login: %w", err)
 	}
 	key, err := c.Unlock(ctx, sec.Password)
 	if err != nil {
-		if KindOf(err) == KindNotLoggedIn {
-			return nil, proto.VaultLoginFailed
-		}
-		return nil, cliCode(err, proto.VaultLocked)
+		b.close(ctx, a, c, nil)
+		return nil, cliCode(err, proto.VaultLocked), fmt.Errorf("unlock: %w", err)
 	}
-	return key, ""
+	return key, "", nil
+}
+
+// close locks, logs out and zeroes the key, even when ctx is done.
+func (b *Broker) close(ctx context.Context, a *Account, c *CLI, key Secret) {
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if key != nil {
+		if err := c.Lock(lctx, key); err != nil {
+			b.o.Log.Warn("vault lock", "account", a.Name, "err", err)
+		}
+		key.Zero()
+	}
+	if err := c.Logout(lctx); err != nil {
+		b.o.Log.Warn("vault logout", "account", a.Name, "err", err)
+	}
 }
 
 // release is one approved fill with the vault unlocked for its length only.
@@ -438,18 +480,12 @@ func (b *Broker) release(ctx context.Context, a *Account, m *proto.VaultFill) st
 	}
 	defer unlock()
 	c := b.cli(a)
-	key, code := b.session(ctx, a, c)
+	key, code, err := b.open(ctx, a, c)
 	if code != "" {
+		b.o.Log.Warn("vault open", "account", a.Name, "code", code, "err", err)
 		return code
 	}
-	defer func() {
-		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		if err := c.Lock(lctx, key); err != nil {
-			b.o.Log.Warn("vault lock", "account", a.Name, "err", err)
-		}
-		cancel()
-		key.Zero()
-	}()
+	defer b.close(ctx, a, c, key)
 	// A removed item must be gone: without a sync the local copy could still have it.
 	if err := c.Sync(ctx, key); err != nil {
 		return cliCode(err, proto.VaultUnreachable)
@@ -466,6 +502,7 @@ func (b *Broker) release(ctx context.Context, a *Account, m *proto.VaultFill) st
 	switch {
 	case !itemInScope(it, *a):
 		return proto.VaultItemGone
+	// A null password is also what bw shows for "Can view, except passwords".
 	case it.Type != ItemTypeLogin || it.Login == nil || it.Login.Password.Empty():
 		return proto.VaultNotLogin
 	case it.Reprompt != 0:
@@ -481,13 +518,15 @@ func (b *Broker) release(ctx context.Context, a *Account, m *proto.VaultFill) st
 	if err := Matches(top, it.Login.URIs); err != nil {
 		return matchCode(err)
 	}
-	cred := &Credential{Username: append(Secret{}, it.Login.Username...), Password: append(Secret{}, it.Login.Password...)}
+	cred := &Credential{Username: append(Secret{}, it.Login.Username...), Password: append(Secret{}, it.Login.Password...),
+		Release: Release{RequestID: m.RequestID, User: a.User, SessionID: m.SessionID, Ref: m.Ref, Origin: m.Origin, URIs: it.Login.URIs}}
 	defer cred.Zero()
 	if !it.Login.TOTP.Empty() {
 		code, err := c.GetTOTP(ctx, key, it.ID)
 		if err != nil {
 			return cliCode(err, proto.VaultTOTPFailed)
 		}
+		cred.TOTPSeed = append(Secret{}, it.Login.TOTP...)
 		cred.TOTP = code
 	}
 	// The last look before typing: the page may have moved while the vault was opened.
@@ -500,23 +539,27 @@ func (b *Broker) release(ctx context.Context, a *Account, m *proto.VaultFill) st
 		if ctx.Err() != nil {
 			return proto.VaultTimeout
 		}
+		if code := FillCode(err); code != "" {
+			return code
+		}
 		return proto.VaultFillFailed
 	}
 	return proto.VaultOK
 }
 
-// refresh rewrites the listing cache while the vault is open; failures only log.
-func (b *Broker) refresh(ctx context.Context, a *Account, c *CLI, key Secret) (int, error) {
+// refresh rewrites the listing cache while the vault is open and returns what it
+// wrote; failures also log.
+func (b *Broker) refresh(ctx context.Context, a *Account, c *CLI, key Secret) ([]cacheItem, error) {
 	items, err := c.ListCollection(ctx, key, a.CollectionID)
 	if err != nil {
 		b.o.Log.Warn("vault listing refresh", "account", a.Name, "err", err)
-		return 0, err
+		return nil, err
 	}
 	defer zeroItems(items)
 	ci := buildCache(items, *a)
 	if err := writeCache(b.accountDir(a), a.Username, ci, b.o.Now()); err != nil {
 		b.o.Log.Warn("vault listing write", "account", a.Name, "err", err)
-		return 0, err
+		return nil, err
 	}
-	return len(ci), nil
+	return ci, nil
 }

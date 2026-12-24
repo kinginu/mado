@@ -270,7 +270,7 @@ func (h *Hub) handleCallback(w http.ResponseWriter, r *http.Request) {
 // "local" for the local login; the audit row says "login local" for the latter.
 func (h *Hub) finishLogin(w http.ResponseWriter, r *http.Request, id Identity, method string) {
 	admin := h.cfg.OIDC.IsAdmin(id)
-	if err := h.store.UpsertUser(User{Sub: id.Sub, Email: id.Email, Name: id.Name, IsAdmin: admin}); err != nil {
+	if err := h.store.UpsertUser(User{Sub: id.Sub, Email: id.Email, Name: id.Name, IsAdmin: admin, EmailVerified: id.EmailVerified}); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}

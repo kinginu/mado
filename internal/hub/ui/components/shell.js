@@ -54,6 +54,7 @@ function UserMenu({ me, path }) {
       <div class="u-who"><span class="u-name">${name}</span>${me.is_admin && html`<span class="badge">admin</span>`}</div>
       ${me.name && html`<div class="muted u-email">${me.email}</div>`}
       ${link("/settings", t("nav.settings"))}
+      ${me.browser && link("/browser", t("nav.browser"), t("nav.browser_title"))}
       ${me.kb && link("/kb/access", t("nav.model_access"), t("nav.model_access_title"))}
       ${me.kb && link("/shares", t("nav.shares"), t("nav.shares_title"))}
       ${link("/events", t("nav.schedules"))}

@@ -51,6 +51,7 @@ export default {
   "share.warn.widget_omitted": "対話図は題と説明だけを載せます．",
   "share.warn.math_failed": "数式を描けなかったので TeX のまま載せます．",
   "share.warn.images_omitted": "画像が大きすぎるので省きました．",
+  "share.warn.browser_omitted": "ブラウザの道具の呼び出し(ページの文面，画面写真)は省きました．",
   "share.warn.private_links": "私的なホスト(tailnet，ローカル，プライベートアドレス)へのリンクが本文に残っています．",
   "share.warn.pages_hidden": "「確認してから」または「読ませない」の印が付いたページをページ一覧から省きました．",
   "share.warn.unknown": "公開する前に確かめてください: {code}",

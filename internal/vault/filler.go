@@ -2,6 +2,7 @@ package vault
 
 import (
 	"context"
+	"errors"
 	"sync"
 )
 
@@ -13,21 +14,50 @@ type Credential struct {
 	Username Secret
 	Password Secret
 	TOTP     Secret // empty when the item has no TOTP
+	// TOTPSeed is the item's TOTP field, so a later step of the same sign-in can type a
+	// fresh code (DESIGN §36.24); set only after bw produced a code for it.
+	TOTPSeed Secret
+	// Release is the release's non-secret context (DESIGN §36.24).
+	Release Release
 }
 
-// Zero overwrites every field.
+// Release says which approved release a Credential belongs to; nothing in it is secret.
+type Release struct {
+	RequestID, User, SessionID, Ref, Origin string
+	URIs                                    []URI // the item's URIs, for the frame checks
+}
+
+// Zero overwrites every secret field.
 func (c *Credential) Zero() {
 	c.Username.Zero()
 	c.Password.Zero()
 	c.TOTP.Zero()
+	c.TOTPSeed.Zero()
 }
 
 // Filler is one mado user's browser.
 type Filler interface {
 	// TopURL is the URL of the page's top frame now; the broker derives the origin.
 	TopURL(ctx context.Context) (string, error)
-	// Fill types c into the page's login form. It must not keep c or any copy of it.
+	// Fill types c into the page's login form. It must not keep c itself; a copy for the
+	// next steps of the same sign-in is the Filler's to bound and zero (DESIGN §36.24).
 	Fill(ctx context.Context, c *Credential) error
+}
+
+// FillCoder is an error of Fill that names its own reason code, reported instead of
+// fill_failed (the codes of DESIGN §36.24).
+type FillCoder interface {
+	error
+	FillCode() string
+}
+
+// FillCode is the code err names, "" when it names none.
+func FillCode(err error) string {
+	var fc FillCoder
+	if errors.As(err, &fc) {
+		return fc.FillCode()
+	}
+	return ""
 }
 
 // Registry holds the attached browsers by mado user (the vault file's user string).

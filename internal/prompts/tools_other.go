@@ -15,12 +15,14 @@ const (
 var (
 	ProposeTask      = "Propose a task for the user's todo list, derived from inbox items. The task is stored as a proposal that the user accepts or dismisses; it does nothing else."
 	ConciergePropose = "Propose a plan: prepare steps (mkdir, git_init, clone, worktree) and the sessions to start. The user sees it as a card and approves or rejects it; nothing runs before that. Returns the plan id."
-	SiteLogins       = "Lists the site logins mado can sign in with for the user in their browser, as references: ref, name, " +
-		"the sites (origins) each applies to and whether it has a one-time code. Never usernames or passwords. " +
-		"Give origin to list only the logins for that site."
-	SiteLogin = "Signs in on the page now open in the user's browser with one of the logins from site_logins: mado types the " +
-		"username, password and one-time code into the page after the user approves it on a card. You never see them. " +
-		"Call it when the page shows the site's login form."
+	SiteLogins       = "Lists the logins mado can sign the user in with in their browser, as references: ref, name, " +
+		"the sites (origins) each is for and whether it has a one-time code; never usernames or passwords. " +
+		"origin lists only the logins for that site."
+	SiteLogin = "Signs in on the page open in the user's browser with a login from site_logins: after the user approves " +
+		"it on a card, mado types the username, password and one-time code into the page; you never see them. Call it " +
+		"when the page shows the site's login form. mado never submits: click the site's sign-in button yourself " +
+		"afterwards. For a sign-in over several pages (username, then password, then a code), call it on each page " +
+		"with the same ref: one approval covers the pages of one sign-in for about 2 minutes."
 	DemoApproval = "Demonstration of mado's approval card: writes one line of text into a scratch table, " +
 		"but only after the user approves it on a card. Use it when the user asks to try the approval card."
 )

@@ -20,6 +20,7 @@ import { PinSession } from "../kb/offline_ui.js";
 import { ShareButton } from "../kb/share_dialog.js";
 import { ResizeHandle } from "../components/resize.js";
 import { t } from "../i18n.js"; // the transcript kept for offline reading (DESIGN §33.22)
+import { BrowserPanel, browserStreamEvent } from "../browser/panel.js"; // DESIGN §36.13
 
 const runningStates = new Set(["running", "waiting_approval"]);
 
@@ -147,6 +148,7 @@ export function SessionView({ id, app, dock = null }) {
             return n;
           });
         },
+        browser: (d) => browserStreamEvent(id, d), // the browser panel's push (DESIGN §36.25)
         delta: (d) => {
           if (d.seq <= last.current) return;
           setDrafts((ds) => ({ ...ds, [d.seq]: (ds[d.seq] || "") + d.text }));
@@ -441,6 +443,7 @@ export function SessionView({ id, app, dock = null }) {
         : html`<${TopBar} app=${app} title=${s ? s.title || "Untitled" : ""} renaming=${renaming} onRename=${saveTitle}
         onStartRename=${() => setRenaming(true)} state=${s && (isExternal(s) ? "recorded" : s.state)} connected=${connected}
         extra=${html`${app.me && app.me.kb && s && html`<${PinSession} id=${s.id} />`}${s && html`<${ShareButton} kind="session" refID=${s.id} title=${s.title || ""} className="secondary sh-btn" />`}${noiseToggle}`} />`}
+      <${BrowserPanel} s=${s} app=${app} />
       ${hasFiles && html`<div class="session-tabs" role="tablist">
         <button type="button" role="tab" aria-selected=${String(tab === "transcript")} onClick=${() => showTab("transcript")}>${t("files.transcript")}</button>
         <button type="button" role="tab" aria-selected=${String(tab === "files")} onClick=${() => showTab("files")}>${t("files.tab")}</button>

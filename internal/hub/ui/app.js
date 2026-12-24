@@ -41,6 +41,7 @@ import { start as startSync } from "./kb/offline_sync.js";
 import { OfflineBar, finishPendingLogout } from "./kb/offline_ui.js";
 import { bindUser as bindMarks } from "./kb/marks.js";
 import { MachineView } from "./views/machine.js";
+import { BrowserSettingsView } from "./views/browser_settings.js";
 import { cx, themePref, setThemePref } from "./util.js";
 import { setFolderOrder } from "./kb/tree_model.js";
 import { t, initLocale, setLocale, onLocale } from "./i18n.js";
@@ -48,7 +49,7 @@ import { t, initLocale, setLocale, onLocale } from "./i18n.js";
 initLocale();
 
 /** Paths the SPA handles (ui.go serves the shell for the same list). */
-const spaPaths = new Set(["/", "/new", "/usage", "/settings", "/admin/users", "/profiles", "/history", "/audit", "/admin/enroll", "/admin/machines", "/inbox", "/approvals", "/events"]);
+const spaPaths = new Set(["/", "/new", "/usage", "/settings", "/admin/users", "/profiles", "/history", "/audit", "/admin/enroll", "/admin/machines", "/inbox", "/approvals", "/events", "/browser"]);
 function spaRoute(/** @type {string} */ path) {
   return spaPaths.has(path) || /^\/(s|history)\/[^/]+$/.test(path) ||
     /^\/(day|records)(\/[^/]+)?$/.test(path) || /^\/records\/id\/[^/]+$/.test(path) || // the records pages (DESIGN §29.9)
@@ -102,6 +103,7 @@ function App() {
   const [drawer, setDrawer] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [panel, setPanel] = useState(readPanelPref);
+  const [folded, setFolded] = useState(false); // the docked browser view folds the details panel (not saved)
   const [pageTypes, setPageTypes] = useState(/** @type {Record<string, string>|null} */ (null));
   const [side, setSide] = useState(() => readSide(explorerPath(KB_RE.exec(location.pathname)) ? "pages" : "sessions"));
   const [narrow, setNarrow] = useState(() => matchMedia(NARROW).matches);
@@ -236,12 +238,13 @@ function App() {
   if (!me) return html`<div class="boot">mado</div>`;
 
   const togglePanel = () => {
+    if (folded) { setFolded(false); setPanel(true); return; } // the person wants the panel back
     const v = !panel;
     setPanel(v);
     try { localStorage.setItem("mado.panel", v ? "open" : "closed"); } catch (e) { /* private mode */ }
   };
   // Opens the right panel (the sheet on phones) without changing the saved preference.
-  const app = { me, navigate, refreshSessions, refreshApprovals, setDrawer, setSheet, togglePanel, sessions };
+  const app = { me, navigate, refreshSessions, refreshApprovals, setDrawer, setSheet, togglePanel, sessions, autoCollapse: setFolded };
   // "+" beside a project in the recents: a chat with the project's defaults, opened in its panel
   const newInProject = async (/** @type {string} */ pid) => {
     try {
@@ -300,10 +303,11 @@ function App() {
   else if (loc.path === "/approvals") view = html`<${ApprovalsView} app=${app} pending=${approvals} />`;
   else if (loc.path === "/usage") view = html`<${UsageView} app=${app} search=${loc.search} />`;
   else if (loc.path === "/settings") view = html`<${SettingsView} app=${app} />`;
+  else if (loc.path === "/browser") view = html`<${BrowserSettingsView} app=${app} />`; // DESIGN §36.13
   else view = html`<${NewView} app=${app} kind=${params.get("kind") || ""}
     preset=${{ machine: params.get("machine") || "", cwd: params.get("cwd") || "", home: params.get("home") || "" }} />`;
 
-  return html`<div class=${cx("app", m && !isOff ? "has-panel" : "no-panel", m && !isOff && !panel && "panel-closed", drawer && "drawer-open", sheet && "sheet-open", side.closed && "side-closed")}>
+  return html`<div class=${cx("app", m && !isOff ? "has-panel" : "no-panel", m && !isOff && (!panel || folded) && "panel-closed", drawer && "drawer-open", sheet && "sheet-open", side.closed && "side-closed")}>
     <${Shell} me=${me} sessions=${sessions} current=${m ? m[1] : ""} path=${loc.path} approvals=${approvals.length} onNewInProject=${me.kb ? newInProject : null}
       onNewInFolder=${me.kb && me.chat_enabled ? newInFolder : null} side=${side} onSwitch=${onSwitch} pt=${pt} />
     ${view}

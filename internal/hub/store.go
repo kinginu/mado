@@ -138,6 +138,9 @@ var migrations = []string{
 	`ALTER TABLE users ADD COLUMN theme TEXT DEFAULT ''`,
 	// Event log rows carry their job's owner, so the browser lists a user's own rows only.
 	`ALTER TABLE event_log ADD COLUMN owner_sub TEXT DEFAULT ''`,
+	// Whether the IdP said the stored e-mail is verified at the last login; only then
+	// may a worker name the user by e-mail.
+	`ALTER TABLE users ADD COLUMN email_verified INTEGER DEFAULT 0`,
 }
 
 type Store struct {
@@ -385,21 +388,31 @@ func (s *Store) SetUserTimezone(sub, tz string) error {
 type User struct {
 	Sub, Email, Name string
 	IsAdmin          bool
+	EmailVerified    bool // the IdP's email_verified at the last login
 }
 
 // UpsertUser creates the user on first login and refreshes the profile and the
 // admin flag on every later one.
 func (s *Store) UpsertUser(u User) error {
-	_, err := s.db.Exec(`INSERT INTO users(sub,email,name,created_at,last_login,is_admin) VALUES(?,?,?,?,?,?)
-		ON CONFLICT(sub) DO UPDATE SET email=excluded.email, name=excluded.name, last_login=excluded.last_login, is_admin=excluded.is_admin`,
-		u.Sub, u.Email, u.Name, now(), now(), u.IsAdmin)
+	_, err := s.db.Exec(`INSERT INTO users(sub,email,name,created_at,last_login,is_admin,email_verified) VALUES(?,?,?,?,?,?,?)
+		ON CONFLICT(sub) DO UPDATE SET email=excluded.email, name=excluded.name, last_login=excluded.last_login, is_admin=excluded.is_admin,
+		email_verified=excluded.email_verified`,
+		u.Sub, u.Email, u.Name, now(), now(), u.IsAdmin, u.EmailVerified)
 	return err
+}
+
+// VerifiedEmail is the user's e-mail when the IdP verified it at the last login, else "".
+func (s *Store) VerifiedEmail(sub string) string {
+	if u, err := s.User(sub); err == nil && u.EmailVerified {
+		return u.Email
+	}
+	return ""
 }
 
 func (s *Store) User(sub string) (*User, error) {
 	var u User
-	err := s.db.QueryRow(`SELECT sub, COALESCE(email,''), COALESCE(name,''), COALESCE(is_admin,0) FROM users WHERE sub=?`, sub).
-		Scan(&u.Sub, &u.Email, &u.Name, &u.IsAdmin)
+	err := s.db.QueryRow(`SELECT sub, COALESCE(email,''), COALESCE(name,''), COALESCE(is_admin,0), COALESCE(email_verified,0) FROM users WHERE sub=?`, sub).
+		Scan(&u.Sub, &u.Email, &u.Name, &u.IsAdmin, &u.EmailVerified)
 	return &u, err
 }
 

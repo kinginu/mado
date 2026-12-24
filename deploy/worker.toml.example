@@ -40,3 +40,43 @@ router_listen = "127.0.0.1:8742"      # default; fixed so claude children surviv
 # batch_kb = 1024                       # cap of one batch; the next waits for the hub's acknowledgement
 # max_kb_per_sec = 0                    # optional cap on the rate (0 or -1 = none beyond the automatic pacing)
 # state_file = "~/.local/state/mado/ingest.json"   # offsets and file identities
+
+# The browser the model drives (DESIGN §36): one Docker container per mado user served here,
+# without a network (the worker's egress proxy is its only way out). Build the image once
+# with `mado browser build-image`, then check the machine with `mado browser check`.
+# The containers run as this worker's uid: run the browser worker on a machine of its own
+# (ideally a dedicated VM, with rootless Docker); it then refuses coding sessions.
+# Warning: such a worker may still host chats; a chat there with a router profile is
+# sent that profile's upstream API keys. Keep router-profile chats off a browser host.
+# The hub uses this worker's browsers only when its hub.toml names it in [browser] machine.
+# [browser]
+# enabled = true
+# users = ["alice@example.org"]          # mado users served here: the sub (preferred; see /api/me), or an
+#                                        # e-mail, which matches only when the IdP marks it verified at login
+# image = "mado-browser:1"
+# docker = "docker"
+# state_dir = "~/.local/state/mado/browser"   # profiles, downloads, sockets, proxy logs (0700)
+# idle_timeout = "15m"                   # an instance nobody used is stopped; the profile stays
+# memory = "2g"                          # docker --memory (no swap)
+# cpus = "2"
+# shm_size = "1g"
+# pids_limit = 4096                      # threads and the bridge's socat per connection count
+# tmp_size = "512m"                      # the /tmp tmpfs
+# sandbox = "userns"                     # Chromium's own sandbox (needs user namespaces); "off" = --no-sandbox
+# sandbox_off_risk_accepted = false      # "off" is refused unless this is true as well
+# headless = false                       # true: --headless=new without Xvfb (sites notice)
+# download_max_mb = 50                   # one download
+# downloads_total_mb = 500               # all of a user's downloads; over it the instance stops
+# profile_max_mb = 4096                  # a user's profile; over it the instance stops until cleared
+# allow_coding_sessions = false          # true: coding sessions and the file viewer here too (the browsers are then reachable by them)
+# container_prefix = "mado-browser-"   # containers are <prefix><user key>; distinct per worker on one Docker host
+#
+# [browser.proxy]
+# max_conns = 256                        # active connections (idle tunnels do not count and make room)
+# conns_per_host = 12
+# idle_timeout = "1m"                    # a tunnel without traffic is closed
+# conn_rate = 50                         # new connections per second (burst 4x); beyond, they wait
+# request_rate = 100                     # requests per second (burst 4x)
+# deny_hosts = []                        # besides the hub's names (hub_url and the hub's policy), always added
+# ports = [80, 443]
+# test_allow = ["127.0.0.1:8781"]        # honoured only with MADO_BROWSER_TEST=1 (local test sites)

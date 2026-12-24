@@ -31,6 +31,8 @@ type cacheItem struct {
 	TOTP     bool   `json:"totp,omitempty"`
 	Username string `json:"username,omitempty"` // masked or plain, per Policy
 	Reprompt bool   `json:"reprompt,omitempty"`
+	// NoPassword: none saved, or the collection is "Can view, except passwords".
+	NoPassword bool `json:"no_password,omitempty"`
 }
 
 // maskUsername keeps the first character and the shape of an e-mail domain's end.
@@ -73,7 +75,7 @@ func buildCache(items []Item, a Account) []cacheItem {
 			name = string([]rune(name)[:200])
 		}
 		out = append(out, cacheItem{Ref: it.ID, Name: name, URIs: it.Login.URIs, TOTP: !it.Login.TOTP.Empty(),
-			Username: usernameFor(a.Username, it.Login.Username), Reprompt: it.Reprompt != 0})
+			Username: usernameFor(a.Username, it.Login.Username), Reprompt: it.Reprompt != 0, NoPassword: it.Login.Password.Empty()})
 	}
 	return out
 }

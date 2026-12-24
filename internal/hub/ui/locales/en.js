@@ -51,6 +51,8 @@ export default {
   "nav.model_access": "Model access",
   "nav.model_access_title": "What models may read",
   "nav.usage": "Usage",
+  "nav.browser": "Browser",
+  "nav.browser_title": "The browser instance, its sites and its log",
   "nav.users": "Users",
   "nav.profiles": "Profiles & chat models",
   "nav.history": "History",

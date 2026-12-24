@@ -49,6 +49,24 @@ export function scopeText(/** @type {any} */ a, /** @type {string} */ s) {
 /** A detail field's value by its key ("" when absent). */
 const fieldOf = (/** @type {any} */ a, /** @type {string} */ k) => (((a.detail && a.detail.fields) || []).find((/** @type {any} */ f) => f.key === k) || {}).value || "";
 
+/** A URL on a card: the scheme and host apart from the rest, so a long query cannot
+ * hide where it goes (text nodes only). */
+function urlValue(/** @type {string} */ v) {
+  const m = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)(.*)$/is.exec(String(v));
+  if (!m) return html`<dd class="ta-url">${v}</dd>`;
+  return html`<dd class="ta-url"><strong class="ta-url-host">${m[1]}</strong>${m[2] && html`<span class="ta-url-rest">${m[2]}</span>`}</dd>`;
+}
+
+/** The approve button: short and imperative; a payment names its amount. */
+export function approveText(/** @type {any} */ a, /** @type {string} */ scope) {
+  if (typeof a.grant_key === "string" && a.grant_key.startsWith("browser:nav:")) return "Allow this site for this chat";
+  if (a.risk === "payment") {
+    const amount = ((a.detail && a.detail.fields) || []).find((/** @type {any} */ f) => f.key === "Amount");
+    return amount ? `Pay ${amount.value}` : "Pay";
+  }
+  return scope === "once" ? "Approve" : "Approve " + scopeText(a, scope);
+}
+
 /**
  * @param {{a:any, onDecided:(a:any)=>void, link?:boolean}} props
  */
@@ -67,7 +85,8 @@ export function ToolApprovalCard({ a, onDecided, link: linkProp }) {
   }, [a && a.state]);
   if (!a) return null;
   const link = linkProp && !!a.session_id; // a card no session raised (an event job) is decided where it is listed
-  const scopes = a.scopes || ["once"];
+  // Payments and credentials are approved one at a time whatever the request says (§31.4).
+  const scopes = a.risk === "payment" || a.risk === "credential" ? ["once"] : a.scopes || ["once"];
   const pending = a.state === "pending" && !(a.expires_at && a.expires_at <= Date.now());
   const decide = async (/** @type {any} */ body) => {
     setBusy(true);
@@ -97,8 +116,11 @@ export function ToolApprovalCard({ a, onDecided, link: linkProp }) {
       <span class=${"state s-ta-" + a.state}>${stateText[a.state] || a.state}</span>
     </div>
     ${riskNote[a.risk] && pending && html`<div class="ta-risk-note">${riskNote[a.risk]}</div>`}
+    ${a.detail && typeof a.detail.image === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(a.detail.image) && html`<figure class="ta-image">
+      <a href=${"/files/" + a.detail.image} target="_blank" rel="noopener"><img src=${"/files/" + a.detail.image}
+        alt="The page element this action targets, as the browser shows it" loading="lazy" /></a></figure>`}
     ${fields.length > 0 && html`<dl class="ta-fields">${fields.map((f, i) => html`<div key=${i} class="ta-field">
-      <dt>${f.key}</dt><dd>${f.value}</dd></div>`)}</dl>`}
+      <dt>${f.key}</dt>${f.key === "Full address" ? urlValue(f.value) : html`<dd>${f.value}</dd>`}</div>`)}</dl>`}
     ${a.detail && a.detail.text && html`<div class="ta-text">${a.detail.text}</div>`}
     <div class="ta-meta muted small">${a.tool}${link && a.session_title ? html` · <a href=${"/s/" + a.session_id + "?approval=" + a.id}>${a.session_title}</a>` : ""}
       ${pending && a.expires_at ? ` · expires ${until(a.expires_at)}` : ""}
@@ -124,7 +146,7 @@ export function ToolApprovalCard({ a, onDecided, link: linkProp }) {
           <div class="buttons"><button type="submit" disabled=${busy}>${t("work.approve_edited")}</button>
             <button type="button" class="secondary" disabled=${busy} onClick=${() => setEdit(null)}>${t("work.cancel")}</button></div></form>`
         : html`<div class="buttons">
-          <button type="button" disabled=${busy} onClick=${() => decide({ decision: "approve", scope })}>${scope === "once" ? "Approve" : "Approve " + scopeText(a, scope)}</button>
+          <button type="button" disabled=${busy} onClick=${() => decide({ decision: "approve", scope })}>${approveText(a, scope)}</button>
           ${isStart(a) && html`<button type="button" class="secondary" title=${t("work.edit_card_title")} disabled=${busy}
             onClick=${() => setEdit({ brief: (a.detail && a.detail.text) || "", machine: fieldOf(a, "Machine"), cwd: fieldOf(a, "Directory") })}>${t("work.edit_card")}</button>`}
           <button type="button" class="deny" disabled=${busy} onClick=${() => setRejecting(true)}>Reject…</button>

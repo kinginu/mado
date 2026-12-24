@@ -54,6 +54,10 @@ type priorityRig struct {
 	pieces   atomic.Int64
 	mu       sync.Mutex
 	liveSeen map[int64]time.Time
+	// Browser traffic: results by request id, media frames as they arrive.
+	results    map[string]time.Time
+	media      atomic.Int64
+	mediaBytes atomic.Int64
 }
 
 func newPriorityRig(t *testing.T, rate int, pace string, batchKB int) *priorityRig {
@@ -70,7 +74,7 @@ func newPriorityRig(t *testing.T, rate int, pace string, batchKB int) *priorityR
 		os.WriteFile(filepath.Join(proj, sid+".jsonl"), []byte(body), 0o600)
 	}
 	t.Logf("backlog %.1f MB", float64(total)/1e6)
-	rig := &priorityRig{liveSeen: map[int64]time.Time{}}
+	rig := &priorityRig{liveSeen: map[int64]time.Time{}, results: map[string]time.Time{}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -79,9 +83,14 @@ func newPriorityRig(t *testing.T, rate int, pace string, batchKB int) *priorityR
 		c.SetReadLimit(64 << 20)
 		ctx := context.Background()
 		for {
-			_, b, err := c.Read(ctx)
+			typ, b, err := c.Read(ctx)
 			if err != nil {
 				return
+			}
+			if typ == websocket.MessageBinary {
+				rig.media.Add(1)
+				rig.mediaBytes.Add(int64(len(b)))
+				continue
 			}
 			f, err := proto.Decode(b)
 			if err != nil {
@@ -94,6 +103,10 @@ func newPriorityRig(t *testing.T, rate int, pace string, batchKB int) *priorityR
 			case *proto.Event:
 				rig.mu.Lock()
 				rig.liveSeen[m.Seq] = time.Now()
+				rig.mu.Unlock()
+			case *proto.BrowserResult:
+				rig.mu.Lock()
+				rig.results[m.RequestID] = time.Now()
 				rig.mu.Unlock()
 			case *proto.IngestBatch:
 				a := &proto.IngestAck{Ref: m.ID, OK: true}

@@ -118,6 +118,7 @@ func (h *Hub) claudeChatInfo() map[string]any {
 type claudeChatReq struct {
 	Profile, Model, Title string
 	Scope                 Scope
+	Browser               SessionBrowser // DESIGN §36.13
 	// Resume (DESIGN §21.6) continues a stopped chat's conversation on its machine.
 	ResumeClaudeSessionID, ResumedFrom, MachineID string
 }
@@ -144,6 +145,9 @@ func (h *Hub) newClaudeChat(ctx context.Context, ws *WebSession, q claudeChatReq
 		return "", err
 	}
 	if err := q.Scope.Normalize(); err != nil {
+		return "", err
+	}
+	if err := q.Browser.Normalize(); err != nil {
 		return "", err
 	}
 	if err := h.checkProfileBudget(ws.User.Sub, prof.Name); err != nil {
@@ -175,6 +179,9 @@ func (h *Hub) newClaudeChat(ctx context.Context, ws *WebSession, q claudeChatReq
 		return "", userError("could not create session")
 	}
 	if err := h.store.SetSessionScope(s.ID, q.Scope); err != nil {
+		return "", userError("could not create session")
+	}
+	if err := h.store.SetSessionBrowser(s.ID, q.Browser); err != nil { // DESIGN §36.13
 		return "", userError("could not create session")
 	}
 	defs, _ := h.startToolDefs(&s)

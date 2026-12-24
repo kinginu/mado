@@ -455,6 +455,12 @@ func (a *Archiver) tables(pl *ArchivePlan) []archTable {
 		{Name: "session_cwds", Where: `session_id IN ` + inList, Args: []any{sess}},
 		{Name: "session_notes_out", Where: `session_id IN ` + inList, Args: []any{sess}, Omit: "id"},
 		{Name: "kb_session_scopes", Where: `user_id=? AND session_id IN ` + inList, Args: []any{u, sess}},
+		// the chats' browser rows (internal/browser/store.go); the owner's lists stay
+		{Name: "browser_sessions", Where: `owner_sub=? AND session_id IN ` + inList, Args: []any{u, sess}},
+		{Name: "browser_actions", Where: `owner_sub=? AND session_id IN ` + inList, Args: []any{u, sess}, Omit: "id"},
+		{Name: "browser_downloads", Where: `owner_sub=? AND session_id IN ` + inList, Args: []any{u, sess}},
+		{Name: "browser_handoffs", Where: `owner_sub=? AND session_id IN ` + inList, Args: []any{u, sess}},
+		{Name: "browser_sites", Where: `owner_sub=? AND session_id IN ` + inList, Args: []any{u, sess}},
 	}
 	if pl.Scope != ArchiveAll {
 		return t

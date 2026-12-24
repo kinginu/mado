@@ -18,6 +18,8 @@ func init() {
 		  page_id TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, created_at INTEGER NOT NULL)`,
 		`CREATE INDEX IF NOT EXISTS kb_tool_handles_at ON kb_tool_handles(created_at)`,
 		`ALTER TABLE kb_events ADD COLUMN provider TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE kb_tool_handles ADD COLUMN kind TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE kb_tool_handles ADD COLUMN meta TEXT NOT NULL DEFAULT ''`,
 	)
 }
 
@@ -25,23 +27,45 @@ func init() {
 const HandleTTL = 3600 * 1000
 
 // Handle is the rest of a capped tool result. PageID is set when the text is a page's
-// reader view, so later parts are audited as reads of that page.
+// reader view, so later parts are audited as reads of that page. Kind says where text
+// from outside the knowledge base came from (HandleBrowser); Meta is that kind's own.
 type Handle struct {
-	ID, UserID, SessionID, PageID, Text string
-	CreatedAt                           int64
+	ID, UserID, SessionID, PageID, Text, Kind, Meta string
+	CreatedAt                                       int64
 }
+
+// HandleBrowser is the kind of a handle holding text a web page in the browser shows:
+// every part read through it is page content, and its id starts with BrowserHandlePrefix
+// so that an export knows the call without the handle.
+const (
+	HandleBrowser       = "browser"
+	BrowserHandlePrefix = "hb-"
+)
 
 // PutHandle stores a result's full text and returns its handle; expired handles go.
 func (s *Store) PutHandle(ctx context.Context, user, session, pageID, text string) (string, error) {
+	return s.putHandle(ctx, Handle{UserID: user, SessionID: session, PageID: pageID, Text: text})
+}
+
+// PutHandleOf stores text of another origin than the knowledge base under a handle of kind.
+func (s *Store) PutHandleOf(ctx context.Context, user, session, kind, meta, text string) (string, error) {
+	return s.putHandle(ctx, Handle{UserID: user, SessionID: session, Kind: kind, Meta: meta, Text: text})
+}
+
+func (s *Store) putHandle(ctx context.Context, h Handle) (string, error) {
 	b := make([]byte, 8)
 	_, _ = rand.Read(b)
-	id := "h-" + hex.EncodeToString(b)
+	prefix := "h-"
+	if h.Kind == HandleBrowser {
+		prefix = BrowserHandlePrefix
+	}
+	id := prefix + hex.EncodeToString(b)
 	now := s.now()
 	if _, err := s.DB.ExecContext(ctx, `DELETE FROM kb_tool_handles WHERE created_at<?`, now-HandleTTL); err != nil {
 		return "", err
 	}
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO kb_tool_handles(handle, user_id, session_id, page_id, text, created_at) VALUES(?,?,?,?,?,?)`,
-		id, user, session, pageID, text, now)
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO kb_tool_handles(handle, user_id, session_id, page_id, text, kind, meta, created_at)
+		VALUES(?,?,?,?,?,?,?,?)`, id, h.UserID, h.SessionID, h.PageID, h.Text, h.Kind, h.Meta, now)
 	return id, err
 }
 
@@ -59,8 +83,8 @@ func (s *Store) DropHandles(ctx context.Context, user, session string) error {
 // GetHandle returns a live handle of the session; anything else is not found.
 func (s *Store) GetHandle(ctx context.Context, user, session, id string) (*Handle, error) {
 	h := Handle{ID: id}
-	err := s.DB.QueryRowContext(ctx, `SELECT user_id, session_id, page_id, text, created_at FROM kb_tool_handles WHERE handle=?`, id).
-		Scan(&h.UserID, &h.SessionID, &h.PageID, &h.Text, &h.CreatedAt)
+	err := s.DB.QueryRowContext(ctx, `SELECT user_id, session_id, page_id, text, kind, meta, created_at FROM kb_tool_handles WHERE handle=?`, id).
+		Scan(&h.UserID, &h.SessionID, &h.PageID, &h.Text, &h.Kind, &h.Meta, &h.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (h.UserID != user || h.SessionID != session || h.CreatedAt < s.now()-HandleTTL) {
 		return nil, notFoundf("no handle %s (handles last one hour and belong to their session)", id)
 	}

@@ -31,7 +31,7 @@ export function warningText(/** @type {{code: string, detail?: string}} */ w) {
     restricted_reads: t("share.warn.restricted_reads"), vault_releases: t("share.warn.vault_releases"),
     diagram_failed: t("share.warn.diagram_failed"), diagram_too_large: t("share.warn.diagram_too_large"), image_failed: t("share.warn.image_failed"),
     image_too_large: t("share.warn.image_too_large"), widget_omitted: t("share.warn.widget_omitted"), math_failed: t("share.warn.math_failed"),
-    images_omitted: t("share.warn.images_omitted"), private_links: t("share.warn.private_links"), pages_hidden: t("share.warn.pages_hidden"),
+    images_omitted: t("share.warn.images_omitted"), browser_omitted: t("share.warn.browser_omitted"), private_links: t("share.warn.private_links"), pages_hidden: t("share.warn.pages_hidden"),
   })[w.code] || t("share.warn.unknown", { code: w.code });
   return w.detail ? t("share.warn.with_detail", { msg, d: w.detail }) : msg;
 }

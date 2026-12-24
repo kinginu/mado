@@ -65,6 +65,8 @@ type Config struct {
 	// ChatDir holds each user's neutral chat cwd (home/<key>) and the isolated
 	// Claude Code config dirs (config/<profile>); default $XDG_STATE_HOME/mado/chat.
 	ChatDir string `toml:"chat_dir"`
+	// Browser is [browser]: the browser the model drives (DESIGN §36.3).
+	Browser BrowserConfig `toml:"browser"`
 
 	spoolRetention time.Duration
 }
@@ -293,6 +295,8 @@ func (c *Config) normalize() error {
 	if err := c.Ingest.normalize(state); err != nil {
 		return err
 	}
+	c.Browser.browserDefaults(filepath.Join(ExpandHome(state), "mado"))
+	c.Browser.StateDir = filepath.Clean(ExpandHome(c.Browser.StateDir))
 	for _, d := range c.Ingest.ConfigDirs {
 		if underDir(d, c.ChatDir) { // a chat's transcript is its mado session's (DESIGN §34.3)
 			return fmt.Errorf("[ingest] config_dirs: %q is inside chat_dir %q", d, c.ChatDir)

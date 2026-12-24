@@ -53,6 +53,9 @@ type Field struct {
 type Detail struct {
 	Fields []Field `json:"fields"`
 	Text   string  `json:"text,omitempty"`
+	// Image is the id of one of the session owner's image files shown on the card
+	// (a browser action's crop, DESIGN §36.8); the SPA loads it from /files/{id}.
+	Image string `json:"image,omitempty"`
 }
 
 // Defaults and bounds.
@@ -76,9 +79,12 @@ const (
 
 // Request asks the owner to decide one call.
 type Request struct {
-	Title  string // short, e.g. "Buy 2 tickets"
-	Detail Detail
-	Risk   Risk
+	Title string // short, e.g. "Buy 2 tickets"
+	// ModelTitle is the title in mado's notes to the model when the card's title holds
+	// text the model must not read as mado's (a page's button names); "" = Title.
+	ModelTitle string
+	Detail     Detail
+	Risk       Risk
 	// Scopes the owner may choose besides Once. Ignored for non-grantable risks and
 	// without a GrantKey.
 	Scopes   []Scope
@@ -111,6 +117,10 @@ func (r *Request) Normalize() error {
 	if r.Title == "" || utf8.RuneCountInString(r.Title) > maxTitle || !utf8.ValidString(r.Title) {
 		return fmt.Errorf("title: 1..%d characters", maxTitle)
 	}
+	r.ModelTitle = strings.TrimSpace(r.ModelTitle)
+	if len(r.ModelTitle) > 4*maxTitle || !utf8.ValidString(r.ModelTitle) {
+		return fmt.Errorf("model title: at most %d bytes", 4*maxTitle)
+	}
 	if !r.Risk.valid() {
 		return fmt.Errorf("risk %q: payment, credential, irreversible or other", r.Risk)
 	}
@@ -124,6 +134,9 @@ func (r *Request) Normalize() error {
 	}
 	if len(r.Detail.Text) > maxText || !utf8.ValidString(r.Detail.Text) {
 		return fmt.Errorf("detail text: at most %d bytes", maxText)
+	}
+	if len(r.Detail.Image) > 64 || strings.ContainsAny(r.Detail.Image, "/?#% \t\r\n") {
+		return errors.New("detail image: a file id")
 	}
 	if len(r.Continuation) > maxContinuation || (len(r.Continuation) > 0 && !json.Valid(r.Continuation)) {
 		return errors.New("continuation: JSON of at most 64 KB")
@@ -169,6 +182,9 @@ type Call struct {
 	ID, SessionID, Owner, Tool, Title, Ref string
 	Scope                                  Scope
 	Continuation                           json.RawMessage
+	ModelTitle                             string // the title as the model reads it
+	// ByGrant: a grant answered the call; the owner never saw this card.
+	ByGrant bool
 }
 
 // Outcome is what an approved call produced: Text is its result (DESIGN §31.3), Note

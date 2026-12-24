@@ -197,6 +197,12 @@ func (t *kbToolSet) more(ctx context.Context, input json.RawMessage) (tools.Resu
 	if err != nil {
 		return tools.Result{}, err
 	}
+	if hd.Kind == kb.HandleBrowser { // page content: wrapped and remembered part by part
+		return t.h.browserMore(t.c.S, hd, in.Cursor)
+	}
+	if hd.Kind != "" {
+		return tools.Result{}, notFound("no handle " + in.Handle)
+	}
 	if hd.PageID != "" { // the page may have been hidden since
 		v, err := t.view(ctx)
 		if err != nil {

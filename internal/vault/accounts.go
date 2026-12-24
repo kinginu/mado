@@ -3,9 +3,9 @@ package vault
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
@@ -33,6 +33,7 @@ type Account struct {
 	OrganizationID string `toml:"organization_id"`
 	CollectionID   string `toml:"collection_id"`
 	Username       string `toml:"username"`
+	CAFile         string `toml:"ca_file"` // PEM bundle bw trusts for Server (a private CA)
 }
 
 // secrets are an account's credentials for one release; zero them after.
@@ -139,6 +140,9 @@ func LoadAccounts(path string) ([]Account, error) {
 		if err := validServer(a.Server); err != nil {
 			return nil, fmt.Errorf("%s (%s): %v", where, a.Name, err)
 		}
+		if err := validCAFile(a.CAFile); err != nil {
+			return nil, fmt.Errorf("%s (%s): %v", where, a.Name, err)
+		}
 		switch a.Username {
 		case "":
 			a.Username = UsernameMasked
@@ -152,22 +156,35 @@ func LoadAccounts(path string) ([]Account, error) {
 	return out, nil
 }
 
-// validServer accepts "" (bitwarden.com), https, and http on a loopback address.
+// validServer accepts "" (bitwarden.com) and https URLs: bw 2026.11 refuses plain
+// http even on loopback ("Insecure URL not allowed").
 func validServer(s string) error {
 	if s == "" {
 		return nil
 	}
 	u, err := url.Parse(s)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("server must be an https:// URL")
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("server must be an https:// URL (the Bitwarden CLI refuses http, even on loopback)")
 	}
-	if u.Scheme == "https" {
+	return nil
+}
+
+// validCAFile accepts "" or an absolute path to a readable PEM file.
+func validCAFile(p string) error {
+	if p == "" {
 		return nil
 	}
-	if ip := net.ParseIP(u.Hostname()); u.Scheme == "http" && (u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())) {
-		return nil
+	if !filepath.IsAbs(p) {
+		return fmt.Errorf("ca_file %q must be an absolute path", p)
 	}
-	return errors.New("server must be an https:// URL (http only on a loopback address)")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return fmt.Errorf("ca_file: %v", err)
+	}
+	if !strings.Contains(string(b), "-----BEGIN CERTIFICATE-----") {
+		return fmt.Errorf("ca_file %s holds no PEM certificate", p)
+	}
+	return nil
 }
 
 // readSecrets reads one account's credentials from the file again, for one release.

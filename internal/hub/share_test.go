@@ -535,3 +535,64 @@ func TestShareConfig(t *testing.T) {
 		}
 	}
 }
+
+// The browser's calls stay out of a session export even with tools on: page text, typed
+// values and screenshots, in a light chat and through Claude Code's MCP names alike, and
+// the rest of a page read through a browser handle.
+func TestShareSessionLeavesOutBrowser(t *testing.T) {
+	x := newShareHub(t, true)
+	c, csrf := x.login(t, "u1")
+	sid := proto.NewID()
+	x.store.CreateSession(Session{ID: sid, OwnerSub: "u1", Kind: KindChat, Title: "Browser"})
+	sha, _ := x.h.blobs.Put([]byte("\x89PNG\r\n\x1a\nscreenshot"))
+	x.store.InsertFile(FileRow{ID: "s1", OwnerSub: "u1", SessionID: sid, Name: "image-1.png", Mime: "image/png", Size: 18, SHA256: sha})
+	for _, ev := range []string{
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b1","name":"browser_look","input":{}}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"PAGE-TEXT"}]}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b2","name":"mcp__mado__browser_act","input":{"do":"type","ref":"e1","text":"TYPED-VALUE"}}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b2","content":"TYPE-RESULT"}]}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b3","name":"browser_look","input":{"mode":"screenshot"}}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b3","content":"shot"},{"type":"mado_file","file_id":"s1","name":"image-1.png","mime":"image/png","origin":"generated"}]}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b4","name":"read","input":{"handle":"more:hb-0123456789abcdef","cursor":16000}}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b4","content":"MORE-PAGE-TEXT"}]}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"b5","name":"mcp__mado__read","input":{"handle":" more:hb-fedcba9876543210"}}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b5","content":"MORE-PAGE-TEXT-2"}]}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"k1","name":"read","input":{"handle":"more:h-0123456789abcdef","cursor":16000}}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"k1","content":"KB-MORE-TEXT"}]}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"w1","name":"web_search","input":{"query":"q"}}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"w1","content":"SEARCH-RESULT"}]}}`,
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
+	} {
+		if _, err := x.store.AppendEvent(sid, []byte(ev)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var pv previewOut
+	if st := apiDo(t, c, x.srv.URL, csrf, "POST", "/api/shares/preview",
+		map[string]any{"kind": "session", "ref": sid, "options": map[string]any{"tools": true}}, &pv); st != 200 {
+		t.Fatalf("preview %d %+v", st, pv)
+	}
+	resp, _ := c.Get(x.srv.URL + "/share-preview/" + pv.Token)
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	doc := string(b)
+	for _, bad := range []string{"PAGE-TEXT", "TYPED-VALUE", "TYPE-RESULT", "browser_", "data:image/png", "image-1.png", "hb-"} {
+		if strings.Contains(doc, bad) {
+			t.Errorf("leaked %q", bad)
+		}
+	}
+	for _, want := range []string{"SEARCH-RESULT", "KB-MORE-TEXT", "done"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	got := ""
+	for _, w := range pv.Warnings {
+		if w.Code == "browser_omitted" {
+			got = w.Detail
+		}
+	}
+	if got != "5" {
+		t.Errorf("browser_omitted %q, warnings %+v", got, pv.Warnings)
+	}
+}

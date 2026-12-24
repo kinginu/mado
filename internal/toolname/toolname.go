@@ -76,6 +76,16 @@ const (
 	DemoApproval = "demo_approval"
 )
 
+// The browser tools of chats (DESIGN §36.7). Each merged tool names its concrete
+// action in its input (look mode, act do); the worker, the gate and the log see that.
+const (
+	BrowserOpen    = "browser_open"
+	BrowserLook    = "browser_look"
+	BrowserAct     = "browser_act"
+	BrowserFiles   = "browser_files"
+	BrowserHandoff = "browser_handoff"
+)
+
 // Approve is Claude Code's permission prompt tool on the mado MCP server.
 const Approve = "approve"
 

@@ -59,6 +59,7 @@ const (
 // approvalDoc is the stored request.
 type approvalDoc struct {
 	Title        string           `json:"title"`
+	ModelTitle   string           `json:"model_title,omitempty"`
 	Detail       approval.Detail  `json:"detail"`
 	Risk         approval.Risk    `json:"risk"`
 	Scopes       []approval.Scope `json:"scopes"` // Once first
@@ -79,7 +80,16 @@ type toolApproval struct {
 
 func (a *toolApproval) call() approval.Call {
 	return approval.Call{ID: a.ID, SessionID: a.SessionID, Owner: a.Owner, Tool: a.Tool, Title: a.Doc.Title, Ref: a.Ref,
-		Scope: approval.Scope(a.Scope), Continuation: a.Doc.Continuation}
+		Scope: approval.Scope(a.Scope), Continuation: a.Doc.Continuation, ModelTitle: a.modelTitle(),
+		ByGrant: strings.HasPrefix(a.DecidedBy, "grant:")}
+}
+
+// modelTitle is the card's title as mado's notes to the model name it.
+func (a *toolApproval) modelTitle() string {
+	if a.Doc.ModelTitle != "" {
+		return a.Doc.ModelTitle
+	}
+	return a.Doc.Title
 }
 
 const toolApprovalCols = `id, session_id, owner_sub, tool, ref, replace_key, req, state, scope, reason, outcome, decided_by,
@@ -257,6 +267,9 @@ var (
 
 func nowMS() int64 { return time.Now().UnixMilli() }
 
+// approvalStoppedReason closes a card a stopped turn made.
+const approvalStoppedReason = "the owner stopped the turn"
+
 // setupApprovals fails the requests a stopped hub left running, adopts record type
 // proposals made before M28 and starts the expiry sweep.
 func (h *Hub) setupApprovals() error {
@@ -277,7 +290,7 @@ func (h *Hub) setupApprovals() error {
 	for _, a := range running {
 		if ok, _ := h.store.finishToolApproval(a.ID, apRunning, apFailed, "the hub stopped while this ran; whether it took effect is unknown", nowMS()); ok {
 			h.store.Audit(a.Owner, "approval_fail", approvalAudit(a))
-			h.appendNoteAs(a.SessionID, fmt.Sprintf(prompts.ApprovalInterrupted, a.ID, a.Doc.Title), a.Doc.NoteKind)
+			h.appendNoteAs(a.SessionID, fmt.Sprintf(prompts.ApprovalInterrupted, a.ID, a.modelTitle()), a.Doc.NoteKind)
 		}
 	}
 	h.adoptProposals()
@@ -346,7 +359,7 @@ func (h *Hub) requestApproval(ctx context.Context, sessionID, owner, tool string
 	}
 	now := nowMS()
 	a := &toolApproval{ID: proto.NewID(), SessionID: sessionID, Owner: owner, Tool: tool, Ref: req.Ref, ReplaceKey: req.ReplaceKey,
-		Doc: approvalDoc{Title: req.Title, Detail: req.Detail, Risk: req.Risk, Scopes: req.AllowedScopes(),
+		Doc: approvalDoc{Title: req.Title, ModelTitle: req.ModelTitle, Detail: req.Detail, Risk: req.Risk, Scopes: req.AllowedScopes(),
 			TimedForS: int64(req.TimedFor / time.Second), GrantKey: req.GrantKey, TimeoutMS: req.Timeout.Milliseconds(),
 			Inline: req.Inline, NoteKind: req.NoteKind, Continuation: req.Continuation},
 		State: apPending, CreatedAt: now}
@@ -372,6 +385,15 @@ func (h *Hub) requestApproval(ctx context.Context, sessionID, owner, tool string
 	if err := h.store.InsertToolApproval(a); err != nil {
 		return tools.Result{}, tools.Error("could not store the approval request")
 	}
+	// Stop cancels the turn before it rejects the session's cards: a card stored after
+	// that is this call's to close.
+	if ctx.Err() != nil {
+		if ok, _ := h.store.claimToolApproval(a.ID, owner, apRejected, "", approvalStoppedReason, "owner", nowMS()); ok {
+			a.State, a.Reason, a.DecidedBy, a.DecidedAt = apRejected, approvalStoppedReason, "owner", nowMS()
+			h.finishClosed(a, "superseded", approvalStoppedReason)
+		}
+		return tools.Result{}, tools.Error("The owner stopped the turn; nothing was done and no card was made.")
+	}
 	h.store.Audit(owner, "approval_request", approvalAudit(a))
 	out := tools.Result{Text: res.Text, Event: res.Event}
 	if out.Event == nil {
@@ -379,7 +401,7 @@ func (h *Hub) requestApproval(ctx context.Context, sessionID, owner, tool string
 			"title": a.Doc.Title, "risk": a.Doc.Risk, "session_id": sessionID})
 	}
 	if out.Text == "" {
-		out.Text = fmt.Sprintf(prompts.ApprovalWaiting, a.ID, a.Doc.Title)
+		out.Text = fmt.Sprintf(prompts.ApprovalWaiting, a.ID, a.modelTitle())
 	}
 	h.notifyApproval(a)
 	return out, nil
@@ -392,6 +414,10 @@ func (h *Hub) runUnderGrant(ctx context.Context, hd approval.Handler, a *toolApp
 		return tools.Result{}, tools.Error("could not store the approval request")
 	}
 	h.store.Audit(a.Owner, "approval_grant_use", approvalAudit(a)+" "+g.ID)
+	if ctx.Err() != nil {
+		_, _ = h.store.finishToolApproval(a.ID, apRunning, apFailed, approvalErr(context.Canceled), nowMS())
+		return tools.Result{}, tools.Error(approvalErr(context.Canceled))
+	}
 	cctx, cancel := context.WithTimeout(ctx, time.Duration(a.Doc.TimeoutMS)*time.Millisecond)
 	defer cancel()
 	o, err := hd.Resume(cctx, a.call())
@@ -521,7 +547,7 @@ func (h *Hub) editToolApproval(a *toolApproval, edit json.RawMessage) error {
 	if err := req.Normalize(); err != nil {
 		return userError(err.Error())
 	}
-	a.Doc.Title, a.Doc.Detail, a.Doc.Continuation = req.Title, req.Detail, req.Continuation
+	a.Doc.Title, a.Doc.ModelTitle, a.Doc.Detail, a.Doc.Continuation = req.Title, req.ModelTitle, req.Detail, req.Continuation
 	doc, _ := json.Marshal(a.Doc)
 	res, err := h.store.db.Exec(`UPDATE tool_approvals SET req=? WHERE id=? AND state=?`, string(doc), a.ID, apPending)
 	if err != nil {
@@ -542,7 +568,17 @@ func (h *Hub) runApproved(a *toolApproval) {
 	err := errors.New("the tool is no longer available")
 	if hd != nil {
 		ctx, cancel := context.WithTimeout(h.planCtx, time.Duration(a.Doc.TimeoutMS)*time.Millisecond)
-		o, err = hd.Resume(ctx, a.call())
+		ctx, untrack := h.stopCalls.track(ctx, a.SessionID)
+		if h.stopCalls.stoppedSince(a.SessionID, a.DecidedAt) {
+			// A Stop between the decision and the tracking: it does not run, and no turn follows.
+			err, o.Quiet = context.Canceled, true
+			if c, ok := hd.(approval.Closer); ok {
+				c.Closed(a.call(), "failed", approvalStoppedReason)
+			}
+		} else {
+			o, err = hd.Resume(ctx, a.call())
+		}
+		untrack()
 		cancel()
 	}
 	if h.planCtx.Err() != nil {
@@ -576,9 +612,9 @@ func scopeWords(a *toolApproval) string {
 
 func approvedNote(a *toolApproval, err error) string {
 	if err != nil {
-		return fmt.Sprintf("Approval %s: the owner approved %q, but it failed: %s", a.ID, a.Doc.Title, approvalErr(err))
+		return fmt.Sprintf("Approval %s: the owner approved %q, but it failed: %s", a.ID, a.modelTitle(), approvalErr(err))
 	}
-	return fmt.Sprintf("Approval %s: the owner approved %q (%s) and it ran. Result:\n\n%s", a.ID, a.Doc.Title, scopeWords(a), a.Outcome)
+	return fmt.Sprintf("Approval %s: the owner approved %q (%s) and it ran. Result:\n\n%s", a.ID, a.modelTitle(), scopeWords(a), a.Outcome)
 }
 
 // tellModel stores the note; unless quiet a turn runs on it, and afterwards the
@@ -641,12 +677,12 @@ func (h *Hub) finishClosed(a *toolApproval, why, reason string) {
 		return
 	case "expired":
 		if note == "" {
-			note = fmt.Sprintf(prompts.ApprovalExpired, a.ID, a.Doc.Title)
+			note = fmt.Sprintf(prompts.ApprovalExpired, a.ID, a.modelTitle())
 		}
 		h.tellModel(a, note, true, false)
 	default:
 		if note == "" {
-			note = fmt.Sprintf(prompts.ApprovalRejected, a.ID, a.Doc.Title)
+			note = fmt.Sprintf(prompts.ApprovalRejected, a.ID, a.modelTitle())
 			if reason != "" {
 				note += prompts.ApprovalRejectedReason + reason
 			}

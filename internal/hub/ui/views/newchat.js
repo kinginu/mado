@@ -8,6 +8,7 @@ import { toast } from "../components/toast.js";
 import { ScopeFields } from "../components/scope.js";
 import { submitOnSendKey } from "../util.js";
 import { FolderField } from "../components/folderselect.js";
+import { browserSettings, validPattern } from "../browser/api.js";
 
 export function ChatForm({ app, home = "", setHome = (/** @type {string} */ v) => {} }) {
   const [cc, setCC] = useState(/** @type {any} */ (app.me.claude_chat || {}));
@@ -20,6 +21,7 @@ export function ChatForm({ app, home = "", setHome = (/** @type {string} */ v) =
   const [system, setSystem] = useState("");
   const [scope, setScope] = useState({ mode: "normal" });
   const [first, setFirst] = useState("");
+  const [browser, setBrowser] = useState({ ready: false, on: false, allow: "" }); // DESIGN §36.13
   const [busy, setBusy] = useState(false);
   const backendTouched = useRef(false);
   useEffect(() => {
@@ -33,6 +35,7 @@ export function ChatForm({ app, home = "", setHome = (/** @type {string} */ v) =
       setProfiles(ps);
       if (ps.length && !ps.some((p) => p.name === profile)) setProfile(ps[0].name);
     }, (e) => toast(e.message));
+    browserSettings().then((r) => setBrowser((b) => ({ ...b, ready: !!(r.enabled && r.ready), on: !!(r.settings && r.settings.new_chats_on) })), () => {});
   }, []);
   // A form opened while workers reconnect must not keep a stale "no chat worker": recheck
   // while Claude Code is unavailable, and whenever the page becomes visible again.
@@ -52,10 +55,14 @@ export function ChatForm({ app, home = "", setHome = (/** @type {string} */ v) =
   const claude = backend === "claude";
   const submit = async (e) => {
     e.preventDefault();
+    const allow = browser.allow.split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+    if (browser.ready && browser.on && allow.some((x) => !validPattern(x))) { toast("Browser sites: domains like example.com or *.example.com"); return; }
     setBusy(true);
     try {
+      /** @type {any} */
       const body = claude ? { kind: "chat", backend: "claude", profile, main_model: main, scope, home }
         : { kind: "chat", backend: "light", model, system, scope, home };
+      if (browser.ready && browser.on && browserScope) body.browser = { on: true, allow };
       const r = await api("POST", "/api/sessions", body);
       if (first.trim()) {
         try { await api("POST", `/api/sessions/${r.id}/send`, { text: first }); } catch (err) { toast(err.message); }
@@ -70,6 +77,7 @@ export function ChatForm({ app, home = "", setHome = (/** @type {string} */ v) =
   if (!models) return html`<div class="muted">Loading…</div>`;
   const m = models.find((x) => x.name === model);
   const subscriptionOff = claude && p && p.kind === "subscription" && !cc.subscription;
+  const browserScope = scope.mode !== "none" && scope.mode !== "unrecorded"; // the browser counts as knowledge (§36.7)
   return html`<form class="stack" onSubmit=${submit} autocomplete="off">
     <div class="backend-choice" role="radiogroup" aria-label="Backend">
       <label class=${"backend-opt" + (claude ? " on" : "")}>
@@ -107,6 +115,15 @@ export function ChatForm({ app, home = "", setHome = (/** @type {string} */ v) =
       </label>`}
     <${ScopeFields} scope=${scope} onChange=${setScope} records=${app.me.records} />
     <${FolderField} app=${app} value=${home} onChange=${setHome} />
+    ${browser.ready && html`<div class="nc-browser">
+      <label class="switch"><input type="checkbox" checked=${browser.on && browserScope} disabled=${!browserScope}
+        onChange=${(e) => setBrowser({ ...browser, on: e.currentTarget.checked })} />
+        <span>Browser: the assistant may use a web browser you watch and can take over</span></label>
+      ${!browserScope ? html`<p class="muted hint">Not with this knowledge scope: the browser reaches your logged-in sites.</p>`
+        : browser.on && html`<label class="nc-browser-allow">Only these sites (optional)
+          <input type="text" value=${browser.allow} placeholder="example.com, *.example.org" autocapitalize="off" spellcheck="false"
+            onInput=${(e) => setBrowser({ ...browser, allow: e.currentTarget.value })} /></label>`}
+    </div>`}
     <label>First message (optional)
       <textarea rows="3" value=${first} onInput=${(e) => setFirst(e.currentTarget.value)} onKeyDown=${submitOnSendKey} enterkeyhint="enter"></textarea>
     </label>

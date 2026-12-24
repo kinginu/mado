@@ -51,6 +51,7 @@ export default {
   "share.warn.widget_omitted": "An interactive widget is shown only by its caption and description.",
   "share.warn.math_failed": "A formula could not be rendered and is shown as TeX.",
   "share.warn.images_omitted": "Images are too large for the file and are left out.",
+  "share.warn.browser_omitted": "The browser's tool calls (page text, screenshots) are left out.",
   "share.warn.private_links": "Links to private hosts remain in the text (tailnet, local or private addresses).",
   "share.warn.pages_hidden": "Pages labelled \"ask first\" or \"never\" are left out of a page list.",
   "share.warn.unknown": "Check this before publishing: {code}",

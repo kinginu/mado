@@ -32,6 +32,7 @@ func TestDumpModelTexts(t *testing.T) {
 	defs = append(defs, (&inbox.DigestTools{}).Defs()...)
 	defs = append(defs, demoTools{}.Defs()...)
 	defs = append(defs, vaultTools{}.Defs()...)
+	defs = append(defs, browserToolDefs...)
 	defs = append(defs, hubToolDefs...)
 	out["tools"] = defs
 	sizes := map[string]int{}
@@ -48,6 +49,8 @@ func TestDumpModelTexts(t *testing.T) {
 	sys["concierge"] = chat.ConciergeSystem()
 	sys["claude_chat"] = chat.ClaudeSystemFor(nil)
 	sys["claude_chat_kb"] = chat.ClaudeSystemFor([]string{toolname.Read})
+	sys["chat_browser"] = chat.DefaultSystem([]string{toolname.BrowserOpen, toolname.Read})
+	sys["claude_chat_browser"] = chat.ClaudeSystemFor([]string{toolname.BrowserOpen, toolname.Read})
 	sys["roles_prompt"] = roles.SystemPrompt(nil)
 	sys["roles_agents"] = roles.AgentsJSON(nil)
 	sys["roles_deny_edit"] = roles.DenyMessage("Edit", "edits")
@@ -79,7 +82,7 @@ func TestDumpModelTexts(t *testing.T) {
 }
 
 // sessionToolDefs are the definitions each session kind is offered with everything on
-// (the browser's tools aside).
+// (the browser's tools and sign-ins aside: TestBrowserToolDefinitionBudget).
 func sessionToolDefs() map[string][]messages.Tool {
 	web := []messages.Tool{tools.Definition(toolname.FetchURL, nil), tools.Definition(toolname.WebSearch, nil)}
 	chatDefs := append(append(append(slices.Clone(web), tools.Definition(toolname.GenerateImage, nil)), demoTools{}.Defs()...), hubToolDefs...)
@@ -111,15 +114,34 @@ func TestToolDefinitionBudget(t *testing.T) {
 		if n > budget[kind] {
 			t.Errorf("%s: %d bytes of definitions, budget %d", kind, n, budget[kind])
 		}
-		for _, x := range d {
-			var schema map[string]any
-			if json.Unmarshal(x.InputSchema, &schema) != nil || schema["type"] != "object" {
-				t.Errorf("%s: the schema is not an object", x.Name)
-			}
-			for _, k := range []string{"oneOf", "anyOf", "allOf"} {
-				if _, ok := schema[k]; ok {
-					t.Errorf("%s: %s at the top level is refused by the providers", x.Name, k)
-				}
+		checkSchemas(t, d)
+	}
+}
+
+// A chat with the browser and its sign-ins on top of everything else (DESIGN §36.7) stays
+// within the chat budget with room for one more optional parameter on the browser tools.
+func TestBrowserToolDefinitionBudget(t *testing.T) {
+	const room = 400
+	d := append(append(slices.Clone(sessionToolDefs()["chat"]), vaultTools{}.Defs()...), browserToolDefs...)
+	n, budget := defBytes(d), 18<<10
+	t.Logf("chat with the browser: %d tools, %d bytes (browser %d, vault %d), budget %d",
+		len(d), n, defBytes(browserToolDefs), defBytes(vaultTools{}.Defs()), budget)
+	checkSchemas(t, d)
+	if n+room > budget {
+		t.Errorf("%d bytes of definitions: over the chat budget %d less %d bytes of room", n, budget, room)
+	}
+}
+
+func checkSchemas(t *testing.T, d []messages.Tool) {
+	t.Helper()
+	for _, x := range d {
+		var schema map[string]any
+		if json.Unmarshal(x.InputSchema, &schema) != nil || schema["type"] != "object" {
+			t.Errorf("%s: the schema is not an object", x.Name)
+		}
+		for _, k := range []string{"oneOf", "anyOf", "allOf"} {
+			if _, ok := schema[k]; ok {
+				t.Errorf("%s: %s at the top level is refused by the providers", x.Name, k)
 			}
 		}
 	}

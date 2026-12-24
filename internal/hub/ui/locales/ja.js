@@ -50,6 +50,8 @@ export default {
   "nav.model_access": "モデルに渡すもの",
   "nav.model_access_title": "モデルが読めるもの",
   "nav.usage": "使用量",
+  "nav.browser": "ブラウザ",
+  "nav.browser_title": "ブラウザのインスタンス、サイト、ログ",
   "nav.users": "ユーザー",
   "nav.profiles": "プロファイルとチャットのモデル",
   "nav.history": "履歴",

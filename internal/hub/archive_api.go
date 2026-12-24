@@ -18,7 +18,8 @@ func (h *Hub) setupArchiver() error {
 	if err != nil {
 		return err
 	}
-	a.busy = func(id string) bool { return h.runner != nil && h.runner.Running(id) }
+	// A chat with a live browser is busy too: its browser rows move with the project.
+	a.busy = func(id string) bool { return h.runner != nil && h.runner.Running(id) || h.browserLiveChat(id) }
 	h.archiver = a
 	return nil
 }

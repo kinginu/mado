@@ -59,6 +59,9 @@ One binary, `mado`:
 | `mado approve-tool --socket S [--hub-tools] [--tools …]` | spawned by claude | MCP server for `--permission-prompt-tool mcp__mado__approve` and the hub's tools (`--hub-tools`, as workers pass it) |
 | `mado vault check [--account N]` | the browser VM | checks the credential broker's Bitwarden setup without printing secrets, refreshes its list of logins |
 | `mado vault log` | the browser VM | the worker's own log of credential releases |
+| `mado browser build-image [--tag T] [--pull]` | the browser VM | builds the browser image (Chromium in Docker) from the build context inside the binary |
+| `mado browser check` | the browser VM | Docker, the image, a throw-away browser: sandbox, policies, the proxy refusing a private address and loading a public page |
+| `mado browser status` / `stop [--user U] [--clear]` | the browser VM | the users' browser containers; stop one or all (`--clear` deletes the profile) |
 | `mado session-models <spool>` | anywhere | models, turns, Agent calls and tokens of one session |
 | `mado guard-tool --enforce M` | spawned by claude | PreToolUse hook: denies the main model's edit tools (roles.enforce) |
 | `mado print-argv --profile P --cwd D` | anywhere | prints the claude argv and env the worker would spawn (debugging) |
@@ -258,6 +261,14 @@ web app:
   default `archive` beside the database), restored, or deleted (type the title; the CLI
   needs `--confirm <title>`). `mado hub compact` VACUUMs the database once, with the hub
   stopped.
+* **Browser** (a chat with the browser switch on, when a browser machine is online for you;
+  DESIGN §36): a panel above the transcript (on a phone a sheet above the composer: small,
+  half or full screen) shows the browser live. "Take control" lets you click, scroll and
+  type into the page (a click into the picture sends your keys there until Esc; a text box
+  and on-screen keys work on phones, Japanese input included); "Hand back to AI" returns it,
+  with an optional note. Payments and other consequential clicks wait on an approval card
+  with a picture of the button. `/browser` has the instance, allowed and blocked sites, the
+  hosts it connected to, downloads, and "Clear the profile".
 
 * **Usage** (`/usage`): tokens (input, cache read and write, output) and cost of a UTC
   month by model, with a month picker and a CSV export of the month's rows
@@ -397,6 +408,45 @@ subject = "https://mado.example"   # the VAPID contact; default base_url
 
 `[chat.tools.demo_approval] enabled = true` adds `demo_approval`, a harmless tool that
 writes a line into a scratch table after approval, for trying the card.
+
+### The browser: what it may do on its own
+
+In a chat with the browser switched on, the assistant opens pages, reads them and fills
+ordinary fields by itself. It never acts on a page's say-so: page text reaches it
+between `<untrusted_page_content>` markers, and the system prompt tells it so. Anything
+consequential waits for you on a card with a picture of the button: paying or ordering
+(also any button on a checkout step, and the form of a card), deleting, cancelling,
+sending, posting, applying, transferring money, uploading a file, downloading a program,
+granting a site access, changing account settings, accepting terms or every cookie, and
+following a link outside the chat's allowed sites. While a card waits the browser is
+paused. Approve runs exactly that click once, and only if the page has not changed in the
+meantime; deletes, sends and the like can be allowed for the rest of the chat per site,
+payments never. The assistant cannot type into password, one-time-code or card fields
+at all: sign-ins go through the credential broker below, and card details you type
+yourself after **操作を引き継ぐ** (take control). Taking control rejects a waiting card;
+handing back with a note gives the assistant a turn. A page's text that the assistant
+read on one site and tries to send to another (in a URL or a field) also needs your
+approval: a tripwire for the obvious case, not a guarantee. Limits: 40 actions per turn
+and 400 per chat (`[browser] max_actions_per_turn`, `max_actions_per_session`).
+
+### The browser machine (DESIGN §36)
+
+A worker with `[browser]` (see `deploy/worker.toml.example`) runs one Chromium per mado
+user it serves, each in its own Docker container with no network at all: the worker's
+egress proxy is the only way out, and it refuses private, loopback, tailnet and link-local
+addresses, the hub itself and the domains on the owner's deny list. Logins persist in a
+profile directory per user until the owner clears it on the settings page.
+
+    mado browser build-image      # once, and after Debian ships a new chromium
+    mado browser check            # Docker, image, sandbox, policies, proxy
+    systemctl --user restart mado-worker
+
+The machine needs Docker (the worker's user in the `docker` group, or rootless Docker)
+and unprivileged user namespaces, which Chromium's own sandbox uses inside the container
+(`kernel.unprivileged_userns_clone=1` on Debian; on Ubuntu the container's
+`docker-default` AppArmor profile allows them). Without them `mado browser check` says so,
+and `sandbox = "off"` runs Chromium with `--no-sandbox`, leaving the container as the only
+boundary. An instance takes about 0.3 s to start and 230 MB of memory idle.
 
 ### Signing in to sites (credential broker)
 

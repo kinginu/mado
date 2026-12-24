@@ -19,12 +19,14 @@ const minProse = 120
 // (errors, UI text) or are input-schema field hints, which stay beside the parser that
 // reads the field; a substring of each is enough.
 var notForModels = []string{
-	"Permission mode; empty = auto on every profile",  // concierge schema hint
-	"The first message of the session: the goal",      // concierge schema hint
-	"runtime_dir %q is too long",                      // worker config error
-	"link %q: no free URLs",                           // page checker problem message
-	"a browser would read %s differently",             // page checker problem message
-	"mado will type this login into the page open on", // vault approval card, shown to the person
+	"Permission mode; empty = auto on every profile",     // concierge schema hint
+	"The first message of the session: the goal",         // concierge schema hint
+	"runtime_dir %q is too long",                         // worker config error
+	"link %q: no free URLs",                              // page checker problem message
+	"a browser would read %s differently",                // page checker problem message
+	"mado will type this login into the page open on",    // vault approval card, shown to the person
+	"One approval covers the next pages of this sign-in", // same card
+	"The browser's profile or downloads are over their",  // browser notice, shown to the person
 }
 
 var (

@@ -1059,6 +1059,11 @@ code.wrap { overflow-wrap: anywhere; word-break: break-all; }
 .risk-payment .ta-risk-note { color: var(--err); }
 .risk-credential .ta-risk-note { color: var(--cred); }
 .ta-fields { margin: 10px 0 0; display: grid; gap: 4px; }
+.ta-url { display: block; font-family: var(--mono, monospace); overflow-wrap: anywhere; }
+.ta-url-host { display: block; font-size: 1.05em; }
+.ta-url-rest { display: block; max-height: 6.5em; overflow: auto; color: var(--muted, #777); font-size: 0.9em; }
+.bs-trusted { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 4px; }
+.bs-suggest { display: flex; flex-wrap: wrap; gap: 6px; }
 .ta-field { display: grid; grid-template-columns: minmax(5em, 30%) 1fr; gap: 10px; padding: 4px 0; border-top: 1px solid var(--border); }
 .ta-field dt { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .ta-field dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -1137,3 +1142,5 @@ table.data.sessions-table td.u-main { min-width: 200px; max-width: 360px; white-
 .ev-form p.wk-hint { margin-left: calc(7em + 10px); }
 .ev-preview { display: flex; flex-direction: column; gap: 4px; }
 .ev-brief { background: var(--bg-soft); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; max-height: 24em; overflow-y: auto; font-size: 13.5px; }
+.bp-sites { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 8px; }
+.bp-site { display: inline-flex; align-items: center; gap: 2px; }

@@ -409,3 +409,16 @@ allow_private = true                     # the SSRF guard refuses private/tailne
 # known_hosts_file = "~/.ssh/mado_share_known_hosts"  # optional; host key checking is strict
 # timeout = "60s"                                   # one upload, delete or listing
 # max_mb = 32                                       # one published file
+
+# The browser the model drives (DESIGN §36.11). Offered in chats with the browser switch on
+# while a worker with [browser] serves the owner; the values are the defaults.
+# [browser]
+# enabled = true                         # set explicitly, it needs machine
+# machine = "browser-vm"                 # the worker (or ["a", "b"]) whose browsers are used; unset, a
+#                                        # browser is used only while a single machine is enrolled
+# deny = ["example-bank.com"]            # domains refused for every user
+# max_actions_per_turn = 40
+# max_actions_per_session = 400
+# max_tool_rounds = 60
+# quality = 60                           # live view JPEG quality
+# max_width = 1280

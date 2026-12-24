@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	brw "github.com/kinginu/mado/internal/browser"
 	"net/http"
 	"net/url"
 	"slices"
@@ -189,7 +190,8 @@ func (h *Hub) apiMe(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 		"inbox":     h.inbox != nil,
 		"records":   h.records != nil, "timezone": h.userTZ(ws.User.Sub), "timezone_default": h.cfg.Records.Timezone,
 		"budget": h.userBudgetState(ws.User.Sub), "push": h.push != nil, "kb": h.kb != nil,
-		"claude_chat": h.claudeChatInfo(), // DESIGN §35
+		"browser":     h.br != nil && h.cfg.Browser.on(), // DESIGN §36.13
+		"claude_chat": h.claudeChatInfo(),                // DESIGN §35
 		"locale":      h.store.UserLocale(ws.User.Sub), "theme": h.store.UserTheme(ws.User.Sub),
 		"mounts": h.mounts(ws.User.Sub), "folder_order": h.folderOrder(ws.User.Sub)}) // DESIGN §41.3
 }
@@ -262,6 +264,10 @@ type apiSessionView struct {
 	Unread bool `json:"unread,omitempty"`
 	// StartedFrom is the session that started this one, newest links of both chains (§41.9).
 	StartedFrom string `json:"started_from,omitempty"`
+	// Browser (chats, DESIGN §36.13): the switch and allowlist; BrowserReady says a
+	// browser worker is online for the owner and the hub offers the browser.
+	Browser      *SessionBrowser `json:"browser,omitempty"`
+	BrowserReady bool            `json:"browser_ready,omitempty"`
 }
 
 func (h *Hub) sessionView(s *Session) apiSessionView {
@@ -272,12 +278,14 @@ func (h *Hub) sessionView(s *Session) apiSessionView {
 		if s.Kind == KindChat && !s.Concierge {
 			sc := h.store.SessionScope(s.ID)
 			v.Backend, v.Scope = BackendLight, &sc
+			h.browserView(s, &v)
 		}
 		return v
 	}
 	if s.Kind == KindClaudeChat {
 		sc := h.store.SessionScope(s.ID)
 		v.Backend, v.Scope = BackendClaude, &sc
+		h.browserView(s, &v)
 	}
 	v.Machine, v.MachineID, v.Online, v.CWD, v.Profile, v.MainModel, v.PermissionMode =
 		s.MachineName, s.MachineID, h.online(s.MachineID), s.CWD, s.ProfileName, s.MainModel, s.PermissionMode
@@ -342,7 +350,8 @@ func (h *Hub) apiCreateSession(w http.ResponseWriter, r *http.Request, ws *WebSe
 		Project string        `json:"project"`
 		Context *[]ContextRef `json:"context"`
 		// Home (DESIGN §41.2): a folder path; ignored when Project is given.
-		Home string `json:"home"`
+		Home    string         `json:"home"`
+		Browser SessionBrowser `json:"browser"` // DESIGN §36.13
 	}
 	if !decodeBody(w, r, &q) {
 		return
@@ -365,15 +374,22 @@ func (h *Hub) apiCreateSession(w http.ResponseWriter, r *http.Request, ws *WebSe
 		case q.Concierge:
 			id, err = h.newConciergeSession(ws, q.Title)
 		case q.Kind == KindClaudeChat || q.Backend == BackendClaude:
-			id, err = h.newClaudeChat(r.Context(), ws, claudeChatReq{Profile: q.Profile, Model: q.MainModel, Title: q.Title, Scope: q.Scope})
+			id, err = h.newClaudeChat(r.Context(), ws, claudeChatReq{Profile: q.Profile, Model: q.MainModel, Title: q.Title, Scope: q.Scope,
+				Browser: q.Browser})
 		case q.Backend != "" && q.Backend != BackendLight:
 			err = userError(`backend must be "claude" or "light"`)
 		default:
 			if err = q.Scope.Normalize(); err == nil {
+				err = q.Browser.Normalize()
+			}
+			if err == nil {
 				id, err = h.newChatSession(ws, q.Model, q.System, q.Title)
 			}
 			if err == nil {
 				err = h.store.SetSessionScope(id, q.Scope)
+			}
+			if err == nil {
+				err = h.store.SetSessionBrowser(id, q.Browser)
 			}
 		}
 	case KindCode, "":
@@ -466,6 +482,8 @@ func (h *Hub) apiPatchSession(w http.ResponseWriter, r *http.Request, ws *WebSes
 		Context *[]ContextRef `json:"context"`
 		Home    *string       `json:"home"` // a folder ("" unfiles; DESIGN §41.2)
 		Done    *bool         `json:"done"` // the owner's done mark (§41.7)
+		// Browser is a chat's browser switch and allowlist (DESIGN §36.13).
+		Browser *SessionBrowser `json:"browser"`
 	}
 	if !decodeBody(w, r, &q) {
 		return
@@ -525,6 +543,12 @@ func (h *Hub) apiPatchSession(w http.ResponseWriter, r *http.Request, ws *WebSes
 			return
 		}
 	}
+	if q.Browser != nil {
+		if err := h.setChatBrowser(r.Context(), ws, s, *q.Browser); err != nil {
+			apiError(w, errStatus(err, http.StatusBadRequest), userMessage(err, "internal error"))
+			return
+		}
+	}
 	if q.Model != nil && *q.Model != s.Model {
 		if !s.IsChat() {
 			apiError(w, http.StatusBadRequest, "only a chat session can switch models")
@@ -570,13 +594,14 @@ func (h *Hub) apiDeleteSession(w http.ResponseWriter, r *http.Request, ws *WebSe
 		return
 	}
 	if s.IsChat() {
-		h.runner.Interrupt(s.ID)
+		h.stopTurn(s)
 		h.runner.Wait(s.ID)
 	} else if s.State != proto.StateExited && s.State != proto.StateDetached {
 		apiError(w, http.StatusConflict, "stop the session first")
 		return
 	}
 	h.store.deleteSessionOpts(s.ID) // DESIGN §35
+	h.browserSessionDeleted(s)      // DESIGN §36
 	orphans, err := h.store.DeleteSession(s.ID)
 	if err != nil {
 		apiError(w, http.StatusInternalServerError, "internal error")
@@ -772,6 +797,8 @@ func (h *Hub) apiSend(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 	if !decodeBody(w, r, &q) {
 		return
 	}
+	// Sites the person names are sanctioned for the chat's browser (DESIGN §36.26).
+	h.browserSanction(ws.User.Sub, s.ID, brw.SiteFromMessage, brw.SitesInText(q.Text))
 	// `/new plan [first message]` starts a concierge session from any session (DESIGN §20.1).
 	if rest, ok := h.isPlanCommand(q.Text); ok && len(q.FileIDs) == 0 {
 		id, err := h.startConcierge(ws, rest)
@@ -907,13 +934,29 @@ func (h *Hub) apiApprove(w http.ResponseWriter, r *http.Request, ws *WebSession)
 	writeJSON(w, http.StatusOK, h.approvalJSON(*a))
 }
 
+// stopTurn cancels the session's work in progress (a chat's turn, relayed tool calls,
+// approved runs) and then rejects its pending browser cards: a card stored after the
+// cancel is closed by requestApproval itself, so none outlives the Stop. It reports
+// whether a chat turn was running.
+func (h *Hub) stopTurn(s *Session) bool {
+	if n := h.stopCalls.cancel(s.ID); n > 0 {
+		h.log.Info("stop cancelled calls in progress", "session", s.ID, "calls", n)
+	}
+	running := false
+	if s.IsChat() && h.runner != nil {
+		running = h.runner.Interrupt(s.ID)
+	}
+	h.browserStopTurn(s.OwnerSub, s.ID)
+	return running
+}
+
 func (h *Hub) apiInterrupt(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 	s := h.apiOwnSession(w, r, ws)
 	if s == nil {
 		return
 	}
+	ok := h.stopTurn(s)
 	if s.IsChat() {
-		ok := h.runner.Interrupt(s.ID)
 		if ok {
 			h.store.Audit(ws.User.Sub, "interrupt", s.ID)
 		}
@@ -937,6 +980,7 @@ func (h *Hub) apiStop(w http.ResponseWriter, r *http.Request, ws *WebSession) {
 		apiError(w, http.StatusBadRequest, "a chat session has no process to stop; interrupt or delete it")
 		return
 	}
+	h.stopTurn(s)
 	if err := h.sendToSession(r.Context(), s, &proto.StopSession{SessionID: s.ID}); err != nil {
 		apiError(w, http.StatusServiceUnavailable, err.Error())
 		return
@@ -997,7 +1041,7 @@ func (h *Hub) resumeSession(ctx context.Context, ws *WebSession, s *Session) (id
 	}
 	if s.Kind == KindClaudeChat { // on its machine, with its scope (DESIGN §35)
 		id, err = h.newClaudeChat(ctx, ws, claudeChatReq{Profile: s.ProfileName, Model: s.MainModel, Title: s.Title,
-			Scope: h.store.SessionScope(s.ID), ResumeClaudeSessionID: s.ClaudeSessionID, ResumedFrom: s.ID, MachineID: s.MachineID})
+			Scope: h.store.SessionScope(s.ID), Browser: h.store.SessionBrowser(s.ID), ResumeClaudeSessionID: s.ClaudeSessionID, ResumedFrom: s.ID, MachineID: s.MachineID})
 	} else {
 		id, err = h.newSession(ctx, ws, newSessionReq{MachineID: s.MachineID, Project: s.CWD, Profile: s.ProfileName,
 			Model: s.MainModel, Mode: s.PermissionMode, Title: s.Title, ResumeClaudeSessionID: s.ClaudeSessionID, ResumedFrom: s.ID})
@@ -1047,6 +1091,8 @@ func (h *Hub) apiMachines(w http.ResponseWriter, r *http.Request, ws *WebSession
 		ClaudeVersion string   `json:"claude_version"`
 		// LiveSessions (admins only) counts the sessions a removal would end (DESIGN §24).
 		LiveSessions *int `json:"live_sessions,omitempty"`
+		// BrowserOnly: the machine serves browsers and runs no coding sessions (§36.3).
+		BrowserOnly bool `json:"browser_only,omitempty"`
 	}
 	var live map[string]int
 	if ws.User.IsAdmin {
@@ -1062,6 +1108,11 @@ func (h *Hub) apiMachines(w http.ResponseWriter, r *http.Request, ws *WebSession
 		if live != nil {
 			n := live[m.ID]
 			v.LiveSessions = &n
+		}
+		if wc := h.worker(m.ID); wc != nil {
+			h.mu.Lock()
+			v.BrowserOnly = slices.Contains(wc.caps, proto.CapBrowserOnly)
+			h.mu.Unlock()
 		}
 		out = append(out, v)
 	}

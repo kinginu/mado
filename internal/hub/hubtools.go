@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/kinginu/mado/internal/chat"
@@ -108,8 +109,13 @@ func toolProviders() []toolProvider {
 			}},
 		{name: "demo", kinds: []string{tkChat, tkClaudeChat}, class: classNormal,
 			offer: func(h *Hub, c toolCtx) chat.ToolSet { return h.demoTools(c.S) }},
-		{name: "vault", kinds: []string{tkChat}, class: classNormal, // hidden until a browser exists (DESIGN §32.6)
+		// Sign-ins go with the browser: also not with scope none or unrecorded (DESIGN §36.25).
+		{name: "vault", kinds: []string{tkChat, tkClaudeChat}, knowledge: true, class: classNormal, // with the browser switch and a filler (DESIGN §36.24)
 			offer: func(h *Hub, c toolCtx) chat.ToolSet { return h.vaultTools(c.S) }},
+		// The owner's logged-in sites are their data: not with scope none or unrecorded (DESIGN §36.7).
+		{name: "browser", kinds: []string{tkChat, tkClaudeChat}, knowledge: true, class: classNormal,
+			classes: map[string]timeoutClass{toolname.BrowserHandoff: classFast},
+			offer:   func(h *Hub, c toolCtx) chat.ToolSet { return h.browserTools(c) }},
 		{name: "digest", kinds: []string{tkJob},
 			offer: func(h *Hub, c toolCtx) chat.ToolSet {
 				if d := h.jobs.get(c.S.ID); d != nil && d.tools != nil {
@@ -382,7 +388,8 @@ func (h *Hub) relayToolCall(ctx context.Context, wc *workerConn, m *proto.ToolCa
 			break
 		}
 		gate := approvalGate{h: h, sessionID: s.ID, owner: s.OwnerSub, inner: o}
-		rctx := ctx
+		rctx, untrack := h.stopCalls.track(ctx, s.ID)
+		defer untrack()
 		if !h.hasCap(wc, proto.CapHubTools) { // an old worker waits 30 s whatever the tool
 			var cancel context.CancelFunc
 			rctx, cancel = context.WithTimeout(ctx, codeToolTimeout)
@@ -400,6 +407,8 @@ func (h *Hub) relayToolCall(ctx context.Context, wc *workerConn, m *proto.ToolCa
 			res.Content, res.IsError = "Error: "+err.Error(), true
 		case errors.Is(err, context.DeadlineExceeded):
 			res.Content, res.IsError = "Error: the tool took longer than "+o.class[m.Name].duration().String(), true
+		case rctx.Err() == context.Canceled:
+			res.Content, res.IsError = "Error: the owner stopped this turn", true
 		default:
 			res.Content, res.IsError = "Error: the tool failed", true
 		}
@@ -412,4 +421,62 @@ func (h *Hub) relayToolCall(ctx context.Context, wc *workerConn, m *proto.ToolCa
 	if err := wc.send(ctx, res); err != nil {
 		h.log.Warn("tool result not delivered", "session", m.SessionID, "err", err)
 	}
+}
+
+// sessionCalls are the cancels of a session's calls in progress that outlive the
+// worker's turn on the hub: relayed tool calls and approved runs.
+type sessionCalls struct {
+	mu      sync.Mutex
+	n       uint64
+	m       map[string]map[uint64]context.CancelFunc
+	stopped map[string]int64 // session -> Unix ms of its last cancel
+}
+
+// stoppedSince reports whether the session was cancelled at or after at (Unix ms).
+func (c *sessionCalls) stoppedSince(sessionID string, at int64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, ok := c.stopped[sessionID]
+	return ok && t >= at
+}
+
+// track derives a context that cancel(sessionID) cancels; done releases it.
+func (c *sessionCalls) track(ctx context.Context, sessionID string) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	c.mu.Lock()
+	if c.m == nil {
+		c.m = map[string]map[uint64]context.CancelFunc{}
+	}
+	if c.m[sessionID] == nil {
+		c.m[sessionID] = map[uint64]context.CancelFunc{}
+	}
+	c.n++
+	id := c.n
+	c.m[sessionID][id] = cancel
+	c.mu.Unlock()
+	return ctx, func() {
+		c.mu.Lock()
+		delete(c.m[sessionID], id)
+		if len(c.m[sessionID]) == 0 {
+			delete(c.m, sessionID)
+		}
+		c.mu.Unlock()
+		cancel()
+	}
+}
+
+// cancel cancels every tracked call of the session and answers how many there were.
+func (c *sessionCalls) cancel(sessionID string) int {
+	c.mu.Lock()
+	cs := c.m[sessionID]
+	delete(c.m, sessionID)
+	if c.stopped == nil {
+		c.stopped = map[string]int64{}
+	}
+	c.stopped[sessionID] = nowMS()
+	c.mu.Unlock()
+	for _, f := range cs {
+		f()
+	}
+	return len(cs)
 }

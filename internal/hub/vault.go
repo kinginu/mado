@@ -73,6 +73,7 @@ type vaultWaiter struct {
 type vaultState struct {
 	vaultMu    sync.Mutex
 	vaultWaits map[string]vaultWaiter
+	vaultWins  map[string]vaultWin // open sign-in windows by session and ref (DESIGN §36.24)
 }
 
 func (h *Hub) setupVault() error {
@@ -91,11 +92,28 @@ func (h *Hub) onVaultStatus(wc *workerConn, m *proto.VaultStatus) {
 			users = append(users, u)
 		}
 	}
+	var changed []string
 	h.mu.Lock()
 	if slices.Contains(wc.caps, proto.CapVault) {
+		old := map[string]bool{}
+		for _, u := range wc.vaultUsers {
+			old[u.User] = u.Filler
+		}
+		for _, u := range users {
+			if f, ok := old[u.User]; !ok || f != u.Filler {
+				changed = append(changed, u.User)
+			}
+		}
 		wc.vaultUsers = users
 	}
 	h.mu.Unlock()
+	// site_login comes and goes with the browser's filler: a live Claude Code chat
+	// gets its new tool list (the lightweight runner rereads it every round).
+	for _, u := range changed {
+		if sub := h.store.UserSubOf(u); sub != "" {
+			go h.kbRefreshTools(sub)
+		}
+	}
 }
 
 func (h *Hub) onVaultResult(wc *workerConn, m *proto.VaultResult) {
@@ -206,6 +224,16 @@ var vaultWords = map[string]string{
 	proto.VaultInternal:         "the vault broker failed",
 	proto.VaultNotApproved:      "there is no approved, unexpired request for this sign-in",
 	proto.VaultOffline:          "the browser machine is offline",
+	// The browser's filler (DESIGN §36.24).
+	proto.VaultNextStep:     "the username was filled; the password goes in on the next page",
+	proto.VaultFrameOrigin:  "the login form is inside a frame from a site this login does not match, and mado does not type into it",
+	proto.VaultFramedLogin:  "the login's site is shown inside a frame of another site, a common phishing shape, and mado refuses it; open the login's own site directly",
+	proto.VaultSignupForm:   "the form asks for a new password (a sign-up or change-password form); mado only fills an existing login into a sign-in form",
+	proto.VaultNoFields:     "mado found no login fields on the page; open the site's login page, or wait until its form shows, and try again",
+	proto.VaultClosedShadow: "the login form is inside a closed page component mado cannot reach; ask the owner to sign in (browser_handoff)",
+	proto.VaultPasskeyOnly:  "the page offers a passkey sign-in only, which mado cannot perform; ask the owner to sign in (browser_handoff)",
+	proto.VaultCodeNeeded:   "the page asks for a one-time code this login does not have (perhaps sent by SMS or e-mail); ask the owner to enter it (browser_handoff)",
+	proto.VaultWindowClosed: "the sign-in window of the earlier approval has closed",
 }
 
 // errVault is a tool error naming a reason code; origin adds the page's origin.
@@ -227,10 +255,10 @@ type vaultTools struct {
 	sessionID, owner string
 }
 
-// vaultTools are offered only when a vault worker with a browser is online for the
-// owner: nothing half-working is shown to the model.
+// vaultTools need a vault worker with a browser for the owner and the session's browser
+// switch (DESIGN §36.7): nothing half-working is shown to the model.
 func (h *Hub) vaultTools(s *Session) chat.ToolSet {
-	if !h.cfg.Vault.on() || s.Concierge {
+	if !h.cfg.Vault.on() || s.Concierge || !h.store.SessionBrowser(s.ID).On {
 		return nil
 	}
 	if t := h.vaultTargetFor(s.OwnerSub); t == nil || !t.filler {
@@ -337,6 +365,10 @@ func (v vaultTools) login(ctx context.Context, input json.RawMessage) (tools.Res
 	}
 	ref := strings.ToLower(strings.TrimSpace(in.Ref))
 	h := v.h
+	// The next page of a sign-in already approved: no new card.
+	if res, err, ok := v.step(ctx, ref); ok {
+		return res, err
+	}
 	if h.vaultReleasesSince(v.owner, time.Now().Add(-time.Hour)) >= h.cfg.Vault.perHour() {
 		return tools.Result{}, errVault(proto.VaultRateLimited, "")
 	}
@@ -351,6 +383,12 @@ func (v vaultTools) login(ctx context.Context, input json.RawMessage) (tools.Res
 	}
 	origin := proto.CanonicalOrigin(r.Origin)
 	if !r.OK {
+		// A matching login framed in a page of another site gets its own reason.
+		if r.Code == proto.VaultOriginMismatch {
+			if _, pc, ok := v.probe(ctx, t, ref); ok && pc == proto.VaultFramedLogin {
+				return tools.Result{}, errVault(pc, origin)
+			}
+		}
 		return tools.Result{}, errVault(r.Code, origin)
 	}
 	it, ok := proto.VaultItem{}, false
@@ -359,6 +397,15 @@ func (v vaultTools) login(ctx context.Context, input json.RawMessage) (tools.Res
 	}
 	if !ok || origin == "" || !strings.EqualFold(it.Ref, ref) {
 		return tools.Result{}, errVault(proto.VaultInternal, "")
+	}
+	// What the page holds, for the card; forms mado must not fill are refused here.
+	rep, pc, probed := v.probe(ctx, t, ref)
+	if probed {
+		switch pc {
+		case proto.VaultSignupForm, proto.VaultPasskeyOnly, proto.VaultNoFields, proto.VaultClosedShadow,
+			proto.VaultFrameOrigin, proto.VaultFramedLogin:
+			return tools.Result{}, errVault(pc, origin)
+		}
 	}
 	host := origin
 	if u, err := url.Parse(origin); err == nil {
@@ -372,18 +419,28 @@ func (v vaultTools) login(ctx context.Context, input json.RawMessage) (tools.Res
 	if it.HasTOTP {
 		totp = "yes, mado types the current code"
 	}
+	fields := []approval.Field{
+		{Key: "Login", Value: render.Abbrev(it.Name, 200)},
+		{Key: "Username", Value: username},
+		{Key: "Typed into", Value: origin},
+		{Key: "One-time code", Value: totp},
+		{Key: "Browser on", Value: t.machine},
+	}
+	text := "mado will type this login into the page open on " + origin + " in the browser on " + t.machine +
+		". The model never sees the password. The worker checks the page is still on this site right before typing. "
+	if probed {
+		fields = append(fields, approval.Field{Key: "Page", Value: pageTitle(rep.Title)}, approval.Field{Key: "Fills now", Value: fillsWords(rep)})
+		if rep.Frame == "cross_origin" || rep.Frame == "same_origin" {
+			fields = append(fields, approval.Field{Key: "Form", Value: "inside a frame from " + rep.FrameOrigin})
+			text += "The login form is inside a frame (from " + rep.FrameOrigin + ") on this page. "
+		}
+	}
+	text += "One approval covers the next pages of this sign-in (password, one-time code) for about 2 minutes. " +
+		"Approve only if you want to sign in there now."
 	cont, _ := json.Marshal(vaultCont{Ref: ref, Item: it.Name, Origin: origin, MachineID: t.machineID, User: t.user})
 	return tools.Result{Approval: &approval.Request{
-		Title: render.Abbrev("Sign in to "+host+" with "+it.Name, 120),
-		Detail: approval.Detail{Fields: []approval.Field{
-			{Key: "Login", Value: render.Abbrev(it.Name, 200)},
-			{Key: "Username", Value: username},
-			{Key: "Typed into", Value: origin},
-			{Key: "One-time code", Value: totp},
-			{Key: "Browser on", Value: t.machine},
-		}, Text: "mado will type this login into the page open on " + origin + " in the browser on " + t.machine +
-			". The model never sees the password. The worker checks the page is still on this site right before typing. " +
-			"Approve only if you want to sign in there now."},
+		Title:        render.Abbrev("Sign in to "+host+" with "+it.Name, 120),
+		Detail:       approval.Detail{Fields: fields, Text: text},
 		Risk:         approval.Credential,
 		TTL:          vaultApprovalTTL,
 		Timeout:      vaultFillTimeout,
@@ -392,6 +449,160 @@ func (v vaultTools) login(ctx context.Context, input json.RawMessage) (tools.Res
 	}}, nil
 }
 
+// pageTitle is the page's own title for the card, which the person reads as the page's.
+func pageTitle(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, strings.TrimSpace(s))
+	if s == "" {
+		return "(no title)"
+	}
+	return render.Abbrev(s, 120)
+}
+
+// kindWords names filled or found kinds of fields.
+func kindWords(kinds []string) string {
+	var w []string
+	for _, k := range kinds {
+		switch k {
+		case "username":
+			w = append(w, "the username")
+		case "password":
+			w = append(w, "the password")
+		case "otp":
+			w = append(w, "the one-time code")
+		}
+	}
+	switch len(w) {
+	case 0:
+		return "nothing"
+	case 1:
+		return w[0]
+	}
+	return strings.Join(w[:len(w)-1], ", ") + " and " + w[len(w)-1]
+}
+
+func fillsWords(rep proto.FillReport) string {
+	w := kindWords(rep.Kinds)
+	if rep.Step == "username" {
+		w += " (the password goes in on the next page, without another card)"
+	}
+	return w
+}
+
+// probe asks the browser what a fill would do on the page now (for the card); ok is
+// false when no browser session of the vault worker answers.
+func (v vaultTools) probe(ctx context.Context, t *vaultTarget, ref string) (proto.FillReport, string, bool) {
+	h := v.h
+	bt := h.browserTargetFor(v.owner)
+	if bt == nil || bt.bsid == "" || bt.machineID != t.machineID {
+		return proto.FillReport{}, "", false
+	}
+	id := proto.NewID()
+	args, _ := json.Marshal(map[string]string{"ref": ref})
+	r, _ := h.browserAsk(ctx, bt.machineID, id, &proto.BrowserAction{RequestID: id, User: bt.user, BrowserSessionID: bt.bsid,
+		Action: proto.VaultActionProbe, Args: args}, vaultAskWait)
+	if r == nil || (r.Code != proto.VaultOK && vaultWords[r.Code] == "") {
+		return proto.FillReport{}, "", false
+	}
+	var rep proto.FillReport
+	if json.Unmarshal(r.Data, &rep) != nil {
+		return proto.FillReport{}, "", false
+	}
+	rep.FrameOrigin = proto.CanonicalOrigin(rep.FrameOrigin)
+	return rep, r.Code, true
+}
+
+// --- the sign-in window (DESIGN §36.24)
+
+// vaultWindowTTL mirrors the worker's window (fill.WindowTTL); the worker decides.
+const vaultWindowTTL = 2 * time.Minute
+
+// vaultWin is what the hub knows of a window: that one is open, where, until when.
+type vaultWin struct {
+	machineID, item, origin, approvalID string
+	until                               time.Time
+}
+
+func vaultWinKey(sessionID, ref string) string { return sessionID + " " + strings.ToLower(ref) }
+
+func (h *Hub) vaultWindow(sessionID, ref string) (vaultWin, bool) {
+	h.vaultMu.Lock()
+	defer h.vaultMu.Unlock()
+	w, ok := h.vaultWins[vaultWinKey(sessionID, ref)]
+	if ok && time.Now().After(w.until) {
+		delete(h.vaultWins, vaultWinKey(sessionID, ref))
+		return vaultWin{}, false
+	}
+	return w, ok
+}
+
+func (h *Hub) setVaultWindow(sessionID, ref string, w *vaultWin) {
+	h.vaultMu.Lock()
+	defer h.vaultMu.Unlock()
+	if w == nil {
+		delete(h.vaultWins, vaultWinKey(sessionID, ref))
+		return
+	}
+	if h.vaultWins == nil {
+		h.vaultWins = map[string]vaultWin{}
+	}
+	h.vaultWins[vaultWinKey(sessionID, ref)] = *w
+}
+
+// step fills the next page under an open window; ok is false when there is none and
+// the call goes on to a new card.
+func (v vaultTools) step(ctx context.Context, ref string) (tools.Result, error, bool) {
+	h := v.h
+	w, open := h.vaultWindow(v.sessionID, ref)
+	if !open {
+		return tools.Result{}, nil, false
+	}
+	bt := h.browserTargetFor(v.owner)
+	if bt == nil || bt.bsid == "" || bt.machineID != w.machineID {
+		h.setVaultWindow(v.sessionID, ref, nil)
+		return tools.Result{}, nil, false
+	}
+	id := proto.NewID()
+	args, _ := json.Marshal(map[string]string{"ref": ref})
+	r, _ := h.browserAsk(ctx, bt.machineID, id, &proto.BrowserAction{RequestID: id, User: bt.user, BrowserSessionID: bt.bsid,
+		Action: proto.VaultActionStep, Args: args}, vaultFillWait)
+	if r == nil || r.Code == proto.VaultWindowClosed || (r.Code != proto.VaultOK && vaultWords[r.Code] == "") {
+		h.setVaultWindow(v.sessionID, ref, nil)
+		return tools.Result{}, nil, false
+	}
+	var rep proto.FillReport
+	_ = json.Unmarshal(r.Data, &rep)
+	h.store.Audit(v.owner, "vault_step", fmt.Sprintf("%s %s %s %s %s", v.sessionID, w.approvalID, ref, w.origin, r.Code))
+	switch r.Code {
+	case proto.VaultOK, proto.VaultNextStep:
+		if !rep.Window {
+			h.setVaultWindow(v.sessionID, ref, nil)
+		}
+		return tools.Result{Text: stepNote(w.item, w.origin, rep, r.Code)}, nil, true
+	case proto.VaultNavigated, proto.VaultOriginMismatch, proto.VaultFramedLogin, proto.VaultFrameOrigin:
+		h.setVaultWindow(v.sessionID, ref, nil)
+	}
+	return tools.Result{}, errVault(r.Code, ""), true
+}
+
+// stepNote tells the model what was filled under the window, in non-secret terms.
+func stepNote(item, origin string, rep proto.FillReport, code string) string {
+	if code == proto.VaultNextStep {
+		return fmt.Sprintf("Filled %s of the login %q on %s, under the sign-in already approved. %s", kindWords(rep.Kinds), item, origin, nextStepWords)
+	}
+	return fmt.Sprintf("Filled %s of the login %q on %s, under the sign-in already approved (no new card). %s",
+		kindWords(rep.Kinds), item, origin, submitWords)
+}
+
+const (
+	nextStepWords = prompts.SiteLoginNextStep
+	submitWords   = prompts.SiteLoginSubmit
+)
+
 // --- the release
 
 type vaultHandler struct{ h *Hub }
@@ -399,11 +610,17 @@ type vaultHandler struct{ h *Hub }
 func (v vaultHandler) Resume(ctx context.Context, c approval.Call) (approval.Outcome, error) {
 	var cont vaultCont
 	_ = json.Unmarshal(c.Continuation, &cont)
-	if code := v.h.sendVaultFill(ctx, c.ID); code != proto.VaultOK {
+	code := v.h.sendVaultFill(ctx, c.ID)
+	if code != proto.VaultOK && code != proto.VaultNextStep {
 		return approval.Outcome{}, errVault(code, "")
 	}
-	return approval.Outcome{Text: fmt.Sprintf("Filled the login %q into the page on %s. Check that the page signed in; you were not shown the password.",
-		cont.Item, cont.Origin)}, nil
+	// The worker keeps the window; the hub remembers that one is open, to skip the card.
+	v.h.setVaultWindow(c.SessionID, cont.Ref, &vaultWin{machineID: cont.MachineID, item: cont.Item, origin: cont.Origin,
+		approvalID: c.ID, until: time.Now().Add(vaultWindowTTL)})
+	if code == proto.VaultNextStep {
+		return approval.Outcome{Text: fmt.Sprintf("Filled the username of the login %q into the page on %s. %s", cont.Item, cont.Origin, nextStepWords)}, nil
+	}
+	return approval.Outcome{Text: fmt.Sprintf("Filled the login %q into the page on %s. %s", cont.Item, cont.Origin, submitWords)}, nil
 }
 
 // vaultFillAllowed is the hub's rule for sending a vault_fill: a site_login request

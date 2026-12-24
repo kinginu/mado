@@ -103,6 +103,8 @@ func main() {
 		err = runWorker(ctx, os.Args[2:])
 	case "vault":
 		err = runVault(ctx, os.Args[2:], os.Stdout)
+	case "browser":
+		err = runBrowser(ctx, os.Args[2:], os.Stdout)
 	case "shim":
 		err = runShim(ctx, os.Args[2:])
 	case "approve-tool":

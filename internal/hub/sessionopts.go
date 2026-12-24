@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	brw "github.com/kinginu/mado/internal/browser"
 )
 
 // Per-session options of M31 (DESIGN §35) in a table of their own, so the sessions
@@ -16,7 +18,8 @@ import (
 
 const sessionOptsSchema = `
 CREATE TABLE IF NOT EXISTS session_opts(session_id TEXT PRIMARY KEY, scope TEXT NOT NULL DEFAULT 'normal',
-  scope_detail TEXT NOT NULL DEFAULT '{}', tools_hash TEXT NOT NULL DEFAULT '', last_date TEXT NOT NULL DEFAULT '');
+  scope_detail TEXT NOT NULL DEFAULT '{}', tools_hash TEXT NOT NULL DEFAULT '', last_date TEXT NOT NULL DEFAULT '',
+  browser INTEGER NOT NULL DEFAULT 0, browser_allow TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS session_notes_out(id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, kind TEXT NOT NULL,
   text TEXT NOT NULL, quiet INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS session_notes_out_session ON session_notes_out(session_id);
@@ -112,7 +115,67 @@ func validTypeName(v string) bool {
 }
 
 func (s *Store) setupSessionOpts() error {
-	_, err := s.db.Exec(sessionOptsSchema)
+	if _, err := s.db.Exec(sessionOptsSchema); err != nil {
+		return err
+	}
+	// The browser switch and the session's domain allowlist (DESIGN §36.13).
+	for _, m := range []string{`ALTER TABLE session_opts ADD COLUMN browser INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE session_opts ADD COLUMN browser_allow TEXT NOT NULL DEFAULT '[]'`} {
+		if _, err := s.db.Exec(m); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	return nil
+}
+
+// SessionBrowser is a chat's browser option (DESIGN §36.13): the switch, and an
+// optional allowlist of domain patterns that narrows the owner's lists for this chat.
+type SessionBrowser struct {
+	On    bool     `json:"on"`
+	Allow []string `json:"allow,omitempty"`
+}
+
+// Normalize checks the allowlist's patterns (at most 100).
+func (b *SessionBrowser) Normalize() error {
+	var out []string
+	for _, p := range b.Allow {
+		n, err := brw.NormalizePattern(p)
+		if err != nil {
+			return userError("browser allowlist: " + err.Error())
+		}
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	if len(out) > 100 {
+		return userError("browser allowlist: at most 100 domains")
+	}
+	b.Allow = out
+	return nil
+}
+
+// SessionBrowser is a session's browser option; off when none was stored.
+func (s *Store) SessionBrowser(id string) SessionBrowser {
+	var on bool
+	var allow string
+	var b SessionBrowser
+	if s.db.QueryRow(`SELECT browser, browser_allow FROM session_opts WHERE session_id=?`, id).Scan(&on, &allow) != nil {
+		return b
+	}
+	b.On = on
+	_ = json.Unmarshal([]byte(allow), &b.Allow)
+	return b
+}
+
+// SetSessionBrowser stores a normalized browser option.
+func (s *Store) SetSessionBrowser(id string, b SessionBrowser) error {
+	allow := b.Allow
+	if allow == nil {
+		allow = []string{}
+	}
+	a, _ := json.Marshal(allow)
+	_, err := s.db.Exec(`INSERT INTO session_opts(session_id, browser, browser_allow) VALUES(?,?,?)
+		ON CONFLICT(session_id) DO UPDATE SET browser=excluded.browser, browser_allow=excluded.browser_allow`, id, b.On, string(a))
 	return err
 }
 

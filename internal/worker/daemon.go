@@ -48,12 +48,13 @@ type Daemon struct {
 	hubMu  sync.Mutex
 	hub    *websocket.Conn
 	hubGen uint64 // counts hub connections; a forwarded call remembers its own
-	// The writer's priority (writeLive, sendBulk): live writers waiting for hubMu, the
-	// condition bulk writers wait on, and the time of the last live write.
-	liveWaiting atomic.Int32
-	condOnce    sync.Once
-	hubWake     *sync.Cond
-	lastLive    atomic.Int64
+	// The writer's priority (writeLive, writeMedia, sendBulk): live and media writers
+	// waiting for hubMu, the condition lower classes wait on, the last live write.
+	liveWaiting  atomic.Int32
+	mediaWaiting atomic.Int32
+	condOnce     sync.Once
+	hubWake      *sync.Cond
+	lastLive     atomic.Int64
 	// dialClient, when set, dials the hub (tests use it to throttle the connection).
 	dialClient *http.Client
 
@@ -65,6 +66,7 @@ type Daemon struct {
 	ingest  *ingestRunner   // nil unless [ingest] is on (DESIGN §34)
 	vault   *vault.Broker   // nil unless vault_file is set and usable (DESIGN §32)
 	fillers *vault.Registry // the browsers; empty until the browser milestone supplies one
+	browser *browserManager // nil unless [browser] is on and ready (DESIGN §36)
 
 	mu       sync.Mutex
 	sessions map[string]*session
@@ -117,6 +119,7 @@ func New(cfg *Config, log *slog.Logger) (*Daemon, error) {
 	d.fillers = &vault.Registry{}
 	d.vault = newVault(cfg, d.fillers, log)
 	d.fillers.OnChange(d.sendVaultStatus)
+	d.setupBrowser()
 	return d, nil
 }
 
@@ -189,6 +192,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.history = newHistoryShipper(d)
 		go d.history.run(ctx)
 	}
+	if d.browser != nil {
+		go d.browser.media.Run(ctx)
+		defer d.browser.close()
+	}
 	d.discover(ctx)
 	backoff := backoffInitial
 	for {
@@ -259,9 +266,13 @@ func (d *Daemon) connectOnce(ctx context.Context) (up time.Duration, err error) 
 	}()
 	d.log.Info("connected to hub", "url", d.cfg.HubURL)
 
-	caps := []string{"router", "subscription", "approve", "spool", "gc", proto.CapFS}
-	caps = append(caps, proto.CapFSRead)                                     // the file viewer (DESIGN §27)
-	caps = append(caps, proto.CapFSList, proto.CapFSWrite, proto.CapFSRange) // the Files tab (DESIGN §40.2)
+	caps := []string{"router", "subscription", "approve", "spool", "gc"}
+	if d.cfg.browserOnly() {
+		caps = append(caps, proto.CapBrowserOnly) // no coding sessions, no fs frames (browser_dedicated.go)
+	} else {
+		caps = append(caps, proto.CapFS, proto.CapFSRead)                        // the file viewer (DESIGN §27)
+		caps = append(caps, proto.CapFSList, proto.CapFSWrite, proto.CapFSRange) // the Files tab (DESIGN §40.2)
+	}
 	if d.history != nil {
 		caps = append(caps, "history")
 	}
@@ -278,6 +289,9 @@ func (d *Daemon) connectOnce(ctx context.Context) (up time.Duration, err error) 
 		caps = append(caps, proto.CapVault)
 	}
 	caps = append(caps, proto.CapHubTools) // DESIGN §35
+	if d.browser != nil {
+		caps = append(caps, proto.CapBrowser, proto.CapBrowserCancel) // DESIGN §36
+	}
 	if d.cfg.Chat {
 		caps = append(caps, proto.CapChat)
 		if d.cfg.ChatSubscriptionReady(runtime.GOOS) {
@@ -285,10 +299,14 @@ func (d *Daemon) connectOnce(ctx context.Context) (up time.Duration, err error) 
 		}
 	}
 	if err := d.send(&proto.Hello{Machine: d.cfg.MachineName, Version: Version, ClaudeVersion: d.claudeVersion,
-		Capabilities: caps, Projects: ListProjects(d.cfg.ProjectRoots), Roots: d.cfg.ProjectRoots, JobDir: jobDir}); err != nil {
+		Capabilities: caps, Projects: ListProjects(d.cfg.sessionRoots()), Roots: d.cfg.sessionRoots(), JobDir: jobDir}); err != nil {
 		return 0, err
 	}
 	d.sendVaultStatus()
+	if d.browser != nil {
+		d.browser.sendStatus()
+		d.browser.sendTabs()
+	}
 	if d.ingest != nil {
 		d.ingest.hubReady.Store(false) // until this hub's ingest_rescan
 		d.ingest.sendStatus()
@@ -340,10 +358,12 @@ func (d *Daemon) connectOnce(ctx context.Context) (up time.Duration, err error) 
 	}
 }
 
-// Frames to the hub share one connection. Live frames (session events, states, tool
-// calls, acks) have strict priority over ingestion (DESIGN §34.3): a bulk writer waits
-// while any live writer is waiting, so a live frame waits at most for the one bulk
-// frame being written, and the ingestion keeps a single batch in flight.
+// Frames to the hub share one connection, in three classes (DESIGN §34.3, §36.25):
+// live frames (session events, states, tool calls, acks, browser control and action
+// results) first, the browser's binary media next, ingestion last. A writer waits while
+// a writer of a higher class waits, so a live frame waits at most for the one message
+// being written, and media frames (one per browser session, replaced while waiting)
+// go before any further ingestion batch.
 
 const hubWriteTimeout = 30 * time.Second
 
@@ -380,15 +400,41 @@ func (d *Daemon) writeLive(b []byte, before func(gen uint64)) error {
 	return d.hub.Write(ctx, websocket.MessageText, b)
 }
 
-// sendBulk writes an ingestion frame when no live frame is waiting.
+// writeMedia writes a binary browser message when no live frame is waiting; it
+// counts as interactive traffic for the ingestion's batch size.
+func (d *Daemon) writeMedia(ctx context.Context, msg []byte) error {
+	d.mediaWaiting.Add(1)
+	d.hubMu.Lock()
+	for d.liveWaiting.Load() > 0 && d.hub != nil && ctx.Err() == nil {
+		d.hubCond().Wait()
+	}
+	d.mediaWaiting.Add(-1)
+	defer func() {
+		d.hubMu.Unlock()
+		d.hubCond().Broadcast()
+	}()
+	if d.hub == nil {
+		return errors.New("hub not connected")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	d.lastLive.Store(time.Now().UnixNano())
+	return d.hub.Write(ctx, websocket.MessageBinary, msg)
+}
+
+// sendBulk writes an ingestion frame when no live or media frame is waiting.
 func (d *Daemon) sendBulk(f proto.Frame) error {
 	b, err := proto.Encode(f)
 	if err != nil {
 		return err
 	}
 	d.hubMu.Lock()
-	defer d.hubMu.Unlock()
-	for d.liveWaiting.Load() > 0 && d.hub != nil {
+	defer func() {
+		d.hubMu.Unlock()
+		d.hubCond().Broadcast()
+	}()
+	for (d.liveWaiting.Load() > 0 || d.mediaWaiting.Load() > 0) && d.hub != nil {
 		d.hubCond().Wait()
 	}
 	if d.hub == nil {
@@ -567,21 +613,44 @@ func (d *Daemon) handleHub(ctx context.Context, f proto.Frame) {
 			d.ingest.poke()
 		}
 	case *proto.FSInspect:
+		if d.cfg.browserOnly() {
+			_ = d.send(fsRefused(m.RequestID))
+			return
+		}
 		_ = d.send(d.fsInspect(ctx, m))
 	case *proto.FSPrepare:
+		if d.cfg.browserOnly() {
+			_ = d.send(fsRefused(m.RequestID))
+			return
+		}
 		_ = d.send(d.fsPrepare(ctx, m))
 	case *proto.FSRead:
+		if d.cfg.browserOnly() {
+			_ = d.send(fsRefused(m.RequestID))
+			return
+		}
 		if m.Download { // file bytes wait for live frames (DESIGN §34.3)
 			_ = d.sendBulk(d.fsRead(m))
 		} else {
 			_ = d.send(d.fsRead(m))
 		}
 	case *proto.FSList:
+		if d.cfg.browserOnly() {
+			_ = d.send(fsRefused(m.RequestID))
+			return
+		}
 		_ = d.send(d.fsList(m))
 	case *proto.FSWrite:
+		if d.cfg.browserOnly() {
+			_ = d.send(fsRefused(m.RequestID))
+			return
+		}
 		_ = d.send(d.fsWrite(m))
 	case *proto.VaultList, *proto.VaultPrepare, *proto.VaultFill:
 		_ = d.send(d.vaultFrame(ctx, f))
+	case *proto.BrowserStart, *proto.BrowserStop, *proto.BrowserAction, *proto.BrowserQuery,
+		*proto.BrowserControl, *proto.BrowserCast, *proto.BrowserInput, *proto.BrowserCancel:
+		d.browserFrame(ctx, f) // DESIGN §36.6
 	case *proto.GC:
 		if ids := CollectSpools(d.cfg.SpoolDir, m.SessionIDs, d.live, d.cfg.Retention(), time.Now()); len(ids) > 0 {
 			d.log.Info("spools collected", "sessions", len(ids))
@@ -659,6 +728,9 @@ func (d *Daemon) startSession(ctx context.Context, m *proto.StartSession) error 
 	if m.SeqBase < 0 || m.FromSeq < 0 {
 		return errors.New("bad seq")
 	}
+	if err := d.cfg.localCodeRefused(m); err != nil {
+		return err
+	}
 	d.mu.Lock()
 	_, exists := d.sessions[m.SessionID]
 	busy := d.starting[m.SessionID]
@@ -688,7 +760,7 @@ func (d *Daemon) startSession(ctx context.Context, m *proto.StartSession) error 
 		token = randomToken()
 		params.RouterURL, params.RouterToken = d.router.URL(), token
 	}
-	spawn, err := BuildSpawn(m, d.cfg.ProjectRoots, params)
+	spawn, err := BuildSpawn(m, d.cfg.sessionRoots(), params)
 	if err != nil {
 		return err
 	}

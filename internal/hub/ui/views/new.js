@@ -43,7 +43,7 @@ function CodeForm({ app, preset, home, setHome }) {
       const ms = r.machines || [];
       // The preset (from "New session here"), else the first online machine with projects, else the first.
       const pre = ms.find((m) => m.id === preset.machine);
-      const pick = pre || ms.find((m) => m.online && m.projects.length) || ms[0];
+      const pick = pre || ms.find((m) => m.online && !m.browser_only && m.projects.length) || ms[0];
       if (pick) {
         setMachine(pick.id);
         setCwd(pre && pick.projects.includes(preset.cwd) ? preset.cwd : pick.projects[0] || "");
@@ -81,10 +81,11 @@ function CodeForm({ app, preset, home, setHome }) {
         const mm = machines.find((x) => x.id === id);
         setCwd(mm && mm.projects.length ? mm.projects[0] : "");
       }}>
-        ${machines.map((x) => html`<option key=${x.id} value=${x.id} disabled=${!x.online}>${x.name}${x.online ? "" : " (offline)"}</option>`)}
+        ${machines.map((x) => html`<option key=${x.id} value=${x.id} disabled=${!x.online || x.browser_only}>${x.name}${!x.online ? " (offline)" : x.browser_only ? " (browser only)" : ""}</option>`)}
       </select>
     </label>
     ${m && !m.online && html`<p class="hint warn-text">${m.name} is offline; a session needs a connected worker.</p>`}
+    ${m && m.online && m.browser_only && html`<p class="hint warn-text">${m.name} serves the browser only: it runs no coding sessions (its worker sets <code>allow_coding_sessions = true</code> to change that).</p>`}
     ${m && html`<p class="muted hint">${m.claude_version ? m.claude_version + " · " : ""}${m.projects.length} projects${m.last_seen ? " · seen " + m.last_seen : ""}</p>`}
     <label>Project
       <select value=${cwd} onChange=${(e) => setCwd(e.currentTarget.value)} disabled=${!m || !m.projects.length}>
@@ -110,7 +111,7 @@ function CodeForm({ app, preset, home, setHome }) {
     </label>
     <label>Title (optional)<input value=${title} maxlength="120" onInput=${(e) => setTitle(e.currentTarget.value)} /></label>
     <${FolderField} app=${app} value=${home} onChange=${setHome} />
-    <div><button type="submit" disabled=${busy || !m || !m.online || !cwd}>Start session</button></div>
+    <div><button type="submit" disabled=${busy || !m || !m.online || m.browser_only || !cwd}>Start session</button></div>
     <p class="muted hint">In a code session, <code>${'/new <machine> "<project>" [profile] [mode]'}</code> starts another one.</p>
   </form>`;
 }

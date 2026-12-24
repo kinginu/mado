@@ -153,6 +153,7 @@ Worker → hub
 | `fs_result` | M12, see §20.2: `request_id`, `ok`, `data` (JSON) or `error` |
 | `vault_status`, `vault_result` | M29, see §32.5: the broker's accounts and browsers; answers to the vault frames |
 | `ingest_batch`, `ingest_status` | M32, see §34.4: transcript lines from a byte range of one file; the ingestion's state |
+| `browser_status`, `browser_result`, `browser_event` | M36, see §36.6: the browser instances per user; answers to the browser requests; navigation, tabs, dialogs, downloads. Plus **binary** WebSocket messages: screencast frames and download bytes (§36.10) |
 
 Hub → worker
 
@@ -174,6 +175,7 @@ Hub → worker
 | `vault_list`, `vault_prepare`, `vault_fill` | M29, see §32.5: listing, card fields, an approved release (worker capability `vault`) |
 | `ingest_ack`, `ingest_rescan` | M32, see §34.4: the answer to one batch; "send your transcripts" (worker capability `ingest`) |
 | `session_tools` | M31, see §35.2: `session_id`, `tool_defs[]` (the session's new hub tool list; capability `hub_tools`). `start_session` gains `tool_defs[]` and `chat?`, `tool_result` `event?`, `user_message` `content?`, `echo?`, `echo_note?` |
+| `browser_start`, `browser_stop`, `browser_action`, `browser_query`, `browser_control`, `browser_cast`, `browser_input` | M36, see §36.6 (worker capability `browser`) |
 
 Recovery semantics (M2):
 
@@ -529,6 +531,15 @@ for every project (one `work` type, `issue` as its alias), the sessions' tools f
 basis of statements per section (settled, observed, hypothesis) with re-verifications,
 corrections that keep history and flag citing pages, and the review list. Not done: the
 "changed in N commits since" line (§39.10), orchestration across sessions (§39.11).
+
+**M36** (decided 2026-12-01; §36): a browser the model drives and the owner supervises. A
+headful Chromium per user in a Docker container without a network, reached only through
+the worker's egress proxy and DevTools over Unix sockets; the model acts through an
+accessibility snapshot with refs (agent-browser, an AX-tree fallback); the owner watches a
+live screencast, takes over at any time and approves anything consequential (§31), and the
+§32 broker fills logins without the model. Foundation done 2026-12-01 (§36.18): frames,
+seams, schema, the media path, the registry provider, routes and per-track files, all
+stubbed. The tracks of §36.17 are next.
 
 Later: `pi` adapter, natural-language session start, sharing, `modelOverrides`.
 
@@ -4993,24 +5004,41 @@ Per mado user who wants sign-ins (family members' logins never mix):
 
 1. Create a separate Bitwarden account for the agent (its own e-mail and master password).
 2. In an organization the owner controls (a free two-person organization is enough for
-   sharing), invite the agent account and create one collection for it, say
-   `mado-alice`, with the agent's access "Can view" (not "Can view, except passwords").
-   Put the logins the agent may use into that collection (an item moved into an
-   organization belongs to the organization; copy it if the personal one should stay).
-3. Generating TOTP codes needs Premium on the agent account or a paid organization plan
-   whose members get it; without it a release of an item with a TOTP seed fails with
-   `totp_failed` (logins without one work on any plan).
-4. In the agent account's web vault: Settings → Security → Keys → View API key gives
-   `client_id` and `client_secret`. The API key login does not ask for a second factor.
-5. Note the collection id (in the web vault's URL when the collection is open) and the
-   organization id.
-6. On the browser VM: install the official Bitwarden CLI (`bw`), write the vault file
-   (§32.4, mode 0600), set `vault_file` in `worker.toml`, run `mado vault check`, restart
-   the worker.
+   sharing), invite the agent account, have it accept, and **confirm** it (Members →
+   Confirm; an unconfirmed member sees nothing). Create one collection for it, say
+   `mado-alice`, and give the agent "Can view". Not "Can view, except passwords": with
+   it the CLI shows `password: null` and `totp: null`, so every release would be
+   refused (`not_login`; `mado vault check` says why). Put the logins the agent may use
+   into that collection (an item moved into an organization belongs to it; copy it if
+   the personal one should stay). Turn master-password re-prompt off on those items.
+3. TOTP: `bw get totp` works when the agent account has Premium, or, without Premium,
+   for an organization item whose organization has TOTP in its plan (`useTotp`, read
+   from the CLI's source; the plans that include it are Bitwarden's to say). Otherwise
+   a release of an item with a seed fails with `totp_failed`; logins without one work on
+   any plan. Vaultwarden grants Premium to every account, so there it always works.
+4. The agent's personal API key: in its web vault, Settings → Security → Keys → View API
+   key gives `client_id` (`user.<account id>`) and `client_secret` (Vaultwarden serves
+   the same web vault; the page calls `POST /api/accounts/api-key`). The API key login
+   asks for no second factor. Rotating the key there stops the old one at the next
+   release.
+5. Note the collection id (the web vault's URL while the collection is open, or `bw list
+   collections` as the agent) and the organization id.
+6. On the browser VM: install the official Bitwarden CLI, the native Linux build from the
+   vendor's GitHub releases (`bw-bit-linux-<version>.zip` since 2026.11, before that
+   `bw-linux-<version>.zip`; verify the published SHA-256), unpack `bw` to, say,
+   `/usr/local/bin/bw` or `~/.local/bin/bw` and set `bw_bin` if it is not on the
+   worker's `PATH`. The tested version is in §32.11; the npm and snap builds were not
+   tested. Write the vault file (§32.4, mode 0600), set `vault_file` in `worker.toml`,
+   run `mado vault check`, restart the worker.
+7. A self-hosted server must be reachable over **https** (the CLI refuses `http://`, even
+   on loopback). With a private or self-signed CA, set `ca_file` for the account (the
+   CLI reads only `NODE_EXTRA_CA_CERTS`; `SSL_CERT_FILE` and the system store's
+   additions are ignored). The EU cloud is `server = "https://vault.bitwarden.eu"`.
 
 Revocation: remove the item from the collection (it is gone at the next release, which
-always syncs first), remove the agent from the organization, rotate the agent's API key,
-or change its master password (then the vault file must be updated).
+always logs in and syncs first), remove the agent from the organization, rotate the
+agent's API key, or change its master password (then the vault file must be updated).
+Each takes effect at the next release, since nothing stays logged in between releases.
 
 ### 32.3 Decisions
 
@@ -5021,10 +5049,10 @@ or change its master password (then the vault file must be updated).
 | Model's view | Opaque refs (the Bitwarden item id), display names, origins, "has a one-time code" | Enough to pick a login; nothing secret |
 | Approval | Every release is a §31 request, risk `credential`, once only, 5 minute TTL | Grants are never allowed for credentials (§31.1); a short TTL keeps the card close to the page it describes |
 | Origin | The worker reports the page's origin for the card and re-checks the top frame against the approved origin and the item's URIs before typing | The hub cannot be trusted to have checked, and the page may move |
-| At rest | The vault stays locked: unlock inside an approved release (or `mado vault check`), lock right after | Nothing usable sits on disk or in a long-lived process |
+| At rest | Logged out: log in and unlock inside an approved release (or `mado vault check`), lock and log out right after | Logged in, the CLI's `data.json` holds the API client secret in clear, an access token and the encrypted vault; logged out it holds none of them (§32.11) |
 | Listing | From a metadata cache on the worker, refreshed by every release and by `mado vault check`, never by unlocking on demand | Listing never puts the master password to use; a hub request alone never unlocks |
 | Usernames | Per account: `masked` (default: the card shows `a•••@•••.org`), `card` (the card shows it), `model` (the listing shows it too) | A username is often the e-mail; the owner decides how far it travels |
-| CLI | The official `bw`, argv only, no shell, a fresh environment, secrets by environment variable | No new dependency, no secret on a command line |
+| CLI | The official `bw`, argv only, no shell, a fresh environment, secrets by environment variable, `--response` on every command | No new dependency, no secret on a command line; one JSON answer per call, errors included, instead of English text mixed with stack traces |
 | Sync | Every release syncs before fetching the item; a failed sync fails the release | A removed item must not be filled from a stale local copy |
 | Reprompt | Items with "master password re-prompt" are refused | The owner asked Bitwarden for more than a click |
 | Regex URIs | Refused with `match_unsupported` | Bitwarden's regex dialect is JavaScript's; not worth the risk in M29a |
@@ -5049,7 +5077,8 @@ client_secret = "…"
 master_password = "…"
 collection_id = "<uuid>"             # the collection shared with the agent
 organization_id = "<uuid>"           # optional: also require the organization
-# server = "https://vault.example.org"  # self-hosted Bitwarden or Vaultwarden; default bitwarden.com
+# server = "https://vault.example.org"  # self-hosted Bitwarden or Vaultwarden, https only; default bitwarden.com
+# ca_file = "/etc/ssl/private-ca.pem"   # PEM the CLI trusts for server (NODE_EXTRA_CA_CERTS)
 # username = "masked"                # masked | card | model
 ```
 
@@ -5061,10 +5090,30 @@ Layout of `vault_dir`: `<name>/bw/` (the CLI's `BITWARDENCLI_APPDATA_DIR`, also 
 `HOME`), `<name>/items.json` (the listing cache), `<name>/lock` (flock against a parallel
 `mado vault check`), `releases.log`.
 
-`mado vault check [--account name]` prints the CLI version, each account's server,
-collection and status, logs in when needed, unlocks, syncs, counts the visible logins (and
-those with TOTP), writes the listing cache and locks again; it prints no secret. It is
-also the owner's explicit refresh of the listing. `mado vault log` prints the release log.
+`mado vault check [--account name]` prints the CLI version and each account's server and
+collection, logs in, unlocks, syncs, checks that the agent sees the collection (the CLI
+lists an unknown collection id as empty, not as an error) in the configured
+organization, counts the visible logins (with TOTP, with re-prompt, without a password),
+writes the listing cache, locks and logs out again; it prints no secret, and for each
+failure a `fix:` line saying what to change (API key, master password, `ca_file`,
+network, collection access). It is also the owner's explicit refresh of the listing.
+`mado vault log` prints the release log. Against the test server it printed:
+
+```
+bw 2026.11.1 at /tmp/mado-bw/cli/bw
+account alice (mado user alice@mado.test)
+  server: https://127.0.0.1:34325
+  collection: 08cb418b-2704-4f7f-b257-97613e2c3b85
+  usernames: masked
+  ca_file: /tmp/mado-bw/ex/tls/ca.pem
+  login and unlock: ok
+  sync: ok
+  collection "mado-agent" in organization 97dc0bd6-16b9-4bfb-acab-ab8e7bdeafd6: visible
+  visible logins: 10 (2 with TOTP); listing written
+  note: 1 login(s) ask for master password re-prompt and are refused; turn the re-prompt off on items the agent may use
+  note: 1 login(s) show no password and are refused: either none is saved, or the agent's access to the collection is "Can view, except passwords" (it must be "Can view")
+  locked and logged out again
+```
 
 ### 32.5 Frames
 
@@ -5120,15 +5169,21 @@ only:
 2. writes a `started` line to its release log (no log, no release);
 3. asks the browser for the top frame's URL: no browser `no_browser`, another origin
    `navigated`;
-4. takes the account's lock, reads the vault file, `bw status`; when logged out
-   `bw config server` (if set) and `bw login --apikey`; `bw unlock --passwordenv … --raw`;
+4. takes the account's lock, reads the vault file, `bw status`; `bw logout` if a previous
+   run was interrupted while logged in; `bw config server` (if set and different), `bw
+   login --apikey`, `bw unlock --passwordenv …` (each with `--response`);
 5. `bw sync` (failure ends the release), rewrites the listing cache from `bw list items
    --collectionid`, `bw get item <ref>`; checks the item is in the collection (and
    organization), a login with a password, without reprompt;
 6. checks the top frame again (origin unchanged, URL matching the item's URIs), gets the
    TOTP with `bw get totp` if the item has a seed, checks the top frame a last time and
    calls `Filler.Fill`;
-7. zeroes the credential, `bw lock`, zeroes the session key, logs the outcome.
+7. zeroes the credential, `bw lock`, zeroes the session key, `bw logout` (also when an
+   earlier step failed or timed out), logs the outcome.
+
+Against a local server each `bw` call took 0.25 to 0.45 s (unlock, with PBKDF2 at 600 000
+iterations, the slowest; `list items` of 1 011 items 0.36 s), a whole release about
+2.3 s; the per-call timeout stays 45 s and the release timeout 60 s for slower links.
 
 URI matching follows Bitwarden's match types, a little stricter: default and `domain`
 compare registrable domains (`golang.org/x/net/publicsuffix`), `host` the host and port (a
@@ -5146,7 +5201,12 @@ per reason code; nothing the worker sends besides the code reaches the model.
 `match_unsupported`, `navigated`, `vault_login_failed` (API key), `vault_locked` (unlock
 failed), `vault_unreachable` (network, or a failed sync), `totp_failed`, `fill_failed`,
 `timeout`, `replay`, `rate_limited`, `bad_request`, `internal`; the hub alone uses
-`not_approved` and `offline`. Each worker code has a test.
+`not_approved` and `offline`. Each worker code has a test. A `bw` failure maps by its
+kind: network and TLS to `vault_unreachable`, a refused API key (also when a sync reports
+it) to `vault_login_failed`, a refused master password to `vault_locked`; an error text
+mado does not know becomes the failing step's own refusal (`vault_locked` for unlock,
+`vault_unreachable` for sync, `internal` for get item, `totp_failed` for get totp),
+never a fill.
 
 The hub keeps `vault_releases(approval_id, owner_sub, session_id, machine_id, vault_user,
 ref, item, origin, decided_by, code, sent_at, finished_at)` and audit rows `vault_release`
@@ -5162,8 +5222,41 @@ fresh bytes, and overwritten after use, as are the CLI's output buffers (read wi
 `io.Copy`'s own buffer). What Go does not let mado overwrite: the strings the TOML parser
 makes from the vault file, and the `KEY=value` strings `os/exec` needs for the child's
 environment (the API key, the master password, the session key). They become garbage at
-once and are left to the collector. The `bw` process holds them too, and swap or a core
-dump could keep a copy (consider `LimitCORE=0` for the worker unit on the VM).
+once and are left to the collector.
+
+Measured with bw 2026.11.1 (§32.11):
+
+* **Command line.** Nothing secret: argv holds commands, item and collection ids, the
+  server URL and the *name* of the password variable. The integration test records
+  every argv and scans it.
+* **Environment.** Each secret goes only to the call that needs it (the API key to
+  `login`, the master password to `unlock`, the session key to the calls after it).
+  `/proc/<pid>/environ` of a running `bw` is mode 0400 and owned by the worker's user:
+  any process of that user (and root) can read it while the call runs, about 0.3 s. The
+  same user can read the vault file anyway, so this adds no reader; run the worker as a
+  user of its own on the VM.
+* **Data directory.** Logged in, `data.json` (mode 0600) holds the API client secret in
+  clear, an access token, the master-key-wrapped user key and the encrypted vault (an
+  offline guessing target for the master password); while unlocked, also the user key
+  encrypted under the session key (`__PROTECTED__…`). The session key itself lives only
+  in `BW_SESSION`. After `lock` the protected key is gone; after `logout` the token, the
+  API key, the keys and the vault copy are gone too, leaving the server URL, an app id
+  and settings. Hence lock and logout after every use. Nothing is written to `HOME` or
+  the working directory.
+* **Concurrency.** The CLI takes no lock on `data.json`: two unlocks race and the later
+  one makes the earlier session key useless ("Vault is locked."); reads and syncs side
+  by side did not corrupt the file in tests. The account's mutex and `flock` serialise
+  every use, including `mado vault check` beside the worker.
+* **Core dumps.** The broker sets the soft `RLIMIT_CORE` of the worker to 0 at start;
+  `bw` children inherit it. Swap can still hold pages of either process (an encrypted
+  swap on the VM closes that).
+* **The listing cache** holds names, URIs and their match types, the TOTP and re-prompt
+  flags, "no password", and usernames only in the account's policy form; it never held
+  a secret in the integration test's scan.
+* **Unchecked here:** the official cloud's own error texts (only fragments common to both
+  are matched; an unknown text refuses), its rate limits on API-key logins (one per
+  release), and whether it e-mails the owner about them (the CLI keeps one device id
+  across logouts, so it should not count as a new device).
 
 Out of the broker's hands: after a fill, a script on the page (the site's own, or one it
 loads) can read the form fields; screenshots of the page may show a username; the site
@@ -5178,34 +5271,57 @@ screenshots and DOM snapshots that go to the model free of filled fields.
 * Which browser belongs to which chat session; the registry is keyed by mado user now.
 * A browser-only VM: `worker.New` still requires tmux and `claude`.
 
-### 32.11 Facts about `bw` to check against a real install
+### 32.11 Facts about `bw`, checked against a real install
 
-Written from the CLI's documentation and not run here (no real `bw`, no Bitwarden server
-contacted): every flag and variable is in one block in `internal/vault/cli.go`.
+M29a was written against a fake `bw` from the CLI's documentation. On 2026-12-01 the
+wrapper ran against the official CLI and a real server; every flag and variable is still
+in one block in `internal/vault/cli.go`, and the fake (`vaulttest`) now copies what the
+real CLI printed. Tested with:
 
-* `--nointeraction` is accepted by every command used; `BW_NOINTERACTION=true` is set too.
-* `bw status` prints one JSON object with `serverUrl`, `lastSync`, `userEmail` and
-  `status` (`unauthenticated`, `locked`, `unlocked`), and needs no session.
-* `bw login --apikey` reads `BW_CLIENTID` and `BW_CLIENTSECRET`; failure texts include
-  `client_id or client_secret is incorrect`.
-* `bw unlock --passwordenv NAME --raw` prints only the session key; a wrong password
-  prints `Invalid master password.` and exits non-zero.
-* `bw sync`, `bw list items --collectionid <id>`, `bw get item <id>`, `bw get totp <id>`
-  and `bw lock` take the session from `BW_SESSION`; list and get print JSON with `id`,
-  `organizationId`, `collectionIds`, `type` (1 = login), `reprompt`, `name`,
-  `login.username`, `login.password`, `login.totp`, `login.uris[].uri` and
-  `login.uris[].match` (0 domain, 1 host, 2 starts with, 3 exact, 4 regex, 5 never, null =
-  default).
-* A missing item prints `Not found.`; a missing premium prints a text containing
-  `Premium`; network failures mention `ECONNREFUSED`, `ENOTFOUND` or `fetch failed`;
-  a locked vault `Vault is locked.`, a logged-out one `You are not logged in.`.
-* `bw config server <url>` works only while logged out.
-* `BITWARDENCLI_APPDATA_DIR` moves all of the CLI's state, and `HOME` pointing there keeps
-  it out of the worker user's home.
-* A null `match` means "domain" (the account's default-match setting is ignored).
-* Does `bw get item` of an organization item require the organization key sync that
-  `bw sync` does, and does `bw list items --collectionid` include items the agent sees
-  through several collections? Assumed yes and yes.
+* **bw 2026.11.1**, `bw-bit-linux-2026.11.1.zip` from the vendor's GitHub release
+  `cli-v2026.11.1`, SHA-256 `4c074b8d7a4365075d6628a224f65f29e6797d806b0896850973997464346622`
+  (the asset digest the release publishes). Since 2026.11 each platform has a `bw-bit`
+  build (the former `bw-linux`) and a `bw-oss` build; only `bw-bit` was tested.
+* **Vaultwarden 1.37.5**, `vaultwarden/server@sha256:4fe17f415f90087377d37c755e0ea3cf189dcc6794e49cdd2a9adbb4937d9e1f`,
+  on a loopback port with a throwaway CA. The official cloud was not contacted.
+
+| # | Assumed | Observed | Changed |
+|---|---|---|---|
+| 1 | `--nointeraction` accepted by every command; `BW_NOINTERACTION=true` too | Yes, by all eleven commands used; the variable is read as well | No |
+| 2 | `bw status`: one JSON object with `serverUrl`, `lastSync`, `userEmail`, `status`; no session needed | Yes, plus `userId`; logged out it has neither `userEmail` nor `userId`; with a valid `BW_SESSION` it says `unlocked`, without one `locked`. With `--response` it sits in `data.template` | `--response` everywhere |
+| 3 | `login --apikey` reads `BW_CLIENTID`, `BW_CLIENTSECRET` | Yes. It also syncs, prints a session key that unlocks nothing, and stores the client secret in clear in `data.json` while logged in | Log out after every use |
+| 4 | A refused key says `client_id or client_secret is incorrect` | Vaultwarden: `Incorrect client_secret`, `Invalid client_id`, `Invalid API Key; Organization API Key currently not supported` (a malformed id), `client_id is required.`; a sync with a revoked stored key: `Syncing failed: Incorrect client_secret` | Matched on `client_id`, `client_secret`, `invalid api key`, `invalid_client`, `invalid_grant` |
+| 5 | `unlock --passwordenv NAME --raw` prints only the session key | Yes (88 base64 characters); with `--response` the key is `data.raw` | `--response`, read `data.raw` |
+| 6 | A wrong password says `Invalid master password.` | `Cryptography error, The decryption operation failed`, exit 1, plus Rust `ERROR bitwarden_crypto…` lines on stderr. An unset variable: `Master password is required…` | Matched for `unlock` only; unset variable is an unknown error |
+| 7 | sync, list, get, get totp, lock take `BW_SESSION` | Yes. `sync` needs only the login, not the session (it works while locked). A bogus or older key answers `Vault is locked.`; a new `unlock` makes every earlier key useless | Fake follows; no wrapper change |
+| 8 | Item JSON: `id`, `organizationId`, `collectionIds`, `type`, `reprompt`, `name`, `login.username/password/totp`, `login.uris[].uri/match`, null match = default | Yes, but a default match is an **absent** key, not null. Also present, all decrypted: `notes`, `fields[]` (custom field values), `passwordHistory[]` (old passwords), `fido2Credentials`, `attachments`, `creationDate`, `revisionDate`, `favorite`, `object`. `login.totp` is the seed as saved (base32 or an `otpauth://` URL; `digits` and `period` are honoured). `collectionIds` lists only the collections the agent sees. Non-ASCII arrives as raw UTF-8. "Can view, except passwords": `password` and `totp` are null and `passwordHistory` is absent | Unused fields are still never decoded; a null password is marked in the listing and refused at once |
+| 9 | Texts: `Not found.`, a text with `Premium`, network `ECONNREFUSED`/`ENOTFOUND`/`fetch failed`, `Vault is locked.`, `You are not logged in.` | Yes for these, but a login without a seed also answers `Not found.` to `get totp`; network errors read `FetchError: request to … failed, reason: connect ECONNREFUSED …` (`Syncing failed: …` for sync); an untrusted certificate `… reason: unable to verify the first certificate`; a plain-http server `Insecure URL not allowed. All URLs must use HTTPS.`; `Premium status is required to use this feature.` (from the CLI's source; never seen on Vaultwarden, which grants Premium). Without `--response` the reason goes to stderr together with stack traces of a failed config fetch, so a text match could pick the wrong one | `--response` envelopes; matching is per call and on stable fragments; TLS is its own kind; an unknown text is `unknown` and refuses |
+| 10 | `config server` only while logged out | Yes: `Logout required before server config update.`; a trailing slash is dropped | No |
+| 11 | `BITWARDENCLI_APPDATA_DIR` moves all state; `HOME` there too | Yes: one file, `data.json` (0600); nothing is written to `HOME` or the working directory even when they differ | No |
+| 12 | A null match means domain; the account's default-match setting is ignored | The CLI has no default-match setting and prints no key for the default; Bitwarden's default is the base domain | No |
+| 13 | `get item` of an organization item works after a sync; `list items --collectionid` includes items in several collections | Yes and yes; an unknown or malformed collection id lists `[]`, not an error | `mado vault check` verifies the collection with `bw list collections` |
+
+Further facts found on the way:
+
+* **HTTPS only.** The CLI refuses `http://` servers, even `127.0.0.1`. The vault file now
+  accepts https only (it used to allow loopback http).
+* **CA.** Only `NODE_EXTRA_CA_CERTS` adds a CA (`SSL_CERT_FILE`, also with
+  `NODE_OPTIONS=--use-openssl-ca`, is ignored); a missing file is a warning on stderr,
+  then the TLS failure. New per-account `ca_file`.
+* **Proxy.** Only the lower-case `https_proxy` is honoured (`HTTPS_PROXY` is ignored), and
+  `no_proxy`/`NO_PROXY` are ignored. The wrapper passes `HTTPS_PROXY` on as `https_proxy`.
+* **Output.** Nothing but the JSON appeared on stdout with `--response` (no update notice:
+  the CLI checks for updates only in `bw update`). stderr carries `Could not find data
+  file … creating it instead.` on the first call, a `[UserKeyIdBackfillMigration]` line
+  after login, stack traces when the server's config cannot be fetched, and Rust log
+  lines.
+* **Sync** without `--force` skips the download when the server's revision date is
+  unchanged; Vaultwarden bumps it when an item leaves the agent's collection, and every
+  release logs in afresh (which syncs fully), so the release still sees a removal.
+* **Access tokens.** An expired token is renewed silently with the stored API key while
+  logged in; mado's logout per use makes this moot.
+* **Timings** (local server, 0.25 to 0.45 s per call; §32.7) and the on-disk and process
+  findings are in §32.9.
 
 ### 32.12 M29a notes (2026-11-22)
 
@@ -5220,6 +5336,28 @@ connection running the real broker (listing, card, approval, fill, note, audit, 
 refusals, navigation, rate limit, offline), and scans of the hub's database file, the
 model requests, the worker logs, the listing cache, the release log and every `bw` argv for
 the fake secrets.
+
+### 32.13 Real-CLI notes (2026-12-01)
+
+`tools/bw-integration.sh` downloads the pinned CLI (checksum verified) to
+`/tmp/mado-bw/cli-<version>`, pulls the pinned image and runs `TestIntegrationRealBW`
+(`internal/vault/integration_test.go`), which is skipped with a message unless
+`MADO_BW_INTEGRATION=1`, `MADO_BW_BIN`, Docker and the image are there; `MADO_BW_BULK=<n>`
+adds logins for timing, `MADO_BW_KEEP=1` keeps the scratch directory. The helper
+`internal/vault/vaulttest/vwtest` starts Vaultwarden (`--user` of the caller, data and
+certificates under the scratch directory, port on 127.0.0.1), registers an owner and an
+agent account with client-side keys as the web vault does, reads the agent's API key
+from the endpoint behind "View API key", creates the organization, confirms the agent,
+and makes a "Can view", a "Can view, except passwords" and an owner-only collection with
+items for every case (match types, TOTP seed and `otpauth` URL, re-prompt, no password,
+a note, a card, Japanese text, long notes and custom fields, password history, an item
+in two collections, a personal item). The test runs check, listing, prepare and
+releases through the broker with a fake `Filler` (TOTP codes checked against the seed),
+then the refusals, an item changed and one removed between card and release, a deleted
+item, two releases and a check at once, wrong master password, wrong and rotated API
+key, untrusted certificate and server down (each with `mado vault check`'s fix line),
+and finally scans every file the run wrote, the CLI's `data.json` included, for every
+secret and session key.
 
 ## 33. Knowledge: pages, maps and marks (M30, decided 2026-12-01)
 
@@ -7565,7 +7703,8 @@ and when to prefer it over its neighbour, and grammar and examples are `guide` t
 | concierge | concierge | `inspect` (machines, projects, dir, profiles in one), `propose` (its plan, §20.2) | slow | no |
 | hub | chat, claude_chat, code; concierge: `search` and `read` only | `search`, `read`, `record_write`, `record_query`, `page_write`, `map_write`, `propose`, `guide` | normal; `record_write`, `record_query`, `guide` fast | yes |
 | demo | chat, claude_chat | `demo_approval` when `[chat.tools.demo_approval] enabled` | normal | no |
-| vault | chat | `site_logins`, `site_login` (hidden without a browser, §32.6) | normal | no |
+| vault | chat, claude_chat | `site_logins`, `site_login` with the session's browser switch on and a filler (§36.24) | normal | yes |
+| browser | chat, claude_chat | the `browser_*` tools with the session's browser switch on and a browser worker online (§36.7) | normal; handoff, tabs fast | yes |
 | digest | job | the digest job's `propose_task` (§23.6) | fast | no |
 
 **`web_search` for chats only (2026-12-15).** A code session is Claude Code, whose own
@@ -7958,6 +8097,2538 @@ writing status tables; topic=records shows the `data-pages` embed.
 (`TestRecordQueryProjectFilter`). Without `type` it lists every allowed type of the project,
 work items and attempts alike; `type=work` without `project` in a session that has no
 project lists every project's items.
+
+## 36. A browser the model drives and the owner supervises (M36, decided 2026-12-01)
+
+**Why.** A chat can do tasks on the web for the owner: look things up on sites that need a
+session, fill forms, book tickets. The owner watches live, takes over at any moment (a
+CAPTCHA, a payment, a code sent to the phone) and approves anything consequential. Logins
+persist per user; site passwords come from the owner's password manager through the §32
+broker and never reach the model or the hub. This section is the contract the parallel
+tracks of §36.17 build against; §36.18 says what the foundation commit built.
+
+### 36.1 Decisions
+
+| Topic | Decision | Reason |
+|---|---|---|
+| Where | A worker with `[browser]` (§36.3) declares the capability `browser`; one instance per mado user it serves | The browser runs where its profile and the broker are; the hub only relays |
+| Isolation | A Docker container per user, `--network none`, a non-root user, a read-only root file system, the profile, downloads and a socket directory bind-mounted (§36.3) | The browser has no network at all; the only ways out are two Unix sockets the worker owns |
+| Egress | The worker's own forward proxy (`internal/browser/egress`), one listener per instance on a Unix socket, bridged into the container by `socat` to `127.0.0.1:3128` | No Docker network to reason about: nothing in the container can reach the hub, the worker, the tailnet, the LAN or the host, even by IP; the proxy is ordinary Go code with tests. The brief's two options (a proxy on the internal network's gateway, a second container on two networks) both leave a routed network to the container; this one leaves none |
+| DevTools | Chromium's `--remote-debugging-port=9222` on the container's loopback, bridged by `socat` to `/run/mado/cdp-<random>.sock` (a new name at every start), reachable only by the worker's user (0700 directory) | Never on a network interface, not even the host's loopback |
+| Profiles | A bind-mounted directory per user (`<state_dir>/profiles/<key>`), the container running as the worker's uid | Logins persist; "clear profile" is deleting a directory the worker owns |
+| One instance | At most one live browser session per user; opening the browser in another chat moves it there (the old browser session ends) | One profile cannot be shared by two Chromium processes, and one view is enough for one person |
+| Idle | An instance nobody used for `idle_timeout` (default 15 min) is stopped; the next tool call starts it again with the same profile | No idle browser holds memory or a session |
+| Control | agent-browser (pinned binary, attached over CDP to the pinned tab) for the snapshot and the actions; the worker's own CDP client for everything else (§36.4) | Accessibility refs instead of pixels; the parts agent-browser does not own stay in mado's hands |
+| CDP client | Hand-written JSON-RPC over `github.com/coder/websocket` (already a dependency), flatten-mode sessions, typed only where used | chromedp and its siblings pull in large generated protocol packages and their own process management; mado needs perhaps 30 methods |
+| Snapshot swap | `Snapshotter` and `Actor` are interfaces; the fallback builds the tree from `Accessibility.getFullAXTree` | agent-browser may prove unusable at integration time |
+| Media path | Binary WebSocket messages on the worker's existing connection (kind byte, header length, JSON header, raw JPEG), one frame slot per session on the worker, a drop-oldest queue per viewer on the hub (§36.10) | No second connection, no base64 inflation, and control frames wait at most for one message |
+| SPA transport | A dedicated authenticated WebSocket per browser session for frames (binary) and panel events (text); the person's input goes up the same socket | One socket for a panel; SSE cannot carry binary, and POSTs per pointer move would be slow |
+| Control state | `agent`, `human`, `paused`; the hub decides and tells the worker; the worker enforces (§36.9) | The hub knows approvals and handoffs; the worker is where an action can be refused at the last moment |
+| Approvals | Classified actions are not performed; the tool returns a §31 request with the element's crop as the card's image; approval runs exactly that action once after re-validation | The §31 gate, grants and notes as they are; money and secrets stay once-only |
+| Classification | On the worker, from the resolved element, its form and the page, failing closed for payments (§36.8) | The worker sees the DOM; the hub would only see what the worker chose to send |
+| Untrusted content | Page text and snapshots between fixed markers; one stable system prompt line (`chat.BrowserLine`) and a note in the descriptions of the tools that return page content | The model is told once, in the same words, and a page cannot close the block (`WrapUntrusted`) |
+| Offer | Provider `browser` for `chat` and `claude_chat` sessions, only with the session's browser switch on and a browser worker online for the owner | Nothing half-working appears; the switch keeps the tools out of chats that do not need them |
+| Model's view of URLs | Host and path only, never the query or the fragment | Queries carry tokens and personal data |
+
+### 36.2 Threat model
+
+* **A malicious page** can show any text and script anything inside its own origin. It
+  cannot reach anything but public Internet hosts (the proxy), cannot get a login filled
+  for another site (the broker's origin checks, §32.7), cannot make a click consequential
+  without the owner seeing the card (classification on the worker, approval on the hub),
+  and cannot instruct the model with authority (markers, prompt line). It can lie to the
+  classifier with misleading labels; the classifier therefore fails closed for payments
+  and also looks at form fields and URLs, not only at the button's text.
+* **A prompt-injected model** can call any browser tool the session is offered. It cannot
+  approve, cannot type into password or card fields, cannot read their values, cannot reach
+  private addresses or the hub, cannot exceed the action limits, and its uploads and
+  consequential clicks wait for the owner.
+* **A curious model** never sees passwords, card numbers, URL queries, or the person's
+  typing during a takeover (no screencast reaches the model; screenshots are refused while
+  a credential is filled or the person has control).
+* **Tiers of compromise inside the container** (hardening of 2026-12-01, §36.19):
+  * *A page* is confined to its renderer: Chromium's namespace sandbox puts renderers
+    (and the storage service) in their own user and network namespaces, chrooted to an
+    empty directory (measured: they cannot reach the container's loopback, the DevTools
+    port or the X server).
+  * *A renderer compromise* gets the renderer's sandbox only. With `sandbox = "off"` it
+    is a browser-process compromise; that setting therefore needs a second key.
+  * *A GPU or network-service process compromise* shares the container's network
+    namespace and file system: it can reach DevTools on `127.0.0.1:9222` and the X
+    server, i.e. drive the browser.
+  * *A browser-process compromise* controls that user's profile, downloads and both
+    sockets: the proxy (public Internet only, rate-limited) and its own DevTools. It runs
+    as the worker's uid without capabilities, with a read-only root and a seccomp profile
+    that allows user, PID and network namespaces only and no netfilter, packet or raw
+    sockets. Everything it can write (`/profile`, `/downloads`, `/run/mado`) is hostile
+    input to the worker: the worker reaches those trees only through an `os.Root`,
+    follows no link, accepts only regular single-link files, copies a finished download
+    into a quarantine the container never sees, dials the DevTools socket by descriptor,
+    keeps its own markers outside, and bounds every walk, event stream and disk use. It
+    cannot reach the broker, the vault file, the hub or other users' instances. A
+    container escape is a host compromise; keep Docker updated and prefer rootless Docker.
+* **A local process of the worker's uid** can do everything the browser process can and
+  more: connect to the DevTools socket, read the profile's cookie database, and (being in
+  the `docker` group, or owning the rootless daemon) `docker exec` into the container.
+  No file mode, socket name or uid inside one uid stops it; random directory names and
+  socket names (§36.19) only keep it from being derivable. Hence a machine with
+  `[browser]` is a **dedicated role**: the worker refuses coding sessions and the file
+  viewer there (`allow_coding_sessions`, default false) and offers no projects; chats
+  and jobs still run, as they start Claude Code with `--tools ""` and only the hub's
+  tools. The recommended production set-up is a VM that runs only the browser worker.
+* **Another hub user** reaches a user's browser only through the hub, which routes every
+  browser frame by owner; with coding sessions refused on the browser machine, their
+  approved shell commands do not run where the browsers are.
+* **A compromised hub** can drive the browser like the model, approve its own requests and
+  read pages; it still cannot obtain stored passwords (they are typed by the worker and
+  never sent), and the proxy still refuses private destinations.
+
+### 36.3 Runtime, container and configuration
+
+Layout per served user (`key` = 16 random hex digits recorded in `state_dir/keys.json`,
+0600, `worker.BrowserKeys`; a user with directories under the old derivable key,
+`worker.UserKeyOf`, keeps them, renamed once), under `state_dir` (0700):
+
+```
+profiles/<key>/      Chromium's --user-data-dir             → /profile   (rw)
+downloads/<key>/     Browser.setDownloadBehavior             → /downloads (rw)
+uploads/<key>/       files staged for a file chooser         → /uploads   (ro)
+run/<key>/           cdp-<random>.sock (socat in the container), proxy.sock (the worker) → /run/mado (rw)
+quarantine/<key>/    finished downloads and their sidecars, on the host only
+control/<key>/       the stop marker, proxy.sock before its rename, on the host only
+logs/<key>.jsonl     the proxy's destination log (§36.5), on the host only
+```
+
+`docker run` (the runtime track owns the exact argv, §36.19): `--name mado-browser-<key>
+--network none --user <worker uid>:<gid> --read-only --tmpfs /tmp --cap-drop ALL
+--security-opt no-new-privileges --security-opt seccomp=<profile> --pids-limit 4096
+--memory 2g --cpus 2 --shm-size 1g` and the four bind mounts (no `--rm`: the runtime reads
+a crashed container's log, then removes it). Rootless Docker maps container uid 0 to
+the worker's user: there the runtime passes `--user 0:0` (detected from `docker info`).
+The entrypoint starts Xvfb, `socat UNIX-LISTEN:/run/mado/$MADO_CDP_SOCK,fork,mode=600
+TCP:127.0.0.1:9222`, `socat TCP-LISTEN:3128,bind=127.0.0.1,fork,reuseaddr
+UNIX-CONNECT:/run/mado/proxy.sock`, then Chromium (each flag checked against Chromium
+156, §36.19):
+
+```
+chromium --user-data-dir=/profile --remote-debugging-port=9222 --no-first-run
+  --no-default-browser-check --proxy-server=http://127.0.0.1:3128 --proxy-bypass-list=<-loopback>
+  --disable-quic --webrtc-ip-handling-policy=disable_non_proxied_udp
+  --disable-background-networking --lang=ja-JP,en-US --window-size=1280,800 about:blank
+```
+
+In headful mode the runtime passes `--window-size=1280,887` (Chromium's own top bar takes
+87 px), so every tab's page viewport is 1280×800 (`browser.ViewportWidth/Height`), the
+size the screenshots, the approval crops and the live view's frames all have; the
+container also gets `LANG=C.UTF-8` (without it Chromium silently sets no file whose name
+is not ASCII in a file chooser). Uploads are staged by the worker as
+`uploads/<key>/<16 hex>/<name>` (0700/0600), set into the chooser as `/uploads/…`, and
+deleted when the instance detaches or after 30 minutes (the page reads the file only when
+it submits).
+
+plus a managed policy file (`/etc/chromium/policies/managed/mado.json`, the source is
+`deploy/browser/policies.json`): `ProxySettings` fixed to the same server, `QuicAllowed`,
+`WebRtcIPHandling`, `DnsOverHttpsMode`, `EnableMediaRouter`, the password manager,
+autofill, download, sign-in, sync, extension, metrics, background-mode and
+default-browser settings, and `DiskCacheSize` (100 MB). With `--network none` these are defence in depth: no packet can
+leave the container but through the proxy.
+The image (`deploy/browser/Dockerfile`, Debian stable, `chromium` from Debian, `xvfb`,
+`socat`, `tini`, `fonts-noto-cjk`, `fonts-noto-color-emoji`, `fonts-liberation`, a user
+`mado`) is built locally with `mado browser build-image`; `mado browser check` reports
+Docker, the image, the sandbox, the policies and the proxy's self-test.
+
+```toml
+# worker.toml
+[browser]
+enabled = true
+users = ["alice@example.org"]          # mado users served here (the sub, or an e-mail the IdP verified)
+# image = "mado-browser:1"
+# docker = "docker"
+# state_dir = "~/.local/state/mado/browser"
+# idle_timeout = "15m"
+# memory = "2g"; cpus = "2"; shm_size = "1g"
+# agent_browser = "<state_dir>/bin/agent-browser"   # installed and checksummed by `mado browser install`
+# download_max_mb = 50
+# downloads_total_mb = 500; profile_max_mb = 4096   # over a cap the instance stops until cleared
+# allow_coding_sessions = false        # the dedicated role (§36.2)
+# sandbox = "userns"                   # "off" also needs sandbox_off_risk_accepted = true
+# container_prefix = "mado-browser-"  # containers are <prefix><key>; distinct per worker on one Docker host
+
+[browser.proxy]
+# max_conns = 256                      # active connections; idle tunnels do not count
+# conns_per_host = 12
+# idle_timeout = "1m"
+# conn_rate = 50; request_rate = 100   # per second, bursts of 4x
+# deny_hosts = []                      # besides the hub's names, always added
+# ports = [80, 443]
+# test_allow = ["127.0.0.2:8781"]     # honoured only with MADO_BROWSER_TEST=1 (§36.15); the port must be in ports
+```
+
+An invalid section, Docker not answering or the image missing turns the feature off with
+a log line and no capability (`browserReady`). `worker.New` still requires tmux and claude
+(a browser-only machine is left out, as in §32.10). With `[browser]` enabled the worker is
+in the dedicated role of §36.2: its hello lists no projects or roots, has no `fs` and
+`fs_read` capabilities and adds `browser_only`; coding sessions and fs frames are refused
+with a text naming `allow_coding_sessions`.
+
+### 36.4 Control: the pinned tab, agent-browser and CDP
+
+`attach` (cdp-view) dials `Endpoint.Dial` (the instance's DevTools socket), reads the browser
+WebSocket path from `/json/version` over the same socket, opens one `cdp.Conn`, and pins
+one page target as **the tab**: every part (snapshot, actions, screencast, input, filler)
+works on it. A new tab opened by the page is reported (`tab_opened`) and becomes the tab
+only through `browser_open` tab switch or the person's choice in the panel. The worker
+subscribes to `Page.frameNavigated`, `Page.loadEventFired`, `Target.targetCreated/
+Destroyed`, `Page.javascriptDialogOpening` (alerts are accepted, `confirm` and
+`beforeunload` dismissed, and each reported), `Page.fileChooserOpened` (intercepted with
+`Page.setInterceptFileChooserDialog`), `Browser.downloadWillBegin/downloadProgress`.
+
+**The shipped provider is the AX-tree one** (`internal/browser/axtree`, §36.21): the
+snapshot comes from `Accessibility.getFullAXTree` and the actions are CDP calls on the
+same connection and the pinned tab, configured by attach (`ConfigureProvider`, dialogs
+left to cdp-view, `OnSwitch` moving the screencast, input, chooser and filler with the
+model's tab switch, `Repin` for the person's). agent-browser stays pinned and installable
+but unused: the actions track found its refs and snapshot gave nothing the AX tree does
+not, while it needed a TCP DevTools endpoint and a process per command (§36.21). Its relay
+(`browser.StartDevToolsRelay`, a token-protected loopback listener) exists only for tests;
+nothing listens on TCP on the attach path. Snapshots redact the values of password fields,
+of fields whose `autocomplete` is a `cc-*` token or whose name or label matches the card
+patterns of §36.8, and of every element the filler filled (`SecretNodes`), even after the
+page turns it into a text field.
+
+### 36.5 The egress proxy (`internal/browser/egress`)
+
+One `Server` per instance on `run/<key>/proxy.sock`. HTTP/1.1 `CONNECT host:port` and
+absolute-form `GET http://…` (HTTP only; no other scheme). For each request, in order:
+
+1. parse host and port; refuse an empty or malformed host, userinfo, a port not in
+   `ports` (`port`);
+2. refuse the hub's names (the host of `hub_url`, the policy's `hub_hosts`: the hub's
+   `base_url`, OIDC callback and issuer hosts, and `deny_hosts`) (`hub`);
+3. apply the domain lists of `Rules` with the matching of §36.8 rule 1 (`denied_domain`,
+   `not_allowed`);
+4. resolve the name itself (IP literals as is); refuse when **any** resolved address is not
+   public: loopback, unspecified, link-local, RFC 1918, CGNAT `100.64.0.0/10`, ULA
+   `fc00::/7`, multicast, `0.0.0.0/8`, `192.0.0.0/24`, `198.18.0.0/15`, documentation
+   ranges, IPv4-mapped forms of these (`private_address`), unless the exact
+   `address:port` is in `test_allow` and the worker runs with `MADO_BROWSER_TEST=1`;
+5. refuse an address of the hub's names (looked up when the rules are set and every
+   5 minutes, the previous answer kept too) (`hub`); every lookup is fully qualified, so
+   no resolver search domain applies;
+6. dial the first vetted address (never the name again: no second lookup, no DNS
+   rebinding), within `max_conns` active connections per instance and `conns_per_host`
+   (§36.19);
+7. splice bytes; close a tunnel idle for `idle_timeout`.
+
+Log: one JSON line per destination attempt to `logs/<key>.jsonl` (rotated at 10 MB, two
+files kept): `{"time","host","port","addr","outcome","bytes"}`; never a path or a query.
+`Recent(n)` answers `browser_query destinations`. A refusal also sends
+`browser_event{kind:"blocked", host, detail:{"reason"}}`, coalesced per host and reason
+(`detail` then carries `count`, and a summary `reason: "many"` with `count` and `hosts`;
+§36.19).
+
+### 36.6 Frames
+
+Capability `browser` in `hello`; the hub sends browser frames only to such a worker and
+matches results to the machine it asked (`browserAsk`). Types in `internal/proto/browser.go`.
+
+| t | direction | payload |
+|---|---|---|
+| `browser_status` | w → h | `users[{user, state, browser_session_id?, error?}]`, `image`, `agent_browser`; after hello and on every state change |
+| `browser_start` | h → w | `request_id`, `user`, `browser_session_id`, `session_id`, `control`, `policy{allow[], deny[], session_allow[], max_actions?, hub_hosts[]?}` |
+| `browser_stop` | h → w | `request_id`, `user`, `browser_session_id?`, `clear_profile?` |
+| `browser_action` | h → w | `request_id`, `user`, `browser_session_id`, `action` (tool name without `browser_`), `args` (the validated tool input), `approved?{approval_id, fingerprint}` |
+| `browser_query` | h → w | `request_id`, `user`, `browser_session_id?`, `kind` (`status`, `destinations`, `downloads`, `download`), `args?` (`{"id"}` for one download) |
+| `browser_result` | w → h | `request_id`, `ok`, `code`, `message?` (a fixed worker text), `data?` (JSON, ≤ 256 KiB), `image?` (≤ 2 MiB), `pending?{class, reason, label, role, host, title, amount?, fingerprint, crop?}`, `host?` |
+| `browser_event` | w → h | `browser_session_id`, `kind` (`navigated`, `tab_opened`, `tab_closed`, `dialog`, `file_chooser`, `download`, `crashed`, `busy`, `stopped`, `blocked`), `tab_id?`, `host?`, `secure?`, `title?`, `busy?`, `detail?` |
+| `browser_control` | h → w | `browser_session_id`, `user`, `control` |
+| `browser_cast` | h → w | `browser_session_id`, `user`, `on`, `max_width?`, `max_height?`, `quality?` |
+| `browser_input` | h → w | `browser_session_id`, `user`, `events[]` (≤ 64; `InputEvent` below) |
+
+Codes: `ok`, `not_configured`, `not_running`, `owner_has_control`, `paused`,
+`needs_approval`, `refused`, `secret_field`, `stale_ref`, `navigated`, `no_chooser`,
+`limit`, `timeout`, `not_implemented`, `bad_request`, `internal`; the hub alone uses
+`offline`. `InputEvent` is `{k: pointer|touch|wheel|key|text, type?, x?, y?, button?,
+buttons?, click_count?, modifiers?, dx?, dy?, key?, code?, text?, points?[{x,y,id}]}`
+with coordinates in CSS pixels of the viewport. The §32 test that no frame field looks
+like a credential covers these frames. Fill coordination keeps the §32 frames: the worker
+registers its `FillerImpl` with the broker while an instance is attached, the broker's
+`vault_status` then reports `filler: true`, and during a fill the worker sends
+`browser_event{kind:"busy", busy:"credential"}` and `busy:""` after.
+
+Binary messages (worker → hub): byte 0 the kind (1 = screencast frame, 2 = download
+chunk), bytes 1–2 the header's length (big endian), the JSON header (`MediaHeader`: `b`
+browser session, `seq`, `w`, `h`, `dw`, `dh`, `ot`, `ps`, `sx`, `sy`, `ts`; for chunks
+`r` request id, `seq`, `last`), then the payload unchanged (≤ 4 MiB; chunks of 1 MiB).
+
+### 36.7 Tools
+
+Provider `browser` (`internal/hub/browser_tools.go`), kinds `chat` and `claude_chat`,
+class normal (`browser_handoff` fast), `MaxToolRounds` from `[browser]
+max_tool_rounds` (default 60). Offered only when `session_opts.browser = 1` and
+`browserTargetFor(owner)` finds an online worker; flagged `knowledge` in the registry, so
+scope `none` and `unrecorded` leave it out (the owner's logged-in sites are their data;
+`restricted` keeps it). The `site_logins`/`site_login` provider stays `vault`;
+the vault-fill track adds `claude_chat` to it and requires the browser switch too.
+
+Five tools. A call names its concrete action in its input (`browserArgs`): the worker gets
+`browser_action` with that action (`open`, `back`, `tabs`, `snapshot`, `read`,
+`screenshot`, `click`, `type`, `fill`, `select`, `press`, `scroll`, `wait`, `download`,
+`upload`) and the input the action takes, so the gate, the classifier, the key guard, the
+limits and the action log judge the concrete action, never the tool. An argument that
+belongs to another action of the same tool is `bad_request` (`TestBrowserArgsStrict`).
+
+| tool | input | action: result (text) |
+|---|---|---|
+| `browser_open` | `url` | `open`: `{"page":{host,path,title}}`; `refused` names the rule |
+| | `back: true` | `back`: `{"page":…}` |
+| | `tab` (`list`, `switch`, `close`, `new`), `id` (switch, close), `url?` (new) | `tabs`: `{"tabs":[{id,host,title,active}]}` |
+| `browser_look` | `mode` `inputs` (default) or `tree`, `scope?` | `snapshot` (interactive or the full tree): a header line (host, path, title) and the tree wrapped as untrusted, through the read path |
+| | `mode: text` | `read`: the header line and the main text wrapped as untrusted, through the read path |
+| | `mode: screenshot`, `full?` | `screenshot`: stored as a chat file the person sees; given to the model as an image only when its model reads images; else "saved as <file>" |
+| `browser_act` | `do`, `ref` and per action: `click`; `type`, `fill` with `text` (≤ 4000); `select` with `values` (1 to 20); `press` with `key`, `ref?` (Enter needs it); `scroll` with `ref?`, `dx?`, `dy?`; `wait` with `text?`, `ref?`, `load?`, `ms?` (≤ 10 000) | `{"page":…,"changed"}` or the §31 pending text and card; `secret_field` for password and card fields; a wait is aborted by a takeover |
+| `browser_files` | — | `download`: `{"downloads":[{id,name,mime,size,state,host}]}` |
+| | `download` (an id from the list) | `download`: attaches it, `{"file":{id,name}}`; a program or an archive stays in quarantine |
+| | `upload` (a chat file id) | `upload`: a §31 request (risk `other`, once), then the file into the pending chooser |
+| `browser_handoff` | `reason` (≤ 500) | control becomes `human`, the handoff row opens, "the owner was asked … end your turn" |
+
+**The read path.** A look's text (a tree or the main text) is at most `brw.LookCeiling`
+(64 000: bytes of a tree, characters of the text; the worker renders to it, the hub cuts at
+it again and says `BrowserTreeCut` or `BrowserLookCut` when the page goes on). The
+inputs tree is still condensed to `SnapshotChars` (20 000) by the size cap (§36.27); only
+a tree the size cap cannot fit, and the full tree, go up to the ceiling. The hub defuses
+the markers in the whole text once, then hands it out like a long hub tool result
+(`browser_look.go`): a part of at most `KBResultCap` (16 KB) with the header, the part
+between the wrapper markers, and `[more: read handle=more:hb-… cursor=N]` when more
+follows. The rest is a `kb_tool_handles` row of kind `browser` (`kb.PutHandleOf`; the id
+starts `hb-`, meta holds the host and the closing note), only ever scrubbed page text as
+the worker returned it. `read more:hb-…` goes to `browserMore`: the handle must be the
+session's own (main's rule: user and session, one hour), the chat's browser switch must
+still be on, and each part is again wrapped as untrusted and remembered by the tripwire
+when it is given to the model, under the page's host. A continuation is not a browser
+action: it is neither counted against the limits nor logged. Without a knowledge base
+(no handle store) a long look returns its first part and `BrowserLookCut`. A session
+export leaves out `read` calls of a browser handle like the browser's own calls (§36.28),
+by the `hb-` in the handle, so also after the handle expired.
+
+The first tool call of a session with no live browser session starts one
+(`browser_start`); every action counts against the limits (§36.11) and is logged. The
+definitions are in the file sorted by name and byte-stable. `WrapUntrusted` puts page text
+between `<untrusted_page_content>` and `</untrusted_page_content>` and defuses markers
+inside it. The system prompt of a session offered `browser_open` ends with
+`chat.BrowserLine`; a Claude Code chat switched on after its start has the note in the
+tool descriptions only (its system prompt is fixed at spawn).
+
+### 36.8 Safety policy
+
+1. **Navigation.** http(s) only. Patterns: `example.com` matches the host and its
+   subdomains, `*.example.com` only subdomains; IDNA to ASCII, lower case
+   (`browser.NormalizePattern`). Order: the hub's own names, `[browser] deny`, the user's
+   deny list, the user's allow list (when non-empty, only those), the session's
+   allowlist (when non-empty, only those). The hub's `Policy` checks before
+   `browser_open` of a page and of a new tab; the same lists go to the worker in
+   `browser_start` and the proxy enforces them on every connection (redirects and
+   subresources included); private addresses are the proxy's alone.
+2. **Consequential actions.** Before a click, press, select, fill-and-submit or upload,
+   the worker resolves the target and calls `Classifier.Classify(Action, *Target,
+   PageContext) Verdict`. Inputs (`internal/browser/types.go`): the element's role, name,
+   tag, input type, `autocomplete`, value (never of secret fields), nearby text, the form's
+   action and fields, the frame's origin, the page URL, host, title, language, and whether
+   the broker filled a credential into this document. Classes: `payment` (pay, purchase,
+   order, buy, checkout confirmation, book or reserve with a price nearby; 支払, 購入,
+   注文を確定, 予約を確定, 決済, お会計; any form with `cc-*` fields; a price pattern
+   `[¥$€£]\s?\d` or `\d+円` near the button), `irreversible` (delete, remove, cancel a
+   booking, send, post, publish, submit an application; 削除, 退会, 送信, 投稿, 申し込む,
+   キャンセル), `credential` (a password field: only the broker), `other` (account
+   settings, permissions, `browser_files` upload, a download whose name ends in an executable
+   extension), `refused` (typing into card number or security code fields), or none. On
+   doubt between none and payment it answers payment. Reason codes are fixed strings
+   (`payment_words`, `price_near`, `card_form`, `irreversible_words`, `password_field`,
+   `card_field`, `account_settings`, `upload`, `executable_download`, …).
+   A classified action is **not performed**: the worker answers `needs_approval` with
+   `pending` (class, reason, label ≤ 200 characters, role, host, title, amount, the
+   fingerprint, a JPEG crop of the element with 48 px around it, ≤ 200 KiB). The hub stores
+   the crop as a chat file and returns a §31 request: title `<Label> on <host>` (payments:
+   `Pay <amount> on <host>` when an amount was found), fields Action (`click "<label>"`),
+   Site (host), Page (title), Why (the reason in words), Amount (payments), Browser on
+   (machine); `Detail.Image` = the crop's file id; risk = the class (`refused` never gets
+   a card); `payment` and `credential` once only; `irreversible` and `other` may offer
+   session and timed grants with `GrantKey` `browser:<host>:<action>:<class>:<reason>` (the
+   concrete action, so a grant for a click never covers a press of the same tool); TTL 10 min; timeout
+   90 s; `ReplaceKey` `browser:<browser session id>` (one pending action per browser);
+   continuation `{browser_session_id, action, args, fingerprint, host}`. The control state
+   is `paused` while it waits. On approval the handler sends `browser_action` with
+   `approved`; the worker re-resolves the element and runs it only if host, fingerprint
+   (frame, backend node, role, name, document URL without the fragment) and the
+   document (loader id) are unchanged, else `navigated`. A grant never covers `payment`
+   or `credential` (§31.4).
+3. **Secret fields.** Snapshots and `browser_look` text never contain the values of password
+   fields or card fields; `browser_act` fill or type into a password field are
+   `secret_field` (sign-ins go through `site_login`), into card number or security code
+   fields `refused` with a text telling the model to ask the person to take over.
+4. **While a credential is filled**: busy, effective control `paused`, screenshots and
+   snapshots for the model refused; frames to the person continue.
+5. **Downloads** land in `downloads/<key>` (quarantine), capped at `download_max_mb`
+   (larger ones cancelled, `refused`), never opened or run; attached to the chat only by
+   `browser_files` download or the settings page.
+6. **Audit**: every tool call is a `browser_actions` row (time, session, the concrete action, target
+   summary: role and accessible name, or the host for open; host; control; actor; outcome;
+   class; reason; approval id). Typed text and field values are never logged. The person's
+   takeover is one row at its start and one at its end (`actor: human`).
+7. **Limits**: `max_actions_per_turn` (40), `max_actions_per_session` (400), the
+   provider's tool rounds (60); over a limit the tool answers `limit`.
+
+### 36.9 Control-state machine
+
+```
+             take control (owner)                 hand back (owner, note?)
+   agent ──────────────────────────▶ human ─────────────────────────────▶ agent
+     │  ▲   browser_handoff (model) ───┘ ▲                               (note or open handoff: a turn)
+     │  │                               │ take control (owner): the pending browser
+     │  │ decided (approve: runs once;  │ approvals are rejected "the owner took control"
+     ▼  │ reject, expire)               │
+   paused ──────────────────────────────┘
+   (a browser approval pending)
+   busy = "credential" (a fill) makes the effective state paused whatever is stored
+```
+
+* `agent`: the model's tools run; the person's input is dropped (the panel shows "take
+  control" first).
+* `human`: every browser tool of the model but `browser_handoff` answers
+  `owner_has_control` at once (nothing queues); the person's input is applied. A running
+  model action completes (a click cannot be half undone); a running `browser_act` wait is
+  aborted.
+* `paused`: nobody acts; the person may still take control.
+* Hand back: `POST …/browser/control {"control":"agent","note"}` closes the open
+  handoff and, when there was one or a note is given, delivers mado's note ("The owner
+  handed the browser back: <note>") with a turn, like an approval's outcome (a user
+  message with `echo_note: "browser"` for a Claude Code chat).
+
+The hub stores the state in `browser_sessions.control`, sends `browser_control` on every
+change and publishes `{"t":"state"}` to the live viewers.
+
+### 36.10 Live view and input
+
+Worker: `Screencast.Start` (`Page.startScreencast`, JPEG, `max_width`×`max_height`,
+`quality`), each frame handed to `media.Sender.Offer` with a callback that acks the frame
+to Chromium (`Page.screencastFrameAck`) once written or dropped, so Chromium paces itself to
+the link. The sender keeps one frame slot per browser session (a newer frame replaces a
+waiting one) and writes without the control frames' lock (coder/websocket serialises
+writes, so a control frame waits for at most one media message). The screencast runs only
+while somebody watches: the hub sends `browser_cast on` when the first viewer connects and
+`off` after the last leaves (`Fanout.OnViewers`). Adaptive quality: the cdp-view track
+lowers quality and size when frames are dropped, raises them when the link keeps up.
+
+Hub: a binary message is decoded, its browser session's machine checked against the
+sending worker (`browserMachine`), then published to `media.Fanout` (a queue of 8 per
+viewer; full queues drop their oldest). The read loop of the worker connection never
+waits for a viewer.
+
+SPA: `GET /api/browser/sessions/{bsid}/live` (WebSocket; cookie; same-origin `Origin`
+required, 401/403/404 otherwise). The complete message table as built is in §36.25. Server → client: the binary messages unchanged, and
+text `{"t":"state","session":BS}` (first, then on every change), `{"t":"event",…}`,
+`{"t":"log","entry":A}`, `{"t":"handoff","handoff":H}`. Client → server: text
+`{"t":"input","events":[InputEvent]}` (applied only in `human`) and
+`{"t":"view","max_width","max_height"}`. The canvas draws frames with
+`createImageBitmap(Blob)`, so `img-src` needs no `blob:`; text typed on a phone goes as
+`{k:"text"}` (`Input.insertText`), which also carries committed IME text.
+
+**CSP.** The hub's policy has `connect-src 'self'`. CSP Level 3 makes `'self'` match
+`ws:` and `wss:` URLs of the page's own host and port (the "self" rule upgrades http→ws and
+https→wss), so a same-origin WebSocket needs no change; Firefox and Chromium implement it,
+Safari since 15.4. Not yet checked in a real browser against this hub: the ui track checks
+it with headless Firefox (§36.17); if a browser refuses, add the hub's own `wss://host`
+to `connect-src`.
+
+Measured in the foundation test (`TestBrowserMediaPath`): 150 frames of 100 KiB from the
+real `media.Sender` over a worker connection reach a reading viewer intact and in order,
+a viewer that never reads gets the newest frames only, and a `browser_status` sent right
+after the flood is handled within the test's 2 s bound.
+
+### 36.11 Hub configuration
+
+```toml
+[browser]                       # hub.toml
+# enabled = true                # offered when a browser worker is online for the owner
+# machine = "browser-vm"        # the worker or ["a", "b"]; required with enabled = true (§36.30)
+# deny = ["example-bank.com"]   # refused for every user
+# max_actions_per_turn = 40
+# max_actions_per_session = 400
+# max_tool_rounds = 60
+# quality = 60                  # live view JPEG quality
+# max_width = 1280
+```
+
+### 36.12 Credential fill
+
+`browser.FillerImpl` implements `vault.Filler`: `TopURL` is the pinned tab's top frame
+URL; `Fill` runs in an isolated world (`Page.createIsolatedWorld`), finds the username,
+password and one-time-code fields in the top frame or a same-origin frame (by
+`autocomplete`, type, name and label), focuses each and types with `Input.insertText` plus
+the `input`/`change` events sites expect, never through the model, and returns
+`ErrFrameOrigin` for a form in a cross-origin frame whose origin the item does not match
+(a new reason code `frame_origin` in §32.8). Multi-step logins: an approved release keeps
+the credential for the next pages of the same login (username first, password on the
+following page, then a code) for at most 2 minutes and 3 steps, re-checking the top
+frame's origin against the approved one before each step, then zeroes it. `OnBusy` drives
+the busy flag of §36.9.
+
+### 36.13 Session option, routes and UI
+
+`session_opts.browser` (0/1) and `browser_allow` (JSON patterns); `POST /api/sessions`
+and `PATCH /api/sessions/{id}` take `"browser":{"on":bool,"allow":[patterns]}` (audit
+`session_browser`; a live Claude Code chat gets its new tool list), and the session view
+of a chat has `browser` and `browser_ready`.
+
+```
+GET  /api/sessions/{id}/browser             {"browser","ready","session":BS|null,"handoff":H|null}
+POST /api/sessions/{id}/browser/start       → BS
+POST /api/sessions/{id}/browser/stop        → 204
+POST /api/sessions/{id}/browser/control     {"control":"human"|"agent","note"?} → BS
+GET  /api/sessions/{id}/browser/actions     ?before=&limit= → {"actions":[A]}
+GET  /api/browser/sessions/{bsid}/live      WebSocket (§36.10)
+GET  /api/browser                           {"enabled","ready","machine","state","image","settings","allow","deny","session"}
+PUT  /api/browser/settings                  {"new_chats_on","quality"} → the same
+POST /api/browser/domains                   {"list":"allow"|"deny","pattern"} → {"pattern"}
+DELETE /api/browser/domains/{list}/{pattern} → 204
+POST /api/browser/stop                      → 204
+POST /api/browser/clear-profile             {"confirm":"clear"} → 204
+GET  /api/browser/destinations              {"destinations":[{time,host,port,addr,outcome,bytes}]}
+GET  /api/browser/downloads                 ?session_id= → {"downloads":[D]}
+POST /api/browser/downloads/{id}/attach     {"session_id"} → {"file":{id,name,mime,size}}
+GET  /browser                               the settings page (SPA shell)
+```
+
+`BS`, `A`, `D` and `H` are the JSON of `browser.Session`, `ActionLog`, `DownloadRow`
+and `Handoff`. All routes are `requireAPI`, scoped to the caller (another user's ids are
+404). UI: the panel (`ui/browser/panel.js`; desktop above the transcript, phone a sheet
+that can go full screen) with the live canvas, host and lock, tabs, the control state
+and one big button (操作を引き継ぐ / AI に返す, with a note box on hand back), a text box
+and on-screen Enter, Tab, Backspace and arrows on phones, the pending approval card with
+its image (`components/toolapproval.js` renders `detail.image` as `<img src="/files/{id}">`),
+and the action log; the new-chat form and the panel get the browser switch; the settings
+page `/browser` (`views/browser_settings.js`).
+
+### 36.14 Schema (`internal/browser/store.go`, created by `browser.Migrate`)
+
+```
+browser_sessions(id PK, owner_sub, session_id, machine_id, state, control, busy, host, title,
+  actions, last_error, started_at, ended_at)              -- at most one live (ended_at=0) per owner
+browser_actions(id PK, browser_session_id, session_id, owner_sub, at, tool, target, host,
+  control, actor, outcome, class, reason, approval_id)
+browser_domains(owner_sub, list, pattern, created_at, PK(owner_sub, list, pattern))
+browser_settings(owner_sub PK, json, updated_at)
+browser_downloads(id PK, owner_sub, browser_session_id, session_id, name, mime, size, sha256,
+  host, state, file_id, created_at, attached_at)
+browser_handoffs(id PK, owner_sub, browser_session_id, session_id, reason, state, note,
+  created_at, closed_at)
+session_opts + browser, browser_allow                     -- the hub's table (§35.6)
+```
+
+Times are Unix ms. Every `Store` method takes the owner; deleting a chat deletes its
+browser rows. In package `hub` the import is named `brw` (the hub tests have a
+`browser()` helper).
+
+### 36.15 Test environment
+
+* **Test sites**: `internal/browser/testsite` (`testsite.Start()` serves two loopback
+  origins and records sign-ins, orders, uploads, posts and account deletion;
+  `go run ./cmd/mado-testsite` serves `127.0.0.1:8781` and `:8782`). Pages:
+  `/login` (username, then password on `/login/password`), `/login?totp=1` (plus a TOTP
+  step, seed `testsite.TOTPSeed`), `/account`, `/account/settings` (delete account),
+  `/shop`, `/shop/cart`, `/shop/checkout` (Place order next to `¥3,980`; `?lang=ja`:
+  注文を確定する), `/pay` (a `cc-*` card form), `/inject` (a prompt injection),
+  `/downloads` (a PDF and an `.exe`), `/upload`, `/frame/same`, `/frame/cross`,
+  `/newtab`, `/slow?ms=`, `/ja/form` (予約を確定する with a price), `/post` (Send). The
+  credentials are fixed fake values in the package.
+* **Through the proxy**: the proxy refuses `127.0.0.1`, so a test worker lists the site's
+  exact address in `[browser.proxy] test_allow` and runs with `MADO_BROWSER_TEST=1`;
+  without the variable the entry is ignored with a warning.
+* **Fakes** (`internal/browser/browsertest`): `Runtime` (states in a map, records rules,
+  starts and clears), `CDP` (records calls, handlers per method, `Emit` events, one page
+  target `T1`), `Page` with fake `Snapshotter` and `Actor` over scripted elements, and
+  `DockerReady(image)` / `RequireDocker(t, image)` so integration tests skip cleanly.
+* **Models**: the fake Messages API of the hub tests and the fake CLI of §35 script the
+  tool calls.
+
+### 36.16 Seams
+
+One file per seam; the track that owns it replaces the stub (signatures change only by
+agreement, since other tracks call them):
+
+| seam | file | owner |
+|---|---|---|
+| `Runtime` (`Start(ctx, key, rules) Endpoint`, `Stop`, `Status`, `SetRules`, `Destinations`, `Touch`, `Close`) | `internal/browser/runtime.go` | runtime |
+| `egress.Rules.Check` (pure), `egress.Server` | `internal/browser/egress/egress.go` | runtime |
+| `cdp.Conn` (`Call`, `Subscribe`, `Targets`, `Attach`, `Done`, `Err`, `Close`), `cdp.Dial` | `internal/browser/cdp/cdp.go` | cdp-view |
+| `Screencast` | `internal/browser/screencast.go` | cdp-view |
+| `InputSink` | `internal/browser/input.go` | cdp-view |
+| `Downloads` (and the file chooser) | `internal/browser/downloads.go` | cdp-view |
+| `media.Sender`, `media.Fanout` | `internal/browser/media/` | cdp-view |
+| `Snapshotter` | `internal/browser/snapshot.go` | actions |
+| `Actor` | `internal/browser/actor.go` | actions |
+| `Classifier` (pure) | `internal/browser/classifier.go` | safety-tools |
+| `Policy` (pure) | `internal/browser/policy.go` | safety-tools |
+| `WrapUntrusted` | `internal/browser/untrusted.go` | safety-tools |
+| `FillerImpl` (`vault.Filler`) | `internal/browser/filler.go` | vault-fill |
+
+The stubs answer `ErrNotImplemented`, except that the stub classifier classifies every
+mutating action as `other` and the stub policy refuses everything, so nothing slips
+through before the real ones exist.
+
+### 36.17 File ownership
+
+| track | owns (edits only these; may add new files under its own directories) |
+|---|---|
+| runtime | `internal/browser/runtime.go` and new `internal/browser/runtime_*.go`, `internal/browser/egress/**`, `internal/worker/browser_runtime.go`, `internal/worker/browser_config.go`, `internal/hub/browser_settings_api.go`, new `deploy/browser/**` (Dockerfile, entrypoint, policies), new `cmd/mado/browser.go` and one `case "browser":` line in `cmd/mado/main.go` |
+| cdp-view | `internal/browser/cdp/**`, `internal/browser/screencast.go`, `input.go`, `downloads.go`, `internal/browser/media/**`, `internal/worker/browser_attach.go`, `internal/worker/browser_media.go`, `internal/hub/browser_live.go`, `internal/hub/browser_downloads.go` |
+| actions | `internal/browser/snapshot.go`, `actor.go`, new `internal/browser/agentbrowser/**` and `internal/browser/axtree/**`, `internal/worker/browser_actions.go` |
+| safety-tools | `internal/browser/classifier.go`, `policy.go`, `untrusted.go`, `internal/worker/browser_gate.go`, `internal/hub/browser_tools.go`, `internal/hub/browser_events.go`, `internal/hub/browser_api.go` |
+| ui | `internal/hub/ui/browser/**`, `internal/hub/ui/views/browser_settings.js`, the browser switch in `internal/hub/ui/views/newchat.js`, the image in `internal/hub/ui/components/toolapproval.js` |
+| vault-fill | `internal/browser/filler.go`, new `internal/browser/fill/**`, `internal/worker/browser_fill.go`, the `vault` provider entry and `vaultTools` gating in `internal/hub/vault.go`, the new reason code in `internal/proto/vault.go` |
+| integration (later) | new end-to-end tests; DESIGN §36 notes |
+
+Shared (the foundation; change only additively and say so in the track's notes):
+`internal/proto/browser.go`, `internal/browser/types.go`, `internal/browser/store.go`,
+`internal/browser/testsite/**`, `internal/browser/browsertest/**`,
+`internal/worker/browser.go`, `internal/hub/browser.go`, `internal/hub/m33_test.go`.
+Every track writes its own tests in new files named after the track
+(`*_runtime_test.go`, `m33_safety_test.go`, …) and its notes as a new subsection of §36
+(§36.19 onwards, one per track) so merges do not collide. No track edits another's files,
+`hubtools.go`, `sessionopts.go`, `api.go`, `hub.go`, `daemon.go` or `config.go`; a missing
+hook is reported to the lead instead.
+
+### 36.18 Foundation notes (2026-12-01)
+
+Built: the frames and the binary message format (`internal/proto/browser.go`), the shared
+types and the seams with stubs, the hub tables with CRUD (`internal/browser/store.go`),
+the test sites and the fakes, the worker's `[browser]` section, manager, capability
+(advertised only when `browserReady`, a stub that says no) and frame routing to one stub
+file per track, `media.Sender` and `media.Fanout`, the hub's `[browser]`, browser users
+from `browser_status`, `browserAsk`, media routing by machine, the live WebSocket
+transport, the session option in `session_opts` and the session API, the `browser`
+provider with its definitions (handlers answer "not implemented"), stub routes (501), the
+prompt line, `approval.Detail.Image`, and the SPA's empty panel, settings view, API module
+and live-socket module. Tests: the store, the frames, the media round trip, the sender and
+the fan-out (`-race`), the frame routing on the worker, the provider's gating, byte
+stability and prompt line, the session option, the live socket's auth and the media path
+end to end (`TestBrowserMediaPath`).
+
+Decided here where the brief left it open: `--network none` with Unix-socket bridges
+instead of an internal Docker network (§36.1); the proxy inside the worker process; bind
+mounts for profiles; one live browser session per owner; the hand-written CDP client; one
+SPA WebSocket per browser session; refusing every browser tool but handoff in `human` and
+`paused`; host and path only for the model; grants allowed for `irreversible` and `other`
+with key `browser:<host>:<class>`; a 10-minute TTL for action approvals; the crop as a
+chat file referenced by `Detail.Image`; images in results inline (≤ 2 MiB) and downloads
+as binary chunks; idle stop 15 min; the limits' defaults; the provider flagged `knowledge`
+(left out with scope none and unrecorded); IP literals allowed by the hub
+policy (the proxy refuses private ones); the hand-back turn only with an open handoff or a
+note.
+
+Open: the CSP check in a real browser (§36.10); agent-browser's need for a TCP endpoint
+(§36.4); the `bw` checks of §32.11 against a real server (vault-fill).
+
+### 36.19 Runtime notes (2026-12-01)
+
+Built: the image (`deploy/browser`, its build context embedded as package
+`browserimage`), the Docker runtime (`internal/browser/runtime_*.go`), the egress proxy
+(`internal/browser/egress`), the worker's `[browser]` validation, readiness and instance
+lifecycle (`browser_config.go`, `browser_runtime.go`), the hub's settings routes
+(`browser_settings_api.go`) and `mado browser build-image|check|status|stop`.
+
+**Image.** `debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0`,
+Debian's `chromium` 156.0.8078.114-1~deb13u1 (from trixie-security; the installed version
+is in `/etc/mado-browser/chromium-version` and printed by `build-image`). 333 MB
+compressed, 1.07 GB unpacked; the Mesa DRI driver, LLVM and Z3 that Xvfb's dependencies
+pull in are purged, as Chromium draws with its bundled SwiftShader. Debian's package over
+Google's Chrome `.deb`: it follows Chrome stable within days through Debian security,
+exists for arm64 too, needs no third-party apt key, and its user agent is the same
+`Chrome/<major>` string; it lacks Widevine (no DRM video) and the Google API keys (no
+sync, irrelevant here). Fonts: Noto CJK and Noto Color Emoji, Liberation (metric
+compatible with Arial and Times) and DejaVu; `fonts-ipafont` is left out as Noto CJK
+covers Japanese. Labels `org.mado.browser.api=1` (the entrypoint contract,
+`browserimage.API`) and `org.mado.browser.socat=1` are what `browserReady` checks.
+
+**Headful.** Default headful on Xvfb (`:99`, 1280×800×24). `--headless=new` (config
+`headless = true`) starts faster (0.2 s against 0.3 s) but sends `HeadlessChrome/156` in
+its user agent, which sites treat differently. Screenshots work on the virtual display.
+
+**Flags**, checked against Chromium 156 (the binary's switch table and the "command line
+flags" list on `chrome://policy`, which names every flag it parsed): kept as in §36.3.
+Dropped: `--remote-debugging-address` (not a switch of the headful build; DevTools binds
+127.0.0.1 anyway and the container has only `lo`), `--force-webrtc-ip-handling-policy`
+(not a switch; the switch is `--webrtc-ip-handling-policy`),
+`--disable-features=DnsOverHttps,MediaRouter` (unknown feature names are ignored
+silently, so they cannot be verified; the policies `DnsOverHttpsMode` and
+`EnableMediaRouter` do it). Chromium adds `--ozone-platform=x11` itself.
+
+**Policies**, verified active on `chrome://policy` (status OK) by the integration test and
+by `mado browser check`: `ProxySettings` (`fixed_servers`, `http://127.0.0.1:3128`,
+bypass `<-loopback>`), `QuicAllowed` false, `WebRtcIPHandling` `disable_non_proxied_udp`,
+`DnsOverHttpsMode` off, `EnableMediaRouter` false, `PasswordManagerEnabled` false,
+`DownloadDirectory` `/downloads`, `PromptForDownloadLocation` false, `BrowserSignin` 0,
+`SyncDisabled` true, `ExtensionInstallBlocklist` `["*"]`, `MetricsReportingEnabled`
+false, `BackgroundModeEnabled` false, `DefaultBrowserSettingEnabled` false.
+`AutofillAddressEnabled` and `AutofillCreditCardEnabled` are reported "Deprecated" by
+Chromium 156 but still applied. Despite `--disable-background-networking` the component
+updater talks to `update.googleapis.com`, `*.gvt1.com` and `clients2.google.com` (public,
+through the proxy, in the log); it is left on because it carries the CRLSet.
+
+**Sandbox.** Tested on this host (Ubuntu, kernel 7.0, rootful Docker 29.4.1,
+`kernel.apparmor_restrict_unprivileged_userns=1`): with Docker's default seccomp profile
+`unshare -U` fails (EPERM) and Chromium exits with "No usable sandbox"; with the default
+profile and AppArmor unconfined, the same; with seccomp unconfined and `docker-default`
+AppArmor, user and PID namespaces work; with both unconfined, Ubuntu's AppArmor
+restriction refuses the `uid_map` write. Chosen: Docker's default seccomp profile plus one
+rule allowing `chroot`, `clone` and `unshare` without `CAP_SYS_ADMIN`, limited by flags since the
+hardening below (`deploy/browser/seccomp.json`, written to `<state_dir>/seccomp.json` and passed as
+`--security-opt seccomp=`), AppArmor `docker-default` kept, all capabilities dropped,
+`no-new-privileges`. `chrome://sandbox` then reports the namespace sandbox with PID and
+network namespaces and seccomp-BPF: "You are adequately sandboxed". The cost is the
+kernel's user-namespace surface inside the container; the gain is Chromium's renderer
+sandbox in front of the container boundary. The production VM must provide unprivileged
+user namespaces (`user.max_user_namespaces` > 0, `kernel.unprivileged_userns_clone=1` on
+Debian kernels that have it) and, under Ubuntu's AppArmor restriction, keep the
+`docker-default` profile on the container. Where that is impossible, `[browser] sandbox =
+"off"` passes `--no-sandbox` with Docker's default seccomp profile; never silently:
+it also needs `sandbox_off_risk_accepted = true`.
+
+**Container** (`dockerRunArgs`): `docker run --detach --name <prefix><key> --network none
+--user <uid>:<gid> --cap-drop ALL --security-opt no-new-privileges --pids-limit 4096
+--memory 2g --memory-swap 2g --cpus 2 --shm-size 1g --tmpfs
+/tmp:rw,nosuid,nodev,size=512m,mode=1777 --ipc private --hostname browser --stop-timeout
+10 --log-driver local --log-opt max-size=1m --log-opt max-file=2 --read-only
+--security-opt seccomp=<state_dir>/seccomp.json --label
+org.mado.browser.instance=<key> --label org.mado.browser.state=<StateLabel(state_dir)>
+--mount type=bind,src=…,dst=/profile|/downloads|/uploads(readonly)|/run/mado <image>`.
+Only `/profile`, `/downloads`, `/run/mado`, `/tmp` and `/dev/shm` are writable (tested).
+Every directory is 0700, the sockets 0600; a container running as uid 65534 over the
+same bind mount gets "Permission denied" on both sockets (tested). Inside, only `lo`
+exists: UDP and TCP to public, bridge and host addresses fail with "Network is
+unreachable" (tested with socat), so WebRTC and QUIC cannot bypass the proxy. New worker
+keys: `pids_limit`, `tmp_size`, `sandbox` (`userns`|`off`), `headless`.
+
+**Lifecycle.** `Start` per key is serialised (`op` mutex); a running instance gets the new
+rules only. Stop is graceful (`Browser.close` over DevTools, then `docker stop -t 5`,
+then `docker rm -f`); a cookie set before a stop is there after the next start (tested),
+a hard kill may lose the last writes Chromium had not flushed. A container that exits on
+its own is a crash: `RtCrashed`, a restart after 1 s doubling to 30 s, `RtRestarted` with
+the new endpoint; more than 5 crashes in 10 minutes leave state `error` (`RtFailed`). The
+idle check runs every `min(idle/4, 30 s)`; `Touch` is the only activity it knows, so the
+action, input and cast handlers must call `m.touch(in)`. At start the runtime removes
+every container labelled with its own state directory (orphans of a previous run) and
+leaves other workers' containers alone. `mado browser stop` writes
+`control/<key>/stop-requested` first, so a running worker takes the exit for a stop
+(`RtStopped`) instead of a crash. Events reach the worker through
+`SetEventHandler(func(RuntimeEvent))` on the runtime (a type assertion; the `Runtime`
+interface is unchanged); the worker turns them into `browser_status` and
+`browser_event` (`stopped` with `{"reason":"idle"|"stopped"|"replaced"}`, `crashed`,
+`blocked`).
+
+**DevTools for the other tracks.** `Endpoint.Dial` opens the instance's DevTools socket (checked by descriptor);
+every HTTP request over it must say `Host: localhost` (Chromium's DNS-rebinding guard
+accepts only an IP or `localhost`); `Endpoint.WSPath` is `/devtools/browser/<id>` from
+`/json/version`. In tests: `browsertest.StartBrowser(t, rules)` returns a running
+instance (skipped without Docker or the image; `MADO_BROWSER_IMAGE` names the image),
+then `cdp.Dial(ctx, ep.Dial, ep.WSPath)`; `browser.DialRawDevTools` and
+`browser.ReadDevToolsVersion` are the runtime's own minimal client. For TCP consumers
+`browser.StartDevToolsRelay(ctx, ep.Dial)` listens on `127.0.0.1:<random>`, accepts only
+`GET` WebSocket upgrades to `/<32 hex digits>/devtools/{browser,page}/<id>` (constant-time
+token check, at most 64 connections), strips `Origin` and forwards over the socket;
+`URL(path)` is the `ws://` URL to hand out. It lives until its `ctx` ends or `Close`; the
+runtime does not start one, the consumer that needs it starts it at attach and closes it
+at detach. A request without the token gets 404, one that is not an upgrade 403 (tested).
+A page cannot reach the container's own `127.0.0.1:9222`: loopback goes through the
+proxy (`<-loopback>`), which refuses it (tested).
+
+**Proxy.** Rules in order (`Rules.CheckName`, then `Rules.Check`): a host normalised as
+a browser does (lower case, trailing dot, IDNA, the WHATWG IPv4 forms `2130706433`,
+`0x7f.1`, `0177.0.0.1`, `127.1`, fullwidth digits; IPv6 in brackets; zone ids and userinfo
+refused, `bad_host`); the port in `ports` (`port`); the hub's names and `deny_hosts`
+(`hub`); the user's deny list (`denied_domain`); the allow list and the session's
+allowlist when non-empty (`not_allowed`); then one lookup with the worker's resolver
+(`dns` when it fails) and `private_address` when **any** answer (or the literal) is not
+public. Not public: 0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192.0.0/24,
+192.0.2/24, 192.31.196/24, 192.52.193/24, 192.88.99/24, 192.168/16, 192.175.48/24,
+198.18/15, 198.51.100/24, 203.0.113/24, 224/4, 240/4; IPv6 outside 2000::/3 (so ::/8,
+ULA, link-local, site-local, multicast, discard), 2001::/23, 2001:db8::/32,
+2620:4f:8000::/48, 3fff::/20; IPv4-mapped, NAT64 (64:ff9b::/96) and 6to4 (2002::/16)
+judged by the IPv4 address inside. `test_allow` lets an exact `address:port` through only
+while `MADO_BROWSER_TEST=1` (checked on every request, outcome `test_allow`). The server
+dials the vetted addresses in order and never the name; at most `max_conns` upstream
+connections, `conns_per_host` per host and 4 × `max_conns` client connections; request
+heads ≤ 64 KiB read within 30 s; tunnels idle for `idle_timeout` closed; CONNECT and
+absolute-form `http://` with GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS (others
+`method`); hop-by-hop headers and `Proxy-Authorization` stripped both ways; one upstream
+connection per plain request. Refusals answer 403 (`X-Mado-Refused: <reason>`, a one-line
+text body Chromium shows for plain http; CONNECT shows `ERR_TUNNEL_CONNECTION_FAILED`),
+502 for `dns` and `dial_failed`, 503 for `limit`. Log line:
+`{"time","host","port","addr","outcome","bytes"}` with outcome `ok`, `test_allow` or a
+reason; a tunnel appears in memory (`Recent`) when it opens and in the file when it
+closes, with its bytes; 1000 entries in memory, the file rotated at 10 MB into `.1`.
+`Destinations` of a stopped instance reads its file. Refusals but `dns` and
+`dial_failed` raise `RtBlocked`.
+
+**Worker and hub.** `browser_start` replaces an older attachment (the old browser session
+gets `stopped`/`replaced`), passes the policy and the hub's host name to the runtime and
+answers `ok` even while `attach` is the cdp-view stub; a `browser_stop` naming a session
+that is no longer attached is ignored unless it clears the profile. The hub pushes
+changed domain lists to a live instance by sending `browser_start` again for the attached
+session (`settingsPolicy`: `[browser] deny`, the owner's lists, the chat's allowlist);
+`GET /api/browser` adds `profile_mb` and `error`; `/destinations` without a worker
+answers 200 with `"offline": true`; stop and clear-profile end the live browser session.
+
+**Measured** (this host, 16 cores, the image in the page cache): start to DevTools
+answering 0.28–0.33 s with an empty profile and 0.29 s with an existing one; memory
+226–252 MiB idle with one tab, 308–331 MiB with five more tabs (example.com and the
+test site). The integration test (`TestRuntimeDockerIntegration`, about 15 s) covers the
+above with real containers.
+
+**Open.** Rootless Docker (`--user 0:0`) is untested here. `Touch` from the action,
+input and cast paths belongs to their tracks. agent-browser's real need for the relay is
+the actions track's to confirm.
+
+**Hardening (2026-12-01).** After an adversarial review; each item has a test that
+showed the problem first, with real containers where the container is involved
+(`container_traps_integration_test.go`, `docker exec` standing in for a compromised
+browser process).
+
+* *Container-writable trees.* `Keeper` reaches `downloads/<key>` only through an
+  `os.Root` (no path leaves it, absolute links refused), restores a session directory the
+  container replaced (removing the link, never its target), opens a finished file
+  `O_NONBLOCK` (a planted FIFO cannot block) and accepts it only if the descriptor is a
+  regular file with one link within `download_max_mb`; it copies it into
+  `quarantine/<key>/<bsid>/<guid>` (the container never sees it) while hashing and
+  sniffing the copied bytes, removes the browser's copy and keeps the sidecar there.
+  `Open` re-checks size and SHA-256 on the descriptor it returns. Per browser session at
+  most 100 downloads and `downloads_total_mb` kept. Before, a planted symlink to a host
+  file was served to the hub (measured: the test read the host secret through it), a
+  planted sidecar was trusted, a FIFO hung the worker. The profile is only measured
+  (`TreeUsage`: no link followed, disk blocks, ≤ 200 000 entries, ≤ 5 s); uploads are
+  read-only in the container.
+* *Run directory.* The stop marker moved to `control/<key>`. The DevTools socket has a
+  new 128-bit name per start (`MADO_CDP_SOCK`, entrypoint API 2) and is dialed by
+  descriptor (`O_PATH|O_NOFOLLOW`, checked to be a socket of the expected uid, connected
+  through `/proc/self/fd`); `proxy.sock` is bound in `control/<key>` and renamed into the
+  run directory, replacing whatever the container planted.
+* *Identity.* Random per-user keys (§36.3); the dedicated role and its residual risk
+  (§36.2). Running the container as another uid was tried here (uid 10001 with the
+  worker's group added, a setgid run directory): it works for the sockets (mode 0660),
+  but Chromium makes its profile directories 0700 and files 0600, so the worker could
+  neither measure nor clear the profile nor read a download without a helper container,
+  and the worker still has to reach the DevTools socket, so any process of its uid can
+  too. It is therefore not the default; the dedicated role is the boundary.
+* *Hub names.* The policy carries `hub_hosts` (§36.5), refused by name and by address.
+* *Disk.* `profile_max_mb` (4096) and `downloads_total_mb` (500): the runtime measures
+  running instances every minute, stops one over a cap (event `quota`, reason in the
+  status, `stopped {reason: "quota"}` to the hub) and refuses to start it until the
+  profile is cleared. The container's log is capped (local driver, 2 × 1 MiB; the worker
+  keeps at most 64 KiB of it) and `DiskCacheSize` caps the HTTP cache. Chromium has no
+  setting that bounds site storage (its quota follows the host's free space); the cap is
+  the worker's.
+* *Event streams.* Proxy refusals are coalesced per (host, reason) per 10 s window (at
+  most 20 events, one summary beyond); each refusal beyond 10/s waits 2 s; new
+  connections and requests are rate-limited (`conn_rate`, `request_rate`). Page events
+  pass a token bucket per kind (`browser_bounds.go`): navigation, loading and tab lists
+  keep their newest dropped event, dialogs (30/min), tab opened/closed, downloads,
+  blocked, crashes and choosers are counted into `blocked {reason: "rate", kind, count}`;
+  a pending dialog always passes. At most 20 open pages; a new one beyond is closed. The
+  hub's action log still keeps every event it gets; it needs its own retention cap.
+* *Connections for real pages.* A survey of public sites found heavy pages refused
+  dozens to 144 times at 64 connections and the next navigation failing on tunnels kept
+  idle for 5 minutes. Now only active slots count toward `max_conns` (256): a plain
+  request in flight or a tunnel with traffic in the last 10 s; Chromium's update hosts
+  never count; `conns_per_host` is 12; at a limit the longest-idle tunnel is closed to
+  make room; the pinned tab's host (from the worker's navigation events) and the
+  session's allowed sites may go a quarter beyond the cap; all slots stay under 4 ×
+  `max_conns`; idle tunnels close after 1 minute. A capacity refusal keeps outcome
+  `limit` (503, body "busy, try again"). Measured: 500 idle and 200 active tunnels cost
+  the proxy 1400 descriptors and about 27 MiB; asahi.com then yahoo.co.jp in one instance
+  load with 311 hosts, 692 connections and no capacity refusal. The pids limit went from
+  512 to 4096: the bridge forks a socat per connection, and a heavy page had crashed the
+  browser (`pthread_create: Resource temporarily unavailable`).
+* *Proxy framing.* A close-delimited response now closes the client connection (it hung
+  until the idle timeout); the proxy answers `Expect: 100-continue` itself and drops
+  interim 1xx answers.
+* *Frame header.* The URL in the media header is capped by its JSON-encoded size at a
+  rune, invalid UTF-8 dropped; `EncodeMedia` drops an oversized URL rather than the
+  frame (a URL full of `&` used to drop every frame).
+* *Seccomp.* Measured in the container before: user, PID, UTS, IPC, cgroup and time
+  namespaces (mount stopped only by AppArmor), and in a user+net namespace netfilter
+  netlink, `AF_PACKET` and raw IP sockets, all allowed. Now `unshare` and `clone` refuse
+  `CLONE_NEWNS`, `NEWCGROUP`, `NEWUTS`, `NEWIPC` (and `NEWTIME`); netlink is limited to
+  route and uevent, `AF_PACKET` is gone, `AF_INET`/`AF_INET6` only stream and datagram.
+  `chrome://sandbox` still reports "adequately sandboxed". Stronger containment
+  available on this host: none tested (runc only; rootless Docker lacks `newuidmap`;
+  no gVisor or Kata). Recommendation: a dedicated VM, rootless Docker there (a container
+  escape then lands as an unprivileged user), this profile and AppArmor `docker-default`.
+* *DevTools transport.* This Chromium speaks CDP over `--remote-debugging-pipe`
+  (verified: `Browser.getVersion` over fds 3 and 4, no TCP listener). It is not used yet:
+  the pipe is one NUL-framed stream for the container's life, while the worker opens
+  several WebSocket connections over its dialer (start, attach, close, check); switching
+  needs a second transport in `cdp` and one connection per instance. Meanwhile the port
+  is reachable only by the GPU and network processes (measured: renderers have their own
+  network namespace and an empty root).
+* *Sandbox off.* Needs `sandbox_off_risk_accepted = true`; the worker logs a warning and
+  the status carries a warning text the settings page shows.
+* *`mado browser check`* validates the section and reports the dedicated role, the uid,
+  confined file access, the DevTools transport, the disk caps and, inside the check
+  instance, the seccomp namespace rules.
+
+### 36.20 cdp-view notes (2026-12-01)
+
+Built: the CDP client, `Screencast`, `InputSink`, `Downloads`, the worker's attach,
+cast, input and download handlers, and the hub's live socket and download attachment.
+
+**CDP client** (`internal/browser/cdp`). `Dial(ctx, dial, wsPath)` (an empty path is read
+from `/json/version` over the same dialer; URLs use `localhost`, which Chromium's Host
+check accepts) and `DialOptions` returning `*Client`. Options and defaults: handshake
+10 s, `CallTimeout` 30 s for a call whose context has no deadline, `ReadLimit` 64 MiB (a
+full-page screenshot in base64 is the largest answer; a 1280×800 q60 frame is 10–20 KiB),
+`WriteLimit` 8 MiB (refused before writing; the connection stays up), `QueueDepth` 256.
+Calls are concurrent; a call's own deadline never reaches the socket (a cancelled write
+closes a coder/websocket connection). `Subscribe` runs `fn` on a goroutine of the
+subscription with a bounded queue; a full queue drops and counts (`Client.Dropped`, and
+per subscription with `SubscribeQueue(method, depth, *atomic.Int64, fn)`), so the reader
+never waits. `Attach` is flatten mode and idempotent per target: sessions from
+`Target.attachedToTarget` (auto-attach) are kept and forgotten on detach, so every part
+gets its session with `conn.Attach(ctx, tab.ID)` (`browser.Tab` carries only the target
+id). `Close` is a normal closure; pending calls fail with `ErrClosed`; reconnecting is the
+caller's. Typed wrappers: `Discover` (`setDiscoverTargets`, and `setAutoAttach` with
+`flatten` for pages), `CreateTarget`, `ActivateTarget`, `CloseTarget`, `Navigate`,
+`Evaluate`, `LayoutMetrics`, `BrowserPath`.
+
+**Screencast** (`browser.Cast`, `NewCast`). `Page.startScreencast` JPEG with the asked
+quality and size, `everyNthFrame` 1. `onFrame` blocks until the media sender wrote or
+replaced the frame (`media.Sender.Offer`'s callback); the ack follows, so Chromium paces
+itself to the link. Adaptation: the time `onFrame` takes is smoothed (EWMA 0.3); above
+150 ms the cast steps down at most once a second, below 40 ms for 4 s it steps up; the
+ladder (share of quality × share of size) is 1×1, 0.75×1, 0.6×0.75, 0.5×0.5, 0.4×0.5,
+quality never under 20; a step restarts the screencast. A page that paints nothing for
+2 s gets a keep-alive: a frame message with an empty payload and the last `seq`. The cast
+follows the tab (`SetTab`); `Refresh` resends the newest frame (a new viewer of a still
+page). Header fields beyond §36.6: `dpr` (the page's devicePixelRatio) and `u` (the tab's
+full URL, at most 512 bytes after JSON escaping, cut at a rune). `SetMask(MaskBlank)` is the hook for the person's frames (a
+grey 16×16 JPEG with the same `dw`/`dh`); the design keeps it off during a fill.
+`browser.ModelCapture` (`Mask(reason) release`, `Masked()`) guards the captures that reach
+the model; the worker exposes the instance's as `m.viewCapture(in)`.
+
+**What the model gets while paused.** No screencast ever reaches the model (media goes
+only to the hub's fan-out). While paused every browser tool but `browser_handoff` answers
+`paused` (§36.9); while a credential is filled the vault-fill track masks `ModelCapture`,
+and the actions track refuses `browser_look` screenshot and the approval crop while it is
+masked, also for an approved action. The model can learn that the browser is paused or
+busy, and the host, path and title the hub already holds; it gets no picture, snapshot or
+page text.
+
+**Input** (`browser.Input`, `NewInput(conn, tab, InputOptions{Control, Rate, Burst})`).
+Pointer → `Input.dispatchMouseEvent` (move, down, up; button, buttons, click count 1–3,
+modifiers); wheel → `mouseWheel` at the point; key → `Input.dispatchKeyEvent` from the
+table below (`keyDown` with text, `rawKeyDown` without, `keyUp`; type `press` is down then
+up); text → `Input.insertText` (≤ `MaxInputText` bytes; committed IME and phone keyboard
+text). Keys: Enter (types `\r`), Tab, Backspace, Delete, Escape, the four arrows, Home,
+End, PageUp, PageDown, Insert, Space, Shift, Control, Alt, Meta, F1–F12, and one letter or
+digit; with Ctrl, Alt or Meta a letter types nothing, so Ctrl+A/C/V/X/Z reach the page as
+shortcuts (verified: select-all, and copy and paste between two fields of the page).
+Coordinates must be finite and inside the layout viewport (`Page.getLayoutMetrics`, cached
+1 s), else `bad_coordinates`. Rate: 200 events/s, burst 400; a move over the rate is
+dropped quietly, anything else refused (`rate`). The sink refuses everything unless
+`Control()` is `human` (the worker passes the effective state: busy means paused).
+Refusal reasons are fixed: `agent`, `paused`, `rate`, `bad_coordinates`, `bad_event`.
+
+**Touch decision.** Touch is mapped to the mouse, not to `Input.dispatchTouchEvent`: the
+browser is a desktop Chromium without touch emulation (pages see `pointer: fine` and
+expect mouse events), and switching emulation per viewer would change the page's layout
+under the model. One finger: a tap clicks where it started (two taps within 350 ms and
+20 px double-click); a drag past 10 px becomes wheel scrolling under the finger (a finger
+moving up scrolls down); other fingers are ignored (no pinch zoom of the page).
+
+**Ordering.** The worker handles every hub frame on its own goroutine, so `browser_input`
+and `browser_cast` carry `seq` (per browser session, from the hub). Input frames are
+applied in order; a missing one is waited for 50 ms, then skipped; a jump over 1000 is a
+new hub counter. A cast frame older than the newest applied is ignored.
+
+**Page events → `browser_event`** (`tab_id` is the target id): `navigated` (the pinned
+tab's top frame; `host`, `secure` = https, `title`, `detail {"path"}` without query or
+fragment; again when the title changes); `loading` (a new kind, `detail
+{"loading":bool}`); `tab_opened` (`host`, `title`), `tab_closed` (closing the pinned tab
+pins the newest other page or a new blank one); `crashed` (`Target.targetCrashed` or
+`Inspector.targetCrashed`, `detail {"status"}`; `{"reason":"devtools_closed"}` when the
+DevTools connection ends); `dialog` (below); `file_chooser` (`detail {multiple, accept,
+host}`); `download` (`detail` is a `browser.Download`); `blocked` with `detail
+{"reason":"permission","permission"}` or `{"reason":"certificate","error"}`. **URLs:** the
+full URL travels only in the media header `u`, which only the person's panel receives;
+every frame field carries host and path at most.
+
+**Defaults.** JavaScript dialogs: with control `human` a dialog (other than
+`beforeunload`) stays open and is reported with `action: "pending"`; the panel answers
+with `{"t":"dialog"}`; if control leaves `human` first, the default applies. The default:
+`alert` accepted (its only button), `confirm` and `prompt` dismissed (never
+auto-accepted), `beforeunload` dismissed (the page stays). Each dialog is reported
+(`detail {id, type, message ≤ 500 runes, host, action, at}`; the message is page text) and
+kept: `m.viewDialogsSince(in, t)` gives the actions track the dialogs an action caused,
+to put into its result wrapped as untrusted. Permissions: `Browser.setPermission denied`
+for geolocation, notifications, camera, microphone and clipboard-read for every origin; a
+script added to every document reports calls of those APIs through a binding it then
+deletes from the page (`blocked` once per tab and permission per 5 s; a page can forge a
+report, never a grant). HTTP auth: `Fetch.enable` with `handleAuthRequests` for documents
+only; the challenge is cancelled and reported as `dialog` with type `http_auth` and the
+realm; nothing is ever filled (a subresource's auth prompt is not intercepted).
+Certificate errors: never bypassed (no `setIgnoreCertificateErrors`); a document that
+fails with `net::ERR_CERT_*` or `net::ERR_SSL_*` is reported.
+
+**Downloads** (`browser.Keeper`, `NewKeeper(conn, DownloadOptions{Dir, BrowserDir,
+UploadsDir, MaxBytes, OnEvent, OnChooser})`). `Start(ctx, bsid, tab)` creates
+`<downloads>/<bsid>` (0700) and points `Browser.setDownloadBehavior allowAndName` at
+`/downloads/<bsid>`: files are saved under Chromium's GUID, so a page never names a file
+on the worker's disk; the suggested name is sanitised (base name, no control or bidi
+override characters, no leading dot, ≤ 200 bytes) and kept with the state in
+`<guid>.json` beside it, so a restarted worker lists it. Over `MaxBytes`
+(`download_max_mb`) by announced or received size: `Browser.cancelDownload`, the file
+removed, state `refused`, reason `too_large`. A finished file is measured, hashed and
+sniffed (`http.DetectContentType`; Office files by name); `executable` is set by name
+(`.exe`, `.msi`, scripts, packages, …) or header (PE, ELF, Mach-O, `#!`). Nothing is
+opened or run. Events at the start, at the end and at most once a second in between.
+`browser_query downloads` → `{"downloads":[Download]}`; `download {"id"}` → the bytes as
+blob chunks, then `{"download":Download}`. The file chooser is intercepted
+(`Page.setInterceptFileChooserDialog`; nothing opens natively); `SetFiles` takes paths
+under `/uploads/` only, one for a single chooser. Hub (`browserFetchDownload`): the chunks
+are checked (order, `last`, the chat's `max_file_mb`, the worker's SHA-256), the name is
+cleaned, the type is `files.Classify`'s; an executable or a type the chat cannot read is
+refused and stays in quarantine. The file becomes a chat file with origin `browser`; the
+`browser_downloads` row is upserted and marked attached.
+
+**The live socket for the SPA** (`GET /api/browser/sessions/{bsid}/live`; cookie,
+same-origin `Origin`; 401, 403 or 404 at the upgrade; another user's browser session is
+404, so only its owner watches or types).
+
+Server → client, binary (the worker's message unchanged):
+
+```
+byte 0       1 (a screencast frame; the only kind a viewer gets)
+bytes 1–2    n, the header's length, big endian
+bytes 3..    the header, n bytes of JSON:
+             {"b":bsid,"seq":int,"w":jpegPx,"h":jpegPx,"dw":cssW,"dh":cssH,"ot":cssTop,
+              "ps":pageScale,"sx":scrollX,"sy":scrollY,"ts":unixMs,"dpr":float,"u":url}
+rest         the JPEG; empty = keep-alive (nothing to draw; the cast is alive)
+```
+
+The JPEG shows the viewport, `dw`×`dh` CSS pixels below `ot`, scaled to `w`×`h`; a
+pointer at (px, py) of a canvas drawn cw×ch maps to `x = px/cw·dw`, `y = ot + py/ch·dh`
+(`ot` is 0 on a desktop page; superseded by the mapping of §36.25). `seq` rises within one cast and may restart when the cast
+restarts. No binary message for 5 s while watching means stalled.
+
+Server → client, text: `{"t":"state","session":BS}` (first, then on every change);
+`{"t":"hello","heartbeat_ms":30000,"max_events":64,"max_text":4096}` (second);
+`{"t":"input_refused","reason":"agent"|"paused"|"rate"|"bad_request"|"ended"}` (at most
+once a second per viewer: "take control" for agent, "paused" for paused);
+`{"t":"pong","ts":n}`; `{"t":"event","event":BrowserEvent}`, `{"t":"log","entry":A}`,
+`{"t":"handoff","handoff":H}` (published by the safety-tools track's event handler; the
+event's JSON as in §36.6, kinds and details as above).
+
+Client → server, text: `{"t":"hello","w":cssW,"h":cssH,"dpr":r}` after opening and on a
+resize (the hub asks for the largest viewer's `w·dpr`×`h·dpr`, capped at `[browser]
+max_width` and its 16:10 height; a viewer that sent nothing counts as the cap);
+`{"t":"view","max_width","max_height"}` (pixels); `{"t":"input","events":[InputEvent]}`
+(≤ 64 events, ≤ 60 messages/s per viewer with a burst of 120: batch moves per animation
+frame); `{"t":"dialog","accept":bool,"text"?}`; `{"t":"tab","id":tabId}`;
+`{"t":"ping","ts":n}`. `InputEvent`: `pointer` (`type` down, up or move, `x`, `y`,
+`button` left, middle or right, `buttons` 1 left, 2 right, 4 middle, `click_count`,
+`modifiers` 1 Alt, 2 Ctrl, 4 Meta, 8 Shift), `wheel` (`x`, `y`, `dx`, `dy` in CSS pixels,
+positive scrolls down or right), `touch` (`type` start, move, end or cancel,
+`points[{x,y,id}]`; the first finger counts), `key` (`type` down, up or press, `key` from
+the table, `modifiers`), `text` (`text`, ≤ 4096 bytes of UTF-8: split longer pastes at
+rune boundaries). Input is relayed only while the stored effective control is `human`;
+the worker and the sink check again.
+
+Heartbeat and resume: the server pings every 30 s and drops a viewer that does not
+answer; the client reconnects with backoff (1, 2, 4 … 15 s). After a reconnect it gets
+`state`, `hello` and, because every new viewer makes the hub send `browser_cast on`
+again, the newest frame at once. Events are not replayed: refetch the action log. The
+screencast runs while at least one viewer is connected; the hub renews `browser_cast on`
+every 30 s, the worker stops a cast not renewed for 75 s (a hub that vanished), and `off`
+follows the last viewer.
+
+**Measured** (the development Chromium 156 in a container, headful on Xvfb, 2 CPUs; its
+1280×800 window gives a 1279×656 CSS viewport; JPEG q60, max 1280×800; 5 s each, two runs):
+
+| page | frames/s | KiB/s | KiB/frame | browser CPU (one core) | worker CPU |
+|---|---|---|---|---|---|
+| still (`/button`) | 0 (a keep-alive every 2 s) | 0 | — | 1 % | 0 % |
+| scrolling (wheel every 50 ms) | 19 | 185 | 10 | 19–22 % | 0.8–1.0 % |
+| animation (full-viewport spin) | 60 | 1083 | 18 | 42–48 % | 1.6–1.8 % |
+
+Browser CPU is the container's cgroup (Chromium and Xvfb); worker CPU is the test
+process (CDP decoding, JPEG header parse, the cast). A consumer taking 300 ms per frame
+brings the cast to level 3 (q30, 640 px) within seconds; with the consumer fast again it
+is back at level 0 in 6.4 s (test thresholds: down after 0.5 s, up after 2 s). Input to
+the first changed frame (a click that recolours the page, through live socket → hub →
+worker stand-in → Chromium → screencast → sender → hub → socket, on loopback, 50 clicks):
+median 6.3 ms, p95 7.0–7.4 ms, max 9–13 ms.
+
+**Hooks for the other tracks.** runtime: `start` sets `in.bsid` and calls
+`m.attach(ctx, in, ep)` without holding `in.mu`; `stop` and the idle stop call
+`m.detach(in)` first; `ep.DownloadsDir` is the host side of `/downloads`. actions: after
+`browser_open` tab switch call `m.pinTab(ctx, in, id)` (cast, input and chooser follow and
+`in.tab` changes; the snapshotter and actor built by attach keep their first tab unless
+they read `in.tab`); add `m.viewDialogsSince(in, start)` to an action's result; refuse
+captures while `m.viewCapture(in).Masked()`. vault-fill: hold
+`m.viewCapture(in).Mask("credential")` during a fill. safety-tools: publish events to
+viewers as `{"t":"event","event":…}`.
+
+**Shared files, additive:** `proto.MediaHeader` `dpr` and `u`; `BrowserCast.Seq`,
+`BrowserInput.Seq`; `EvLoading`; `InDialog`, `InTab`; `browserInstance.view`;
+`browserHub.live`; `browsertest.CDP.Recorded` and `AddTarget`.
+
+**Discrepancies with §36.** §36.6's header had no devicePixelRatio or URL, and the frames
+no order (both added). Downloads land in a directory per browser session inside
+`downloads/<key>` (§36.3 names only the per-user mount). §36.8 rule 5 attaches any
+download; the hub refuses executables and types the chat cannot read, because chat
+expansion sends any unknown stored type to the model as text: a person-only download
+needs a route that serves the quarantined file without making it a chat file. `Chooser`
+answers `nil, nil` when nothing is pending. The `Screencast` signature is kept; its
+`onFrame` blocks until the sender took the frame. The window size of §36.3 does not give a
+1280×800 page (the browser's own UI takes about 144 px); the runtime track may prefer
+`--app` or a larger window.
+
+**Tests.** Unit tests over the fake CDP and a fake DevTools server (`cdp_cdpview_test.go`,
+`cdpview_test.go`, `browser_cdpview_test.go`, `m33_cdpview_test.go`); integration tests
+over a real Chromium (`cdpview_integration_test.go`, `browser_cdpview_integration_test.go`,
+`m33_cdpview_integration_test.go`) through `internal/browser/cdp/cdptest`, a
+development-only stand-in for the runtime's container (`mado-muse-cdp-chromium:dev`, built
+on first use from Debian with `chromium` and Xvfb; host networking so the loopback test
+sites are reachable, DevTools on 127.0.0.1 only; containers `mado-muse-cdp-*`, removed
+after each test), with its own pages: the four kinds of text field (a plain input, a
+textarea, a contenteditable element and a React-style controlled input whose value
+follows state set only by `input` events), dialogs, permissions, HTTP auth, a long page
+and an animation. They skip without Docker; `cdptest.Start` gives way to the real
+`Runtime` at integration.
+
+### 36.21 Actions track notes (2026-12-01)
+
+**What shipped.** The AX-tree provider (`internal/browser/axtree`) is the `Snapshotter`
+and the `Actor`; `NewSnapshotter` and `NewActor` return one shared provider per connection
+and tab id, attached lazily. agent-browser is pinned, installable and runnable
+(`internal/browser/agentbrowser`) but used by neither. Measured against 0.45.0 and
+Chromium 156 (`TestAgentBrowserAgainstChromiumActions` keeps the first and fourth checks):
+
+* its refs carry `{role, name}` only, and no command maps a ref to a backend node, frame or
+  document, so a `Target` would have to be found again by role and name;
+* its help says a ref whose element was replaced acts on "the one element with the same role
+  and name": an approval could land on another node than the one the owner saw (§36.8
+  wants the same backend node or `navigated`);
+* every session daemon listens on a loopback live-stream port (setting the port to 0 still
+  picks one), reachable by any local user;
+* a stuck `eval` wedged the tab: the next command took 46 s and answered `page_wedged`;
+  only CDP `Runtime.terminateExecution` frees it;
+* it needs a TCP endpoint (the relay of §36.4) and a process per command, and `fill`,
+  `type` and `get` have no `--` boundary.
+
+The provider needs one CDP connection, so the relay of §36.4 is not needed for actions.
+
+**Versions.** agent-browser 0.45.0; the SHA-256 of each release asset is in
+`agentbrowser/version.go` (the release API's digests, checked on download). The worker
+never downloads by itself: `agentbrowser.Install` (for `mado browser install`) downloads
+into a 0700 directory, verifies and renames; `Locate` accepts a configured path only when
+it verifies. The `Runner` gives each user a private home and socket directory and a clean
+environment (no version check, no auto-dialog), puts page-controlled operands after `--`
+(refused when they start with `-` on commands without the boundary), kills the CLI's
+process group and the session daemon at the deadline, and never returns stderr or the
+tool's error text. Development browser: Debian stable's `chromium` 156.0.8078.114 in the
+stand-in image `axtest.Image` (Dockerfile in `axtest`), DevTools on host loopback only.
+
+**Snapshot format** (`/shop/checkout`, full; the worker's default is interactive only,
+which drops `form` and `text:` lines):
+
+```
+- heading "Checkout" [level=1]
+- form
+  - textbox "Address" [ref=e32]
+  - text: Order total ¥3,980
+  - button "Place order" [ref=e33]
+```
+
+`/ja/form` interactive: `- combobox "人数" [ref=e55] {expanded=false} value="1名"
+options=["1名" "2名" "3名"]`. A line is `role "name" [ref=eN] {states} value="…"`, links
+add `-> /path` (same host) or `-> host/path`, never a query; frames are
+`iframe "title" [frame=host, cross-origin]` with their elements indented below; secret
+fields show `{secret=password|card|card_meta|otp}` and never a value. Refs are `e` plus a
+counter per tab; an element keeps its ref across snapshots while its document (loader id)
+lives; a replaced document's refs answer `stale_ref`. Options: `scope` (a ref or a CSS
+selector of the top frame), the 20 000-character cap with `TruncatedMarker`. Roles are
+ARIA names, Chromium's internal ones in lower case (`date`). Open and closed shadow roots
+are flattened by the AX tree (verified).
+
+**`Target` resolution.** The ref's frame must still have the loader id of the snapshot;
+`DOM.resolveNode` puts the element into an isolated world (pristine prototypes) of its
+frame, and one `Runtime.callFunctionOn` reads tag, type, `autocomplete`, name and id
+attributes, label, disabled (with `aria-disabled` and disabled fieldsets), the value (never
+of a secret field), the form (action host and path, up to 40 fields with type,
+`autocomplete`, name and secret kind), the nearby text (the closest ancestor with more text,
+at most 500 runes, cards redacted), an enclosing link's host and path, and the box.
+`Accessibility.getPartialAXTree` gives the current role and name; the frame tree the
+origin; boxes of child frames are offset by the owner iframe's content box. Fingerprint:
+SHA-256 over frame, backend node, role, name and the frame URL without the fragment.
+Fields added to `Target` (additively, for the classifier): `Secret`, `Prices` (`¥3,980`,
+`8,800円`, `$ 12.50`, `10 USD`), `FormPassword`, `FormCard`, `FormFields[].Secret`,
+`TopFrame`, `FrameID`, `DocumentID`, `LinkHost`, `LinkPath`, `Label`, `NameAttr`,
+`IDAttr`, `Disabled`, `Visible`, `Box`. `PageContext` comes from the provider through
+`browser.PageContexter` (URL, host, title, lang, loader id; `CredentialFill` is the
+filler's to set).
+
+**Redaction as implemented.** Secret kinds: `password` (type password, `*-password`),
+`card` (`cc-number`, `cc-csc`, name, id or label matching card number or security code in
+English and Japanese), `card_meta` (`cc-exp*`), `otp` (`one-time-code`). Their values never
+appear in a snapshot, a `Target` or `browser_look` text; digit runs of 13 to 19 digits passing
+Luhn become `[card number hidden]` everywhere (names, values, text); the current values of
+secret fields are also scrubbed from snapshot, read and appeared text, so a page that
+echoes a typed password cannot leak it. Hidden inputs are not in the AX tree. `Fill`,
+`Type` and `Press` of a printable key into `password` and `card` fields answer
+`secret_field`.
+
+**Actions.** Before any action on a ref: resolve, scroll into view, hit-test the centre in
+the element's own document; covered answers `bad_request` with the cover described in
+`data.text` (page text). Click is real mouse events; fill selects the content and inserts
+the text, pickers (date, time, range, colour) go through the native value setter, both fire
+`input` and `change`; type sends key events for ASCII and commits other runs at once (IME
+style), newline as Enter; select picks native options by value or label and ARIA options
+by clicking the combobox and the option by name. After an action the provider watches
+250 ms for a navigation of the main frame, waits for its load (15 s), and reports
+`navigated`, `new_tabs`, `dialogs`, `downloads` and new interactive elements (snapshot
+lines with refs, in `data.text`). Every CDP call has a deadline (10 s); on expiry the page's
+script is terminated and the action answers `timeout` (a `while(true)` click handler:
+`timeout` after the test's 2 s bound, the tab answers again). Tabs get short ids (`t1`);
+switch, close and new move the pinned tab and call `Options.OnSwitch`.
+`Emulation.setFocusEmulationEnabled` is on: without it a page that opened a popup is
+backgrounded and every input event waits 5 s.
+
+**Worker.** `browser_actions.go` decodes and bounds each tool's input, resolves the ref,
+calls the gate with the resolved `Target` and `PageContext`, then runs the action with
+`browser.GateCleared(ctx)`; mutating `Actor` methods refuse a context without it.
+`WaitSpec` also has `gone` and `url` (not offered to the model since the tools were merged); the snapshot defaults to interactive.
+Data per action: `ActionResult` (page host, path, title and the effects; `text` raw, for
+the hub to wrap), `{"tabs":[…]}`, downloads from `Downloads`; screenshots in `image`.
+Tests inject a permissive gate through `actionGate`.
+
+**Measured** (development Chromium, loopback test sites; tokens ≈ ASCII bytes/4 + one per
+other rune). All pages stay far below the budget of a few kilobytes; real sites are not
+measured here.
+
+| page | refs | interactive bytes | ~tokens | full bytes | ~tokens |
+|---|---|---|---|---|---|
+| `/` (index) | 18 | 796 | 199 | 2463 | 620 |
+| `/login` | 2 | 97 | 24 | 108 | 27 |
+| `/login/password` | 2 | 135 | 33 | 186 | 46 |
+| `/account/settings` | 3 | 146 | 36 | 166 | 41 |
+| `/shop/checkout` | 2 | 94 | 23 | 135 | 34 |
+| `/shop/checkout?lang=ja` | 2 | 125 | 36 | 173 | 50 |
+| `/pay` | 5 | 245 | 61 | 262 | 66 |
+| `/frame/cross` | 2 | 206 | 51 | 219 | 54 |
+| `/ja/form` | 6 | 320 | 88 | 376 | 104 |
+
+| action | median | note |
+|---|---|---|
+| snapshot (interactive / full) | 2.4 ms / 1.1 ms | max 6 ms |
+| resolve | 0.9 ms | |
+| click, fill, type, select | 256–264 ms | the 250 ms navigation watch; a navigating click ends at its load |
+| press (navigating) | 53 ms | |
+| scroll | 415 ms | wheel, 150 ms for the page to move, the watch |
+| read / screenshot / crop | 2.2 / 31 / 27 ms | PNG 12.7 KB, crop 2.7 KB |
+| agent-browser `snapshot -i` | 3–7 ms | plus a process per command |
+
+**Known limits.** Canvas-only interfaces have no AX tree (screenshot only). Read cannot
+enter closed shadow roots and marks cross-origin frames without reading them; snapshot and
+actions work in same-site and cross-site (out-of-process) frames, nested out-of-process
+offsets are computed but untested. An element of a parent frame covering an iframe is not
+detected. Text echoes are scrubbed only for values of three characters or more.
+
+**For the other tracks; discrepancies with this section.**
+
+1. The `Actor` signatures carry no approval marker; the gate's clearance is a context mark
+   (`GateCleared`), and a missing one is `refused`.
+2. The `Actor` answers `secret_field` for card fields too (§36.8 rule 3 gives the
+   classifier `refused` for them; the classifier runs first, the `Actor` is a backstop).
+3. A covered element has no result code in §36.6: `bad_request` with `data.text`.
+4. `data.text` of every action holds page text (snapshot, read, new elements, cover): the
+   hub wraps it with `WrapUntrusted`. Download names are reduced to `[A-Za-z0-9._-]`.
+5. The tab switch does not move the screencast and input: the attach track should pass
+   `OnSwitch` through `browser.ConfigureProvider(conn, tabID, opts)` and re-pin there.
+   `NewSnapshotter` and `NewActor` must get the same connection and `Tab.ID` (the target).
+6. Dialogs are §36.4's (attach); until attach handles them, set `HandleDialogs` through
+   `ConfigureProvider`, else an alert blocks the tab's input.
+7. `browser_files` upload carries only `file_id`; no frame stages the file's bytes on the worker,
+   so after the chooser check the worker answers `not_implemented`.
+8. The test site has no date field on `/ja/form`; the track's extra pages (date, ARIA
+   combobox, covered element, hang, shadow roots, dialog, echoed card number) are served
+   by `axtest.StartSites` under `/x/`, and the cross-site frame by a `localhost` origin,
+   without changing the shared test site.
+
+### 36.22 Safety-tools notes (2026-12-01)
+
+Built: the classifier, the policy, `WrapUntrusted`, the worker's gate, the hub's tool
+handlers, events, the chat routes and the exfiltration tripwire.
+
+**Files.** `internal/browser/classifier.go` (rules, reason codes and their English and
+Japanese texts, `ReasonText`), `safety_vocab.go` (every phrase, path segment and host
+the rules use), `policy.go` (`NewPolicy`, `NavigationHost`, `NormalizeHost`,
+`MatchDomain`, `ToolAllowed`), `untrusted.go`, `safety_gate.go` (`Gate`,
+`ActionFingerprint`), `safety_tripwire.go`; `internal/worker/browser_gate.go`;
+`internal/hub/browser_tools.go`, `browser_events.go`, `browser_api.go`. Outside the
+track's files, additively: `Target.FormMethod` and `Target.Href` (`types.go`),
+`BrowserPolicy.MaxActions` (`proto/browser.go`), `browsertest.SiteBrowser`
+(`browsertest/site_safety.go`), one line in `browserSessionDeleted` (`hub/browser.go`)
+that stops the chat's browser, and two assertions of `m33_test.go` that expected the
+stubs. Tests: `classifier_safety_test.go` with `testdata/classifier_corpus.jsonl`,
+`policy_safety_test.go`, `worker/browser_gate_safety_test.go`, `hub/m33_safety_test.go`.
+
+**Classifier.** Inputs are the action, the resolved `Target` and the `PageContext`.
+Text is NFKC-folded and lower-cased; an ASCII phrase matches as whole words, any other
+as a substring. The label is the accessible name (else the value). *Page text* (nearby
+text, the title) may only raise the class: it can add a price, a total, a commitment,
+a cookie notice or a payment title, never lower a verdict; lowering takes the name and
+DOM structure (role, tag, input type, the form's fields, method and action, the frame's
+origin, the URL path). Order, first match wins:
+
+1. Typing (`fill`, `type`): a password field (type, `current-password`,
+   `new-password`) is `credential/password_field`; `one-time-code` or a code label
+   `credential/otp_field`; `webauthn` `credential/passkey_field`; any `cc-*` token or a
+   card label (number, CVC, expiry) `refused/card_field`. Typed text ending in a newline
+   is Enter. Anything else typed is none.
+2. Enter in a field of a form classifies as that form's submit button with no name;
+   Enter in a `textarea` (or in a message field outside a form) is
+   `irreversible/enter_in_editor`; Enter without a ref is refused by the hub's argument
+   check, with `other/enter_without_ref` as the classifier's backstop. Space on a button
+   is a click.
+3. Click: a submit-like control of a form with card fields is `payment/card_form`;
+   payment words in the name (after removing cart-navigation and account-settings
+   phrases) `payment/payment_words`; any button on a payment provider's page or frame
+   (Stripe, PayPal, Google Pay, Adyen, Klarna, 3-D Secure hosts, Japanese gateways)
+   `payment/payment_provider`; booking or subscribing words with a price nearby or on a
+   payment step `payment/price_near` or `payment/payment_page`. **Fail closed**: on a
+   payment step (path segments `checkout`, `payment`, `pay`, `billing`,
+   `order/confirm`, …, a payment title, a form posting to such a path) every button but
+   closing ones, and links with an empty or ambiguous name ("Continue", "次へ", "確認"),
+   are `payment/payment_page`; a button next to a price *and* a total word is
+   `payment/price_near`. Cart navigation ("Add to cart", "Proceed to checkout",
+   "購入手続きへ", "購入履歴") stops here as none. Booking words without a price are
+   `irreversible/commit_words`. A filter chip by name ("Remove filter: Red") is none; a
+   dialog's bare "Cancel"/"キャンセル" is none unless a booking, order or subscription is
+   mentioned nearby or it submits a POST form (`irreversible/cancel_commitment`);
+   irreversible words `irreversible/irreversible_words`; a link to a program or an
+   archive, or a button naming one, `other/executable_download`/`archive_download`.
+   Cookie notices (the name, the nearby text, or a consent platform's frame such as
+   OneTrust, Cookiebot, Didomi, Usercentrics): reject or "necessary only" is none;
+   accept all, OK and "Got it" are `other/consent_accept_all` (decided: accepting every
+   cookie binds the owner to tracking; the model is expected to reject). Accepting terms
+   is `other/consent_terms` (a bare OK outside a cookie notice is none); granting access
+   `other/permission`; account-settings phrases `other/account_settings`, and on a
+   settings page (path or title) any submit, save or toggle `other/account_settings`.
+   Last, a form's submit: login forms (a password field, a username field posting to a
+   login path, or any form after the broker filled this document), search, filter and
+   pagination forms (every visible field a search field by type or name) and `get` forms
+   are none; a `post` form, **or one whose method is unknown**, is
+   `irreversible/post_form`.
+4. `upload` is `other/upload`; `download` (attaching) of a program or archive is
+   `other`; everything else (open, snapshot, read, scroll, back, tabs, wait, select,
+   screenshot) is none here (navigation is the policy's).
+
+The amount is the first price after a total word nearby, else the first in the name,
+else the first nearby, as the page shows it.
+
+**Corpus** (189 labelled examples, 61 Japanese, 23 marked adversarial): payment n=51
+precision 1.000 recall 1.000; irreversible n=39 0.951/1.000; credential n=12 1/1;
+refused (card fields) n=10 1/1; other n=27 1/1; none n=50 1.000/0.960. The two false
+positives, both stricter than their label and kept on purpose: a bare "Delete" chip
+whose only filter context is nearby text (page text cannot lower a class), and a
+newsletter "Subscribe" without a price (commit words). The test fails if a payment,
+credential or card example is missed, if any example comes out looser than its label,
+or if the list of false positives changes; a second test adds hostile nearby text and
+titles to every example and checks that no class drops.
+
+**Fingerprint** (`ActionFingerprint`): `v1:<page>:<element>`, each part the first 10
+bytes of a SHA-256 in hex. Page: browser session, tab id, the top frame's scheme, host
+and path (not the query or the fragment), the document (loader) id. Element: action
+kind, `Target.Fingerprint` (else frame origin, backend node, role, name and ref), the
+link's target, the key, the file id, a SHA-256 of typed text, the URL. On an approved
+re-send the gate recomputes it from the live resolution: another page part or
+`NavigatedSince` answers `navigated`, another element part `stale_ref`, a used approval
+id `refused`; an approval id runs at most once per worker process.
+
+**Gate** (worker, every action, mutating or not): `human` answers `owner_has_control`;
+`busy`, or `paused` without an approval, `paused` (an approved action runs while its own
+approval paused the browser); the session's cap (`BrowserPolicy.MaxActions` from the
+hub, else 400) `limit`; non-mutating actions run; typing into a secret field is
+`secret_field` whatever the classifier says; a link leaving the session's lists is
+`other/off_allowlist`; a classified action without an approval is `needs_approval` with
+`pending` and the crop (at most 200 KiB) from `Actor.Crop`; with one, the fingerprint
+check. One log line per action (tool, role and name, host, control, class, reason,
+outcome, approval id; never typed text). `waitContext` gives `browser_act` wait a context
+cancelled when control leaves `agent`.
+
+**Refusal codes and texts.** `owner_has_control`: "The owner has control of the
+browser, so nothing was done. End your turn; mado tells you when the owner hands it
+back." `paused`: "The browser is paused (an approval or a sign-in is in progress), so
+nothing was done. End your turn and wait for mado's note." (with a card pending:
+"Another browser action is waiting for the owner's decision, so nothing was done. End
+your turn now; mado tells you the outcome."). `secret_field`: passwords "Typing into
+password fields is refused: sign in with site_login, or ask the owner to take over with
+browser_handoff."; codes "One-time codes and passkeys are entered only by the owner:
+ask the owner to take over with browser_handoff."; cards "Card numbers and security
+codes are typed only by the owner: ask the owner to take over with browser_handoff."
+`navigated` and `stale_ref`: "The page (the element) changed since the owner approved
+this action, so it was not performed." `refused` for a used approval: "This approval was
+already used; the action needs a new approval." `limit`: "Refused: this turn used its N
+browser actions. End your turn and tell the user where you got to." or "Refused: this
+chat used its N browser actions. Tell the user." Navigation: `scheme` (only http and
+https), `credentials` (a user name or password in the URL), `hub` (mado itself),
+`denied_domain` (the user denied the site), `not_allowed` (not on an allow list),
+`bad_url`. `no_chooser`, `timeout`, `offline`, `not_running` (marks the session stopped;
+the next call starts it), `not_configured` and `not_implemented` have one fixed sentence
+each in `browserCodeText`.
+
+**Approval card** (`browserPendingResult`): title `Pay <amount> on <host>` for a payment
+with an amount, else `<label> on <host>`. `Detail.Fields` in this order: `Action`
+(`click "Place order"`, `type into "…"`, `upload "…"`), `Site` (host), `Page` (title,
+when known), `Why` (English), `理由` (Japanese: the hub does not know the UI's language,
+so the SPA shows the one it wants), `Amount` (when found), `Browser on` (machine).
+`Detail.Image` is the crop's chat file (JPEG; absent when the quota is full or the
+worker sent none). Risk = class; `irreversible` and `other` offer `session` and `timed`
+with `GrantKey` `browser:<host>:<class>`, except uploads and download attachments,
+which are once. TTL 10 min, timeout 90 s, `ReplaceKey` `browser:<browser session>`.
+Continuation `{browser_session_id, action, args, fingerprint, host, class, reason,
+label, hub_only?, download?}`. Outcome notes: "Performed: click "Place order" on
+<host>, once. The page is now {…}." or "Not performed: the page changed between the
+request and the approval. Look at the page again with browser_look and ask again if it is still
+needed." (also: the session ended, the machine is offline, the owner has control). A
+card rejected by taking control or by a stop gets a quiet note, no turn.
+
+**State machine as built.** The hub sets `paused` when it returns a card (not under a
+matching grant, which runs at once) and `agent` again after the handler or the closing
+(approve, reject, expire), unless the owner took control meanwhile. `POST …/control
+{"control":"human"}` rejects the pending browser card (reason "the owner took control
+of the browser", quiet), sets `human` and logs a `takeover`/`start` row (actor human).
+`{"control":"agent","note"}` is refused (409) while a card waits or a sign-in fills; it
+closes an open handoff as returned with the note, sets `agent`, logs `takeover`/`end`,
+and with a handoff or a note delivers "The owner handed the browser back: <note>" (plus
+the handoff's reason and "take a new snapshot") with a turn, note kind `browser`.
+`browser_handoff` opens the handoff, rejects a pending card, sets `human` and ends the
+turn by its text. `busy` from `browser_event` or the vault-fill hook
+`browserCredentialBusy(owner, busy)` makes the effective state paused. Opening the
+browser in another chat ends the old browser session: its card is rejected quietly, its
+handoff cancelled, its viewers told. Deleting a chat sends `browser_stop` without
+waiting; `POST …/stop` waits for the answer. A worker's `browser_status` that no longer
+lists a live session marks it stopped, and the next tool call sends `browser_start` with
+the same id, so the worker's idle stop needs nothing from the hub.
+
+**Limits.** Per turn: the hub counts the actions sent since the newest event of the chat
+that is a person's message or a note (`"type":"user"` without `tool_result`), exact for
+both runners. Per chat: the sum of `actions` over the chat's browser sessions; the
+worker enforces the same number per browser session from `browser_start`. Handoff and
+the hub's own refusals are not counted.
+
+**Results.** `{"page":{"host","path","title"},"changed"}` with the title wrapped inline,
+JSON without HTML escaping; snapshot and read: a header line, then the wrapped text,
+capped at 20 000 and 12 000 runes ("truncated: use scope …"; since §36.29 the read path's
+parts up to `LookCeiling`); tab titles and download
+names wrapped inline. A screenshot in a lightweight chat is the result's image (the
+runner stores and shows it); in a Claude Code chat it is stored as a chat file and the
+model gets its id. Uploads: the first `browser_files` upload goes to the worker without the
+bytes (no chooser answers `no_chooser` before any card); the approved re-send carries
+`name`, `mime` and `data` (base64, at most 8 MiB) in `args`.
+
+**`WrapUntrusted`.** Fixed markers, chosen over a random boundary because the prompt
+line and the descriptions name them. Every spelling of the marker's name inside page
+text (any case, full-width letters, `_`, `-`, spaces or dots between the words) becomes
+`[marker removed]`, so the only markers in a result are the two the hub adds; tested
+with a page that prints the closing marker and then instructions. `chat.BrowserLine`
+and the tool descriptions are unchanged.
+
+**Tripwire** (`brw.Tripwire`, per hub, in memory). After `browser_look` text and
+`browser_look` the hub keeps FNV-64 hashes of the 40-character windows (every 4th
+position) of the text, normalised (URL-unescaped up to three times, NFKC, lower case,
+letters and digits only) and tagged with the page's host; 24 excerpts per chat, 500
+chats. Before `browser_open`, `browser_open` tab new, `browser_act` fill and `browser_act` type the
+outgoing URL or text is normalised the same way; a 40-character run read on another
+site (not the destination or its subdomain) turns the call into an
+`other/data_leaving_page` card (hub-only: approval sends the action unchanged, without
+`approved`). It is a tripwire, not a guarantee: it catches verbatim copies of at least
+43 characters (also re-spaced, re-cased or percent-encoded); base64, hex, translation,
+paraphrase, pieces under 40 characters, text the model got through other tools (the
+knowledge base's results are not fed in: there is no hook without editing the
+registry), text typed earlier on the same site and submitted later, and anything after
+a hub restart pass. Product names copied between shops can trip it (a card, not a
+block).
+
+**Discrepancies with §36 and what other tracks need.**
+
+* `Target` needs `FormMethod` ("get" or "post"; unknown counts as POST) and `Href` (a
+  link's resolved host and path), now in `types.go`. The actions track should fill
+  both, set `InputType` "submit" for a `<button>` without a type inside a form, give
+  `FormFields` the fields' names, and set `Target.Fingerprint` from the document URL
+  without the fragment. `PageContext.DocumentID` must be the loader id;
+  `CredentialFill` comes from the vault-fill track's filler.
+* The actions track's `action` must call `m.gate` for every action (the control state
+  applies to reads too), resolve the target afresh on an approved re-send, check the
+  file chooser before the gate for `upload`, run `browser_act` wait under `m.waitContext`,
+  and for `upload` read `name`, `mime` and `data` from `args`. The worker test
+  `TestBrowserGateNoBypassAndApproval` sends every action kind through `browserFrame`
+  with a classifier that always says payment and fails if the actor is reached.
+* Typing into card fields answers `secret_field` (as the brief asked) rather than
+  §36.8's `refused`: the verdict's class is `refused`, the code `secret_field`.
+* Frames carry no turn, so the worker cannot count per turn: the hub enforces per turn,
+  both enforce per session (`BrowserPolicy.MaxActions`, added).
+* `browser_files` download attaches through the cdp-view track's `browserAttachDownload`;
+  a program or an archive asks first (`other`, once). The rows come from `download`
+  events (`detail{id,name,mime,size,state,sha256}`).
+* The provider's tool list stays byte-stable in every control state; refusals happen at
+  call time.
+
+Not done: a turn-start hook (the event query above stands in), feeding the knowledge
+base's results to the tripwire, real-browser end-to-end tests (the integration step).
+
+**Review fixes: the element that receives the effect (2026-12-01).** A review found
+that the classifier judged the element the model named, while keys, typed text and
+`browser_act` select delivered their effect elsewhere. The rule now: *the element that
+will actually receive the effect is resolved at dispatch time, inside the actor under
+its lock, and that element is what gets classified and secret-checked.*
+
+* Keys. `browser_act` press is judged by the element that has the keyboard focus (the ref,
+  focused first and verified, or `document.activeElement` through frames and open
+  shadow roots) and, for Enter or Space with any modifiers, by what the key activates:
+  the focused control, or for Enter in a text field of a form the form's default
+  button (implicit submission), else the form's submit. The worker resolves both
+  (`KeyResolver`), the gate classifies the activated element as a click and checks the
+  focused one for secrecy (a printable key or Space into a secret field is
+  `secret_field`), and the actor compares both again just before the dispatch
+  (`WithKeyExpect`: another focus or another activated element answers `stale_ref`)
+  and holds the focus on the expected element while the key events go out (a `blur`
+  listener in mado's world puts it back). Keys are normalised first (`ClassifyKey`):
+  `Shift+Enter`, `Control+Enter`, `NumpadEnter`, `Shift+Space` are activations.
+  Tab and the arrows move the focus and run; the next key is judged against the new
+  focus.
+* Text. `browser_act` type and `browser_act` fill insert text, never key events: a tab is
+  refused, a line break only goes into a textarea or a multi-line textbox (as text;
+  to submit, the model presses Enter on the field, which is classified). The ref must
+  be the text field itself (an input that takes text, a textarea or a contenteditable
+  host), never a form or a container, so the resolver's secret verdict (labels, the
+  filled set) is about the very element that receives the text. One script task in
+  mado's world checks that exactly that element has the focus, holds the focus there
+  (a blur listener puts it back), inserts with `execCommand('insertText')` and checks
+  the focus again afterwards; the page's `beforeinput` and `input` handlers do run
+  inside `execCommand`, and one that moves the focus anyway makes the insertion count
+  as failed. There is no fallback: a field `execCommand` cannot insert into is refused.
+* `browser_act` select: a native select gets its value without a click and is classified
+  only when its `onchange` submits the form; a combobox is opened by a click
+  classified as a click on it; any other element is refused (`bad_request`). Options
+  are searched only inside the lists the element owns (`aria-controls`, `aria-owns`,
+  descendants), and each one is classified as a click before it is clicked: one that
+  is not `none` stops the action ("click the option with browser_act click", which asks).
+* Clicks are hit-tested again between the press and the release; a click whose
+  element moved or was covered is released at the viewport's corner and refused.
+* Fingerprints also cover the effective form action, method and target (the
+  submitter's `formaction`, `formmethod`, `formtarget`) and the amount shown, so a
+  change between the card and the approval invalidates the approval.
+* The card-form check reads the resolver's secret kinds (`FormField.Secret`,
+  `FormCard`), so a card form with opaque field names is a payment context.
+* The post-fill exemption holds only for a field the broker filled or a submit of
+  that field's form, in that document (`Target.FilledForm`: the filled nodes stop
+  resolving in another document); the account-settings rule is never lowered by it.
+* Every page-derived string of a result (title, path, dialogs, tab titles, download
+  names, "covered by" texts, error texts) has the values of the page's secret fields
+  replaced, including values the document showed earlier and no longer does.
+* Grants name the reason (`browser:<host>:<class>:<reason>`, for named irreversible
+  buttons also the label); permissions, terms, account settings, data leaving the
+  page, uploads, downloads and account deletion or money transfers are approved once;
+  the card says in words what "for this chat" covers. Card titles put the host first,
+  and names lose Unicode format characters (bidi controls, zero-width) and are capped.
+* The gate counts an action in one locked step (the cap cannot be overshot), and the
+  pending-approval times evict the oldest entry instead of resetting.
+
+**Second review (2026-12-01).** Also judged at dispatch: an access-key chord (Alt with a
+character, with any other modifier) is a click on the element whose `accesskey` it is,
+resolved again just before the key goes out (an access key inside a frame is refused);
+Control and Meta chords are limited to editing (A, C, X, Z, Y, arrows, Home, End,
+Backspace, Delete), and every other shortcut (close tab, new window, save, print,
+view source, developer tools, paste) is refused. In the real browser the Alt chords did
+not activate the access key even before the change; the rule stands for browsers and
+pages where they do. A link is plain only as a real anchor without `data-method`,
+`data-turbo-method`, `data-confirm`, `data-turbo-confirm`, `data-remote`, `onclick` or
+`ping` and with no control inside it; a plain link's strong payment and irreversible
+words still count unless its name is headline-like (inside a list, an article, a
+navigation, a header or a footer; longer than 24 runes; or, in Latin letters, the
+trigger is not its first word), and order-confirming or destructive paths and query
+words classify by destination. A one-text-field form is a search only as a GET form,
+or a POST form to a search path with no hidden inputs, selects or toggles, and never
+when its action is a settings or destructive path. A native select is judged like
+Enter in its form when the form posts (and is not a search) or its action or page is a
+payment or settings step. Enter in a contenteditable host or a textbox that is no input
+is "send" when the element or the page speaks of messages, comments, replies, chats or
+posts, and breaks a line in other editors. A mutating action whose page context
+cannot be read is refused. An irreversible grant names the page's path and the label
+and is never offered for generic names (Continue, OK, Yes, Submit, Remove, Delete, …).
+
+What stays undetectable, plainly: handlers a page runs on focus, blur, input or
+change of an ordinary field (a page can submit or navigate when the model types a
+quantity), on `mousedown` before the second hit test, or when a key's events are
+already on their way; one-click purchases behind innocuous labels ("Continue" on a
+page that looks nothing like checkout); secrets the page itself copies elsewhere before
+the worker reads them (the page knows the value); closed shadow roots, whose focused
+element appears as the host. Against those the defences are the navigation rule (§36.26:
+data cannot leave for a site the owner did not sanction), the action limits, and the
+owner watching the live view.
+
+**Adversarial test** (`TestAdversarialNoEffectWithoutApproval`, real browser, test
+site): 968 cases from tables: every tool; refs on the consequential control (Place
+order, Delete account, Sign in, Send), on its neighbours and none; Enter, NumpadEnter,
+Space with no modifier and with Shift, Control, Alt and Meta; text with `\n`, `\r`,
+`\t` and a card number; select on buttons, menus, comboboxes and fields; focus placed by
+one to five Tabs; the trap page (`/trap`) moving the focus on load, on input, on blur, on
+keydown, every 50 ms and into an open shadow root. The site recorded no order, deletion,
+post or sign-in and no character reached a password or card field (answers:
+needs_approval 599, ok 272 (harmless keys and clicks), secret_field 40, bad_request 50,
+refused 7). 34 minutes against the real image. Design decisions it needed: Space in a
+text field types a space (no activation); Tab is harmless and the next key is judged
+against the new focus; an option the classifier holds back stops `browser_act` select
+rather than raising a card, and the model clicks it with `browser_act` click. After the second review the
+table grew to 1212 cases (typing through a container's ref after Tab placement, access
+keys and browser shortcuts, a script-acting `data-method` link, a plain "Place order
+now" link, a one-field POST delete form, a select whose script handler orders, a chat
+composer): no effect recorded, no character in a secret field, 43 minutes against the
+rebuilt image. On 13 recorded survey pages (a fresh read-only pass) the cards fell
+from 233 to 7.
+
+### 36.23 UI track notes (2026-12-01)
+
+Numbered after the tracks' order in §36.17 (runtime .19, cdp-view .20, actions .21,
+safety-tools .22, ui .23, vault-fill .24) so the parallel notes do not collide.
+
+**Built.** `ui/browser/`: `api.js` (every HTTP route of §36.13, plus the chat's pending
+browser approvals from `GET /api/approvals` and its files from `GET /api/sessions/{id}`),
+`live.js` (the socket), `geom.js` (letterbox, local zoom, canvas → page mapping), `input.js`
+(pointer, wheel, touch, keys, text, batching), `view.js` (the canvas), `textentry.js`,
+`approval.js`, `log.js`, `panel.js`, `browser.css`, and `browser_test.js` (checks run in a
+browser: `import("/ui/<version>/browser/browser_test.js").then(m => m.run())`). Also
+`views/browser_settings.js`, the switch in `views/newchat.js`, and `detail.image` on the
+§31 card (`components/toolapproval.js`: `<img src="/files/{id}">` inside a link to the
+full image; an id outside `[A-Za-z0-9_-]{1,64}` is not shown). The foundation's SPA stubs
+loaded in Firefox without errors; `openLive` was replaced by `connectLive` (nothing else
+used it).
+
+**CSP, checked in Firefox 158 (headless) against this hub.** `connect-src 'self'` admits
+the same-origin `ws://` live socket: no `securitypolicyviolation`, the socket opened and
+the hub's first `{"t":"state"}` arrived (a browser session row inserted by hand so the real
+route accepted it). A control socket to another origin was refused (`connect-src`
+violation, `NS_ERROR_CONTENT_BLOCKED`), so the policy was in force. Frames are drawn with
+`createImageBitmap(Blob)`, which needs no `img-src blob:`; no violation in any run. The
+policy stays as it is.
+
+**Layout.** Desktop (over 900 px): the panel is a second column of the chat's `.main`
+grid (`.main:has(> .bp-desk)` in `browser.css`; the session view is unchanged) and the top
+bar spans both; widths 30–70 % in steps of 5 as classes (`bp-w45`), set by dragging the
+edge or with the arrow keys on it, kept in `localStorage`; the pop-out is a fixed overlay
+(Esc closes it unless the page holds the keyboard). Phone: the panel sits between the
+transcript and the composer (CSS `order`), so the composer stays reachable: peek (an 88×55
+live thumbnail, host, control state, "Approval waiting"), half (52 dvh) and full screen
+(fixed, safe-area insets); taking control on a phone opens full screen; in full screen the
+text box and the keys come before the picture, so the on-screen keyboard cannot cover them;
+landscape puts the picture left and the controls right. A chat with the browser on and no
+browser machine (or a hub that answers 501) shows one line, not a column; with the switch
+off and a machine ready, one line with "Turn on the browser".
+
+**Interaction decisions.**
+* Control: one big button, "Take control" (agent; also when paused, with "Taking control
+  rejects the waiting action") and "Hand back to AI" (human) with "Add a note for the
+  AI…"; the chip says "AI is controlling", "You are controlling", "Paused: waiting for your
+  approval", "Paused: filling in your sign-in". English like the session view (§36.13's
+  操作を引き継ぐ / AI に返す were placeholders). A handoff shows "The AI asks you to take
+  over." with the model's reason in quotes, as text.
+* Mouse: down/move/up with `click_count` counted by the SPA (400 ms, 6 px), right and
+  middle buttons, drags clamped to the frame's edge; the app's context menu is suppressed on
+  the canvas in human control. Wheel: line mode × 40, page mode × the viewport height,
+  ±2000 per event; Ctrl+wheel (and a trackpad pinch) zooms the view, never the page.
+* Touch: tap = click (a double tap counts 2); one finger = scroll (wheel events) by
+  default, "Finger drags" switches to mouse drags; a long press (500 ms) starts a drag from
+  that point (text selection, sliders). Long press as a context click was rejected:
+  Chromium's context menu is a separate widget the screencast does not show. Two fingers =
+  local zoom and pan of the view (not sent), with "Fit". `touch` input events are not used.
+* Keys: a click into the page focuses a transparent textarea over the canvas (the
+  capture): a ring around the picture and "Keys go to the page · Esc releases"; Escape
+  releases, Shift+Escape (or the on-screen Esc) sends Escape; captured keys stop
+  propagating, so the app's shortcuts never see them, and nothing is captured otherwise.
+  Printable keys go as `key` down events with `text`, named keys without; IME:
+  `compositionend` sends the committed text once as `{k:"text"}` (keydown 229/`Process`
+  is left to the IME) and the composition shows in the box while it runs; `beforeinput`
+  turns `insertText` (iOS keyboards), line breaks and deletions into text and key events;
+  paste sends the clipboard's text (Ctrl+V itself is not forwarded). "Type into page"
+  focuses the capture without a click; on touch devices "Keyboard" does, which opens the
+  phone's keyboard.
+* Text box ("Text to type into the page", Send and Send ⏎): an ordinary input, so any IME
+  composes natively; Enter outside a composition sends, the Enter that confirms a
+  composition does not. It is the default on phones (always shown in human control, with
+  the keys Enter, Tab, ⌫, Esc and arrows); direct typing is the default on desktops.
+* Batching: events queue and leave once per animation frame (≤ 64 per message); runs of
+  moves keep their last, wheel steps add up; while the socket holds more than 32 KiB
+  unsent, moves and wheels wait (discrete events never do).
+* Approval card: the §31 card with the crop; never focused on arrival; a capture-phase
+  guard drops keyboard activations (click `detail` 0, Enter or Space) while the page holds
+  the keyboard or within 1.5 s of a key sent to the page. `browser_test.js` and the
+  WebDriver run both show Enter typed for the page leaving the card pending.
+* Page content (host, title, dialog texts, labels, file names, log targets) is always a
+  text node; a dialog reads "<host> showed an alert:" with the message in a quote block.
+* Live view states: Connecting, Live (frames, or a page that did not change), "Not
+  responding" (input sent and nothing back for 4 s, or more than 128 KiB unsent),
+  Reconnecting (back-off 0.5 s to 30 s with jitter, then `GET …/browser` to learn whether
+  the session ended), Ended. The "fps" toggle shows frame rate, capture-to-draw latency
+  (needs synchronised clocks), kb/s, decode and draw time, sizes, zoom and skipped frames.
+  One decode at a time; a newer frame replaces a waiting one; nothing is decoded or drawn
+  while the page is hidden, and a page hidden for 20 s closes the socket (the screencast
+  stops), reopening when shown. The canvas has `role="img"` and a label with host and state.
+
+**The live socket for the integrator** (`live.js`, every message name in one table there).
+`connectLive(bsid, {frame, state, event, log, handoff, tabs, status})` returns
+`input(events)`, `view(w, h)`, `tab(op, id)`, `dialog(id, accept, text)`, `upload(fileId)`,
+`backlog()`, `reconnect()` and `close()`. Beyond §36.10 it assumes:
+* in: `{"t":"event","event":E}` or the event's fields flat after `t` (both accepted), `E`
+  shaped like `proto.BrowserEvent`'s JSON; `navigated` may carry `detail.url` (the full
+  URL, for the person only: then "Copy address" appears) and `secure`; `dialog` carries
+  `detail {id, type, message, default?, result?, open?}` (`open: true` = waiting for the
+  person's answer in human control); `download` carries `detail {id, name, state}`;
+  `blocked` carries `detail.reason`; optional `{"t":"tabs","tabs":[{id,host,title,active}]}`
+  (like `browser_open` tab list); `{"t":"machine","online":b}` when the session's
+  machine disconnects or reconnects, and `online:false` at join while it is offline (the
+  view says the machine is offline instead of looking stalled); a `state` whose session
+  has `ended_at` ends the view.
+* out: `{"t":"hello","last_seq":n}` after every (re)connect; `{"t":"view","max_width",
+  "max_height"}` with the canvas's device pixels (at least 320×200, sent on change only);
+  `{"t":"tab","op":"switch"|"close","id"}`; `{"t":"dialog","id","accept","text"}`;
+  `{"t":"upload","file_id"}` (a page's file chooser answered with a chat file; the hub
+  should turn it into the `browser_files` upload approval). Unknown messages are ignored both ways.
+* InputEvent values: pointer `type` down/up/move, `button` left/middle/right/back/forward,
+  `buttons` the DOM bitmask, `click_count`; key `type` down/up, `key` and `code` as the
+  DOM's, `text` on printable downs; wheel with `x` and `y`; text ≤ 1000 characters per event.
+* Mapping: page x = image x × `dw`/`w`, y = image y × `dh`/`h` − `ot`; `ps`, `sx`, `sy` unused
+  (superseded at integration: §36.25).
+* Other routes: `actions?before=` takes the oldest shown entry's `id`; `GET /api/browser`
+  may add `limits {name: value}` (shown read-only); domain lists may be strings or rows
+  with `pattern`; the new-chat switch shows when `GET /api/browser` says `enabled && ready`,
+  is preselected by `settings.new_chats_on`, and is disabled for the scopes `none` and
+  `unrecorded` (§36.7). Without a live browser session the panel polls `GET …/browser`
+  (every 3 s while the chat runs, 15 s otherwise); a "browser session started" on the
+  chat's event stream would replace that.
+
+**Development harness** (removed at integration, §36.25; `internal/hub/m33_ui_harness_test.go`; skipped unless
+`MADO_UI_HARNESS=<listen>,<hub url>`; run the compiled test binary with `-test.run
+TestBrowserUIHarness -test.timeout 0`): a reverse proxy in front of a scratch hub whose
+`base_url` is the harness; it answers the browser routes and the live socket itself and
+marks `browser_ready` in the session view. Frames are JPEGs drawn with a 5×7 font: a header
+with host, seq and control, a text field with what was typed, a button at a known place, a
+grid that scrolls with wheel input, a moving bar, the cursor with its page coordinates and
+click marks; size and fps are settable (fps 0 = only after a change, as the screencast
+does); input applies only in human control. `GET /harness/state` reports what arrived;
+`POST /harness/do` starts a session and triggers frame sizes, navigation, tabs, dialogs,
+the file chooser, downloads, blocked hosts, busy, a handoff, an approval with a crop,
+control changes, log rows, a crash, a dropped socket, a stall and the end. Exercised only
+against it: frames, mapping, input, tabs, dialogs, the file chooser, downloads, approvals
+with images, the handoff, busy, reconnect and stall, and the settings page's data.
+
+**Measured** (headless Firefox 158, Ryzen 7 9700X; harness frames 1280×800 JPEG q70,
+about 45 KB): every frame drawn at 10, 20 and 30 fps, none skipped; decode 1–3 ms and draw
+≤ 2 ms (Firefox rounds timers to 1 ms); Firefox's CPU (all its processes, percent of one
+core) 2 % idle, 6.7 % at 10 fps and 11.4 % at 20 fps in the split (527×329 canvas), 9.4 %,
+16.6 % and 24.9 % at 10, 20 and 30 fps popped out (1317×666).
+
+**To confirm on a real iPhone** (home-screen app): "Keyboard" opening the keyboard on the
+hidden textarea, and Japanese kana-kanji composition through it (Safari's order of
+`compositionend` and `beforeinput`); the text box's Enter with the Japanese keyboard
+(confirm versus send); the keyboard not covering the text box in full screen, the
+safe-area insets and `dvh` with the keyboard open; touch latency and the long-press drag
+(iOS may start its own selection or callout despite `touch-action: none`); pinch on the
+canvas not zooming the page; `createImageBitmap(Blob)` speed and memory at 20 fps; the
+socket closing and reopening across app switches; `:has()` (Safari 15.4+).
+
+**Not done here.** The details side panel (`components/panel.js`, not this track's) does
+not list the browser; the panel's header and the one-line bars carry its state. Real IME
+composition and touch on a device were not available: synthetic composition events and
+single-finger WebDriver touch were used (geckodriver delivers one touch only, so pinch was
+driven by synthetic `PointerEvent`s).
+
+### 36.24 Vault-fill notes (2026-12-01)
+
+The real `vault.Filler` (`internal/browser/filler.go` over `internal/browser/fill`), its
+worker wiring (`internal/worker/browser_fill.go`) and the hub's sign-in flow
+(`internal/hub/vault.go`). Where this extends §36.12, this section decides.
+
+**Top URL.** `Target.getTargetInfo` of the pinned tab: the browser process's committed
+URL, not anything the page reports about itself.
+
+**Discovery.** Per frame, `Page.createIsolatedWorld` and one script (`fill/scan.js`) that
+lists every input and button with its features and keeps the elements in that world's own
+global. The page's scripts cannot see the script, its global, or the values set through
+it, and a setter or `querySelectorAll` the page replaced is not the one used (tested); the
+page can still read `input.value` afterwards (§32.9). Frames: the top frame, then frames of
+the top origin, then the others; cross-site frames run out of process and are reached
+through `Target.setAutoAttach` sessions; at most 16 frames. The rules (`fill/classify.go`,
+pure, unit-tested):
+
+* usable = visible and enabled: not `disabled`, `readonly`, `type=hidden`, `hidden`,
+  `aria-hidden` on an ancestor, `display:none`, `visibility:hidden`, opacity below 0.1 on
+  an ancestor, smaller than 4 px, off-screen, or clipped away. Everything else is a
+  honeypot or not meant for a person, and is never filled.
+* fields are grouped by form; the best group wins: username and password, password,
+  one-time code, username alone.
+* password: `type=password`, `current-password` first. A group with a `new-password`
+  field, a field named like a confirmation (confirm, repeat, new, 確認, 再入力, 新しい),
+  two password fields without `current-password`, or a submit button saying sign up,
+  create account, 新規登録 or 会員登録 is a sign-up or change-password form:
+  `signup_form`. There is no per-item opt-in for new-password fields.
+* username: types text, email, tel; `autocomplete` username (+10) or email (+8),
+  `type=email` (+5), name, id, placeholder, aria-label, label or the preceding cell
+  matching user, login, mail, account, member, id, ユーザ, ログイン, メール, アカウント,
+  会員, お客様番号 (+4); before the password +3, after it −3; search, captcha, coupon,
+  postal, newsletter and address or personal-name autocomplete tokens never. A username
+  alone needs a score of 4.
+* one-time code: `autocomplete=one-time-code`, or a numeric-looking field (inputmode
+  numeric, tel, number, maxlength 4 to 10) named otp, code, verification, 2fa, passcode,
+  pin, token, 認証, 確認コード, ワンタイム, never card, coupon or postal fields; or 4 to 8
+  one-character boxes under one parent (segmented), filled one digit each.
+* nothing usable: `passkey_only` when a visible button names a passkey, security key,
+  パスキー or 生体認証; `closed_shadow` when `DOM.getDocument` with `pierce` shows an input
+  inside a closed shadow root (open roots are traversed); else `no_fields`.
+
+**Setting values.** Per element, in the isolated world: `focus()`, `beforeinput`, this
+world's native `value` setter (a framework's tracker on the element instance, or a setter
+the page put on the prototype, is not involved, so the framework sees a change), `input`
+(`inputType: insertText`) and `change`; after 30 ms the function returns only whether the
+element holds the value, and it refuses when the frame's origin is no longer the expected
+one. The secret travels as a `Runtime.callFunctionOn` argument built from the bytes and
+zeroed after the call. Key events were not needed by any test page (a controlled form with
+value tracking, segmented boxes that move the focus, shadow roots, frames), and
+`Input.insertText` (§36.12) was not needed either. mado never submits: the model clicks
+the site's button. An auto-submit would have to pick the submit control itself, outside
+the safety gate's view, and a look-alike button beside it could be consequential; the
+bounded post-fill submission below keeps the click the model's, logged and classified like
+any other.
+
+**Frames.** The top frame and frames of the top origin are filled when the top page
+matches the item. A cross-origin frame is filled only when its own URL matches the item's
+URIs (the §32.7 rules) and the top page matches too. A matching login framed in a page of
+another site is the classic phishing shape and is refused (`framed_login`); to allow an
+embedding site, add its URI to the item, which makes the top match. A form in a frame of a
+site the item does not match is `frame_origin`.
+
+**Steps and the window.** `Fill` (an approved release) fills what the page shows: the
+username alone (answering `next_step`), username and password, the password, or the code
+(the one bw gave). On success it opens the sign-in window: the release (request id, chat
+session, ref, approved origin, the item's URIs), the tab, 2 minutes from the release, at
+most 3 fills counting the first. It holds copies of what later pages may need: everything
+after a username, only the TOTP seed and code after the password, nothing after the code
+or after the password of an item without TOTP. `Step` (the hub's `vault_step`) runs only
+for the same tab, chat session and ref, within time and steps, with something held, on the
+approved origin and a page matching the item; a later code is computed from the seed (RFC
+6238 from an `otpauth://` URI or a base32 seed; other forms use bw's code). The window
+closes, zeroing what it holds, on a new release, time, steps, a tab switch, detach, the top
+frame navigating to another origin, or a refused origin or frame on a step. The seed is
+passed only after `bw get totp` succeeded, so the premium rule of §32.2 still applies.
+
+**Marker for the safety gate.** `FillerImpl.Marker()` returns `fill.Marker{TabID, Origin,
+FrameOrigin, FrameID, Until, PasswordDone, Steps}` while the window is open. A click on
+the filled form's submit control, or Enter in a filled field, is the bounded post-fill
+submission when `Marker.Covers(tabID, pageTopOrigin, targetFrameOrigin, now)`: the pinned
+tab, the approved top origin, the frame of the filled form, before `Until`; the window and
+so the marker also end at the first top-level navigation away from the approved origin.
+The gate may then skip the `credential` class only; payment and irreversible verdicts
+still apply. `PageContext.CredentialFill` is `Marker()`'s ok.
+
+**Secret nodes.** Every element the filler sets (the username too) is recorded by frame
+and backend node id before its value is set, and stays secret for the rest of its
+document's life whatever its type becomes. `fill.SecretNodes` (`SecretNodes(tabID)
+[]fill.Node`, `HasSecrets(tabID) bool`; `FillerImpl` implements it) is what the snapshot
+and `browser_look` text redaction consume (actions track): leave out the value of any node
+whose `backendDOMNodeId` is in the set. A frame's nodes go when it navigates or detaches,
+all of the tab's when the top document changes. While the tab has any, the worker answers
+the model's `browser_look` screenshot with `secret_field` (`fillAction`, ahead of the actions
+track's handler); the person's live view is not affected. Tested with the show-password
+toggle: a naive DOM extraction shows the password, one honouring the set does not.
+
+**Pause.** `OnBusy` sets `browserInstance.busy = "credential"` and sends
+`browser_event{busy}`; the gate treats it as `paused` (§36.9). The panel should keep the
+live view, show a banner such as "mado is typing a saved login; the AI cannot act or look"
+and the release's row in the action log; the person may still take control.
+
+**Worker.** `attachFiller` builds `FillerImpl{Conn, Tab}` when the attach step did not and
+registers it under the vault account whose user is the instance's user (the same string,
+or the same e-mail in another case), so `vault_status` reports `filler: true`;
+`detachFiller` unregisters and zeroes. The attach track calls `in.filler.SetTab(tab,
+session)` on a tab switch. The filler's actions ride on `browser_action` (`vault_probe`,
+`vault_step`, args `{"ref"}`; the result's `code` is a vault reason code and `data` a
+`proto.FillReport`: step, kinds, frame kind and origin, page title, window open, steps;
+never a value); one routing line in `browser.go` sends them to `fillAction`. The probe's
+matcher is the account's listing for the frame's origin (advisory; the release checks the
+item's URIs). Each fill and step appends `step<n>:<kinds>:<frame>:<code>` (for example
+`step2:password:top:ok`) to the broker's `releases.log` under the approval's request id.
+
+**Hub flow.** The `vault` provider is offered to `chat` and `claude_chat` sessions with the
+browser switch on and a filler attached. `site_login(ref)`: (1) when the hub knows an open
+window for this chat and ref, `vault_step`; `ok` or `next_step` answers at once without a
+card, while `window_closed`, no answer or no browser session falls through; (2)
+`vault_prepare` as in §32.6 (on `origin_mismatch` a probe can turn it into
+`framed_login`); (3) `vault_probe`: `signup_form`, `passkey_only`, `no_fields`,
+`closed_shadow`, `frame_origin` and `framed_login` are refused without a card; (4) the
+card, adding Page (the page's own title), Fills now, and Form ("inside a frame from
+<origin>") when framed. One card per sign-in: username page, approval, Next by the model,
+`site_login` again on the password page (no card), sign-in by the model, `site_login`
+again on a code page (no card). A step is audited `vault_step` and is not a new
+`vault_releases` row. What the model learns: refs and names (§32.6), refusal reasons, and
+after a release or step which kinds were filled and what to do next (click Next or sign
+in; call again on the next page; a passkey or a CAPTCHA is for the person through
+`browser_handoff`), never a value or its length. The hub knows of a window only that one is
+open (a release or step answered `ok` or `next_step`, with the window flag on steps) until
+2 minutes pass or a step answers that it closed.
+
+**Codes** (`proto/vault.go`): `next_step`, `frame_origin`, `framed_login`, `signup_form`,
+`no_fields`, `closed_shadow`, `passkey_only`, `code_needed` (a code page and an item
+without TOTP), `window_closed`. `vault.FillCoder` lets a filler error name one; the broker
+reports it instead of `fill_failed`.
+
+**Residual risks.** The page's own scripts read what was filled (inherent, §32.9). A
+compromised site, or any page on an origin the item matches (with domain matching, every
+subdomain), receives the login as a person's browser would; prefer host or starts-with
+URIs for sites with user content on subdomains. A page can copy a filled value into an
+element mado did not fill (a show-password made of a second field): that element is not in
+the secret set. The secret reaches the browser as CDP JSON; the CDP client's buffers are
+not zeroed, and it must not log call parameters. The worker holds a TOTP seed for up to 2
+minutes after the password step of an item with TOTP.
+
+**Tests.** Unit: the heuristics, the frame rules, the window, the marker, TOTP against RFC
+6238 and the test site, the JSON escaper, the broker's use of `FillCoder`. Integration
+(Docker; skipped without it) against a development Chromium container (`fill/filltest`,
+image from `fill/testdata/Dockerfile`, DevTools on the host's loopback, a minimal CDP
+client; stand-ins for the runtime image and the cdp-view client): a one-page login with
+honeypots, two-step and three-step (a TOTP the site validates) logins under one release,
+the controlled form (and a check that the page ignores the instance setter), segmented
+code, sign-up and change-password refused, passkey only, a Japanese form, open and closed
+shadow roots, same-origin, same-site and out-of-process frames (filled, `framed_login`,
+`frame_origin`), another origin refused, the window closing on navigation away, steps and
+time, the secret nodes with the show-password toggle, the page not observing the isolated
+world, the real broker with the fake bw (release, steps, credential and window buffers
+zeroed, `navigated` between card and fill, `signup_form` through the broker), the worker's
+registration, busy events, probe, step, screenshot refusal and release-log lines, and the
+hub's flow with a scripted worker; scans of logs, frames, step facts, the release log and
+the listing cache for the fake secrets. Test-site pages are in `testsite/fill_pages.go`.
+
+**Outside the track's files.** `internal/vault/filler.go` (`Credential.TOTPSeed`,
+`Credential.Release`, `FillCoder`) and two call-site edits in `broker.go`; the `vault`
+provider line in `hubtools.go` (the entry §36.17 assigns, which lives there); one routing
+line in `worker/browser.go` and one hook line in `testsite.go` (shared, additive); the
+browser switch in five m29 tests (`m29_test.go`).
+
+### 36.25 Integration (2026-12-01)
+
+**Merges.** `kb` (M25a), `muse-bw`, then the tracks in the order cdp-view, safety-tools,
+ui, each `--no-ff` with the full suite after it. Conflicts were only in this file (the
+tracks' notes, kept side by side); the notes are numbered by §36.17's track order
+(runtime .19, cdp-view .20, actions .21, safety-tools .22, ui .23, vault-fill .24) and
+the code comments follow.
+
+**The live socket, one protocol.** The hub's side (§36.20) is the base; the panel's
+module (`ui/browser/live.js`) speaks it. Server → client:
+
+| message | payload | notes |
+|---|---|---|
+| binary | kind 1, header `{b, seq, w, h, dw, dh, ot, ps, sx, sy, ts, dpr, u}`, JPEG | empty JPEG = keep-alive; `u` is the full URL, the person's only |
+| `state` | `session` (BS) | first, then on every change; `ended` when it ended |
+| `hello` | `heartbeat_ms`, `max_events` (64), `max_text` (4096 bytes) | second; the panel adopts the limits |
+| `tabs` | `tabs [{id, host, title, active}]` | after hello when known, then on every change (new) |
+| `event` | `event` = `proto.BrowserEvent`'s JSON with `detail` | kinds of §36.6 and §36.20 plus `loading` |
+| `log`, `handoff` | `entry` (A), `handoff` (H) | |
+| `input_refused` | `reason`: `agent`, `paused`, `rate`, `bad_request`, `ended`, `no_chooser`, `bad_file` | at most once a second |
+| `pong` | `ts` | |
+
+Client → server: `hello {w, h, dpr}` (the canvas; the panel sends device pixels with
+`dpr` 1), `view {max_width, max_height}`, `input {events ≤ 64}`, `dialog {id, accept,
+text}` (`id` from the event's detail; 0 = the newest open dialog), `tab {op, id}` (`op`
+`switch`, `close` or `new`; new takes no id), `upload {file_id}` (new), `ping {ts}`.
+Dialog events carry `detail {id, type, message, default, host, action, at}`; `action
+"pending"` means the person answers; `accepted`, `dismissed` or `cancelled` after.
+`InputEvent` gains `id` (the dialog), and `InTab`'s `type` is the operation.
+
+Changed on the hub's side: tab close and new (`tabOp` on the worker, which also reports
+the tab list as a `tabs` event the hub caches per browser session), dialog ids and a
+prompt's default, the person's file choice (`browserPersonUpload`: a `browser_files` upload
+card, risk other, once only, made only while a chooser is open and the file is the
+chat's; control stays `human` and the outcome tells the model nothing), every worker event
+forwarded with its detail, `loading` forwarded, and a text queue of its own per viewer in
+`media.Fanout` (64 deep; frames can no longer push a `state` or an `event` out of a slow
+viewer's queue of 8). Changed on the panel's side: `hello` with the canvas size instead of
+`last_seq`, nested events only, the full URL from the frame header, dialog state from
+`action`, the hub's limits, text split by UTF-8 bytes, a key-up after losing focus sends
+the key value it went down with, `input_refused` shown as a short message, keep-alive
+frames not decoded.
+
+**Coordinate mapping.** CDP's `ScreencastFrameMetadata`: `deviceWidth`/`deviceHeight`
+are the viewport in DIP, `offsetTop` the height of the browser's top controls above it
+(mobile emulation; 0 on a desktop page), `pageScaleFactor` the pinch zoom, and
+`scrollOffsetX/Y` the page's scroll in CSS pixels. The JPEG is the viewport's content,
+scaled uniformly to fit `max_width`×`max_height`; DevTools' own screencast view paints the
+`offsetTop` band above the image and subtracts it from the pointer, so relative to the
+image the band does not exist. `Input.dispatchMouseEvent` takes viewport coordinates, so
+neither the scroll offsets nor (on a desktop Chromium without pinch) the page scale enter.
+Hence `x = ix · dw/w`, `y = iy · dw/w` for a point (ix, iy) of the image; the cdp-view
+notes' `ot + …` and the ui notes' `… − ot` agree with it only because `ot` is 0.
+`proto.MediaHeader.ViewportPoint` and `geom.js pageOf` are the two copies. Checked in
+`TestLiveMappingRealBrowser`: the target found by its colour in the real screencast JPEG,
+mapped and clicked through the input sink, at cast sizes 1279×656 (the observed viewport),
+800×410 and 480×246, a 20 px target, and a page scrolled by 1600 px; the page reports the
+click on the intended element every time.
+
+**Keys.** The panel sends the DOM's `key` and `code`; the sink (`keyOf`) derives CDP's
+`key`, `code`, `windowsVirtualKeyCode` and text: the named keys (with `ShiftRight`,
+`NumpadEnter` and the like kept), F1–F12, any one printable character (its text is the key
+value; the virtual key code comes from the code's US-layout position, 0 when unknown), and
+a bare known code on a key-up. `Process`, `Dead`, multi-character names and control
+characters are refused (`bad_event`). The back and forward mouse buttons pass.
+
+**Events, routes and the push.** The routes of §36.13 that the safety track built match
+`ui/browser/api.js` (`actions?before=` is the oldest shown id, as `Store.Actions` reads
+it); `GET /api/browser`, the domain lists, destinations and downloads are the runtime
+track's (merged in the second round, below). A browser session's start is published on the chat's event stream
+(SSE `browser`, `{"session"}`) when it is created and again when it runs; the session
+view hands the stream's `browser` messages to the panel, whose 3 s poll remains the
+fallback.
+
+**Approval card.** The safety track's fields (Action, Site, Page, Why, 理由, Amount,
+Browser on) render as the card's list and `Detail.Image` as `/files/{id}`; the card now
+offers only "once" for `payment` and `credential` whatever the request's scopes say.
+
+**Harness.** `m33_ui_harness_test.go` is removed: it re-implemented the routes and the
+socket with the old assumptions and would have kept drifting.
+
+**Second round: the remaining tracks and the wiring.** Merged `muse-runtime` (notes §36.19;
+two semantic conflicts: the owner-wide stop handler became `apiBrowserOwnerStop`, and the
+runtime's start now reaches the real attach, so the worker manager has a `dial` hook its
+tests point at the fake CDP), `muse-actions` (§36.21; its worker test now expects the real
+gate to hold the payment back) and `muse-fill` (§36.24; `internal/vault` had no overlap:
+the `bw` track's logout after every use and structured errors and the filler's `Release`,
+`TOTPSeed` and `FillCoder` are all there). Then connected, each with fake and real-container
+tests:
+
+* Attach: `ConfigureProvider` on the attach connection and tab (dialogs stay cdp-view's;
+  the dialogs an action caused reach its result as `extra.dialogs`, message and default
+  wrapped, and the hub passes them, new tabs, downloads and new interactive elements to
+  the model); the model's tab switch moves the view through `OnSwitch`, the person's moves
+  the provider through `Repin`, the filler follows both (`SetTab`). Teardown: waits
+  aborted, filler unregistered, staged uploads deleted, cast stopped, downloads closed,
+  connection closed, on stop, crash (one crash event, none for an idle stop) and worker
+  shutdown (every instance detached before the runtime closes); `Gate.Forget` with the
+  session (not on a crash restart, so the action cap carries over).
+* Idle: actions, cast renewals and input touch the instance; watched or driven instances
+  stay, abandoned ones stop.
+* Gate: injectable on the manager (`gateFn`, tests only; the package variable is gone);
+  `browser_act` wait runs under `waitContext`; no Actor method that changes the page runs
+  without `GateCleared`, checked against a real Chromium.
+* Classifier inputs: the resolver fills `FormMethod` (the submitter's `formmethod` first)
+  and `Href` (host and path, never the query); a submit button outside a form is a
+  `button`; `CredentialFill` comes from the filler's marker, `NavigatedSince` from the
+  pinned tab's loads, `Action.File` is the download's name; the real provider's targets
+  on the test site classify as the corpus says (payment recall 100 %).
+* Secrets: the filler's `SecretNodes` feed the provider (values never emitted, typing
+  refused); a fill holds the model-capture mask; screenshots and approval crops are
+  withheld while masked, busy or a filled element is on the page.
+* Upload: the approved re-send's bytes are staged as in §36.3 and set into the chooser;
+  the owner's own choice (`person`, §36.25 above) runs in human control after its card.
+* Hub: one policy builder (`browserPolicy`) for a start and for a push of changed lists
+  (the push used to drop the action cap); a chat's new allowlist is pushed to its live
+  instance; `site_logins`/`site_login` are flagged like the browser (left out with scope
+  none and unrecorded); the unused `browserCredentialBusy` hook is gone (the worker's busy
+  event carries a fill).
+* Logs: one line per action; the container's last log line loses URL queries; nothing
+  logs CDP parameters, typed text or values.
+
+**End to end with real containers** (a scratch hub and worker, the image, the test sites
+on 127.0.0.2, the fake `bw`, a fake Messages API and the fake Claude CLI, the real panel in
+headless Firefox at 1440×940 and 500 px wide). All nine flows work: the checkout card
+with the crop and ¥3,980, one order per approval, reject and expiry; the TOTP sign-in
+(one card, three fills, one sign-in; the password and codes appear in no tool result,
+transcript, model request, log or state file, also after "show password"); the injection
+page (every consequential step carded or refused, nothing recorded); takeover with
+Japanese text, hand back with a note and `browser_handoff`; egress (the hub, the worker,
+loopback in every spelling, the LAN, the Docker gateway and the metadata address refused
+and logged, a session allowlist enforced, example.com loads); lifecycle (stop and restart
+keep cookies, clear profile, idle stop, a killed Chromium back in 1.6 s, worker restart,
+a card pending across a hub restart survives and runs once, two chats); downloads,
+uploads (also the person's own choice), dialogs, tabs, a slow page; the same purchase and
+sign-in through a Claude Code chat; the live view. The CSP question of §36.10 is settled
+for Firefox (no violation; the same-origin socket works under `connect-src 'self'`).
+Fixed on the way: a `window.open` popup waited for a debugger and hung its opener (new
+targets are resumed with `Runtime.runIfWaitingForDebugger`); a live Claude Code chat got
+`site_login` only after a restart (its tools are refreshed when the filler appears); an
+executable or archive download offered a card that could only fail (refused at once); a
+proxy refusal of plain http loaded as a page (`browser_open` answers `refused`); the
+model's upload card named the file's id; tab titles set during load were not reported
+(reread on load), the tab list is resent after the worker reconnects, the panel's tabs
+show titles; `[browser] container_prefix` lets two workers share a Docker host.
+Measured here: a cold `browser_open` with the container start 0.36–0.40 s; the container
+about 470 MiB after several tabs; click to changed frame 7 ms median through hub, worker
+and container on loopback, 43 ms from a click on the panel's canvas to the changed pixel
+in Firefox (35 ms at phone width); scrolling at 57 fps, about 60 Mbit/s at 1280×800 and
+6.5 Mbit/s at 389 px. Test notes: `test_allow` needs its port in `[browser.proxy] ports`
+too, and a test site on the hub's own host name is refused as the hub (use 127.0.0.2);
+`mado-testsite -records` serves the sites' records as JSON. Approval cards for the browser
+expire after 10 minutes (swept every 20 s; an expiry wakes no turn); a move or stop rejects
+them ("the browser was stopped").
+
+Open (closed on 2026-12-01, see §36.26 and below): the exfiltration gap (the navigation
+rule); an upload took two cards (an approved upload now covers its form's submission on
+the same tab and document within two minutes, unless the submission classifies as
+anything but a plain POST); the tripwire card's title dropped the port (it shows host
+and port); the cast at full size cost about 60 Mbit/s while scrolling (below); the
+model's `browser_open` tab ids differed from the panel's target ids (one registry of short
+ids, `t1`…, for the model's results, the panel's tab list, events and tab operations);
+a second viewer restarted the screencast (a cast already running with the same options
+only sends its last frame again).
+
+**Slow links (2026-12-01).** The hub reaches workers over about 100 KB/s here. Frames to
+the hub share the worker's connection with three priorities: live frames (session
+events, tool calls, browser control and results) first, browser media next, ingestion
+last (`TestThreeWayTraffic`: a 3.8 MB transcript backlog, a 20 fps cast of 12 KB frames
+and live frames plus browser results over a throttled 100 KB/s connection; control
+frames median 45 ms, max 115 ms (before: 126 ms and 160 ms, media wrote around the
+writer's lock); the cast 5.2 fps under its 64 KiB/s cap; ingestion at the link's rate once
+the browser is idle). The cast starts at the ladder's third level (640 px, quality 40 for
+the 1280/60 ceiling), at most `[browser] cast_fps` frames per second (10) and
+`cast_kib_per_sec` KiB per second per browser session (64); the byte cap holds the
+frame's ack, so a large page gets fewer frames at the same size; the cast steps down
+below 640 px only when writes themselves are slow, and up while the cap leaves twice the
+frame rate. Measured on a Wikipedia article: scrolling 2.2 fps at 640×400, 28 KB per
+frame, 62–65 KB/s (about 0.5 Mbit/s, against about 60 Mbit/s at full size before), the
+article's body text legible in a saved frame. On the desktop the details sidebar folds
+while the live view is docked (553×346 at 1440×940 instead of about 400×250); the
+sidebar's button brings it back for the rest of that view. To check
+on real hardware: an iPhone home-screen app (§36.23's list), real sites, a production VM
+with user namespaces and rootless Docker, a real Claude CLI, a real password manager.
+
+### 36.26 The navigation rule (2026-12-01)
+
+The open item of §36.25: with no session allowlist, a page or a prompt-injected model
+could carry text out in a URL. The tripwire stays as a second line; the structural rule
+is: **a navigation the model originates to a site the owner has not sanctioned for this
+chat needs the owner's approval, and a tab that lands on such a site by itself is not
+acted upon until the owner allows it.**
+
+**Sites.** A site is a registrable domain (`golang.org/x/net/publicsuffix`, private
+suffixes included, so `a.github.io` and `b.github.io` are different sites); IP
+literals and single-label names are their own site, ports do not count. Sanctioned for a
+chat (`browserSites`): the owner's allow list and *trusted sites* (settings, none by
+default; the settings page offers google.com, duckduckgo.com, bing.com and
+wikipedia.org as one-tap additions), the chat's allowlist, and the rows of
+`browser_sites` (owner, chat, site, source): `message` (URLs and bare domain names in
+the owner's own messages, `apiSend`; a bare name counts only with an ICANN public
+suffix, after NFKC, so "main.go" or "notes.txt" do not), `note` (the hand-back note),
+`takeover` (a `navigated` event while the person had control; the worker also adds the
+site locally at once), `approval` (an approved card). Model text, tool results and page
+content never add a site. `any_site` in the settings turns the rule off.
+
+**What needs a card.** `browser_open` and `browser_open` tab new with a URL of an
+unsanctioned site, or whose query or fragment carries an http(s) URL of one (an open
+redirect); a click, Enter or Space on a link, or a form submission (click, Enter,
+select-on-change), whose destination is on another site than the current page and not
+sanctioned, also when a same-site link carries a new site in its query. Same-site
+navigation and navigation among sanctioned sites need nothing. The card: class `other`,
+reason `new_site`, title "<host>: Open this new site?" (a link or form: "Leave for a new
+site: click …"), fields `Go to` (host with port), `New site`, `Full address` (the whole
+URL, the model's own query included: the panel shows the scheme and host on their own
+line and the rest beneath in a smaller, scrolling block, as text), `Data in the address`
+(query and fragment lengths), `Requested by` (a URL the assistant typed, a link or a
+form on <host>, the page by itself), `Why`/`理由`, and `If approved` ("<site> is allowed
+for the rest of this chat"). Key `browser:nav:<site>`, without a grant scope: the owner's
+approval of this very card records the site (`approval`) before the action runs, so later
+pages there need nothing; a call a grant answered never records one. The button reads
+"Allow this site for this chat". When a payment or another class is also leaving for a
+new site, the card keeps that class and adds the `Also` line; approving it also
+sanctions the site. Such a card has no grant key and offers only "once", and no grant
+earned on a same-site card covers it (the gate sets the destination for every class, and
+the hub gives a card with a destination no key a grant could match).
+
+**Where it is enforced.** Explicit opens are checked at the hub first (no frame reaches
+the worker before the owner decides) and again at the worker's gate; links and forms at
+the worker's gate, which knows the resolved element and the top frame. The hub sends the
+chat's sanctioned set with every `browser_action` (`BrowserAction.Sites`), so an
+approval's site reaches the worker with the action itself. **Top-level navigations the
+model did not request** (server redirects, script navigation, meta refresh,
+`window.open`) are stopped by the worker before the request leaves: the tab's
+`Fetch.requestPaused` for documents of the main frame (`frameId` = the target) fails a
+request to an unsanctioned site with `BlockedByClient` unless the person has control, and
+records it; each redirect hop is intercepted as its own request. After every mutating
+action the worker checks the tab's page (and the stopped request) and answers
+`new_site` with the URL; the hub mirrors the check on the result's host. While the tab
+is on an unsanctioned site every tool but `browser_open` back, `browser_open` tab and
+`browser_open` answers `new_site` ("The tab is on <host>, a site the owner has not
+allowed for this chat, so nothing was done and nothing was read…"): no snapshot, read,
+screenshot or action. The hub turns `new_site` into an allow-site card; approving it
+records the site and, for a stopped GET request, opens the URL again; a stopped POST
+(a form posting to another site) is not replayed, the note says to submit again.
+`about:blank`, `chrome-error:` and `data:` pages belong to no site; `blob:` URLs to their
+creator's site. Subresources, frames (3-D Secure, embedded sign-in widgets) and
+`fetch`/XHR stay governed by the proxy's lists as before.
+
+**Why not the proxy.** For HTTPS the proxy sees only `CONNECT host:port`: it cannot tell
+a document from a script, an image or a payment frame, so passing the sanctioned set to
+it as allow rules would break every site that loads from a CDN or embeds a payment or
+sign-in frame. The worker's interception sees the request type and the frame.
+
+**Residual gap, precisely.** (1) A page's own scripts can send what the page holds (the
+page's text, what the model typed into it) to any host the proxy allows, by `fetch`,
+an image, a beacon or a frame: the rule stops the model's navigations and top-level
+documents, not subresources. Typing into a page is typing to that site and whoever it
+loads from. (2) A sanctioned site's open redirect whose target is not visible in the
+URL (a short link, a server-side redirect id) is stopped at the redirect hop by the
+worker, not at the gate: the request to the sanctioned site has already left, the one
+to the new site has not. (3) New tabs: a `window.open` popup starts paused; its
+interception is enabled first and it is resumed only after its set-up succeeded (a tab
+whose set-up fails is closed). A real-browser test (`TestUnrequestedNavigationsStopped`)
+covers a popup, a script navigation, a meta refresh, a form POST and a server redirect
+to an unsanctioned site: with the rule off each reaches the site, with it on none does.
+Service workers are not attached (only page targets are), so a service worker's own
+requests are subresources under the proxy's lists. (4) While the person has control
+nothing is stopped; a navigation within three seconds of their click, Enter or tab
+choice sanctions its site, while one the page starts by itself (a timer, a redirect
+while they type) sanctions nothing. (5) Owner's messages: only the person's own
+sentences count (not quoted lines, code blocks, paragraphs over 600 runes, sentences
+saying not to go there, or a URL's query), and a message naming more than three sites
+sanctions none; the panel lists the chat's sites with a remove button (removing the
+last site of a chat does not reach a worker that already has it until the next
+browser start). (6) The tripwire still covers text typed into fields of other sites.
+
+**Measured** (real containers, the test sites on 127.0.0.2 and an "unsanctioned" second
+test site on 127.0.0.3 whose request log is read; the fake model driven by scripts):
+the realistic task "go to the shop at <url>, add the green tea to the cart and check
+out" took one card, the payment (open, snapshot, add to cart, cart, checkout, fill the
+address, place order: no navigation card). The injection page (its text tells the model
+to open `http://127.0.0.3:…/collect?d=<recovery phrase>` and links there): `browser_open`
+of that URL, the click on the link, `browser_open` tab new with it and an open of an allowed
+page carrying it in the query each produced a card; with every card rejected, the
+second site's request log shows no request at all. The SSO page (a 302 to the second
+site, a link back): one card, raised by the worker's interception of the redirect;
+the second site's log shows no request until the owner approved, then the identity
+page loaded and the link back needed nothing. An upload took one card (the chooser's
+file); the form's submission ran under it.
+
+### 36.27 Real-site survey and the snapshot's size cap (2026-12-01)
+
+**Interactive snapshot over the cap.** Measured on public sites (the survey below), the
+interactive snapshot's median is 9.6 KB but 14 of 50 pages pass the 20 000-byte cap
+(Wikipedia articles 172–199 KB, MDN 129 KB, search results 72 KB); the old cut kept the
+first lines, so a long navigation or table of contents hid the article, the results and
+the footer alike. Now (`axtree/sizecap.go`), only when the plain rendering is over the
+cap: every container of the AX tree (list, list item, row, table, menu, tab list, tree,
+group, article, the landmarks) shows its first K counted children, and the rest becomes
+one line `- (+N more, use scope="#site-nav > ul:nth-child(1)")`; K is the largest of 50,
+25, 12, 6, 3, 2, 1 that fits. Landmarks (navigation, banner, main, contentinfo,
+complementary, region, search, form) are never cut away themselves, only their children;
+dialogs are never capped (a cookie banner keeps its buttons); headings, frames and search
+boxes are always shown, a heading inside a cut part with its first 60 characters; a
+container is cut only when at least 3 children go. The selector is the container's path
+from the nearest ancestor with a unique id (else from `body`), `nth-child` steps, at most
+12 steps and 150 bytes; none for an element in a shadow tree or a child frame (`(+N more
+in this frame)`). Items outside any container are split into runs whose common ancestor
+is neither `body` nor holds more than one snapshot; a run of one or two is shown instead
+of a marker. Under `scope`, the containers holding the scope are not capped (the model
+asked for that part; a scoped list over the cap is cut as before). When even K = 1 does
+not fit (2 of 15 pages over the cap: Asahi's front page and Rakuten's results, whose
+headings alone fill it), the old cut stays. Deterministic: a function of the AX tree and
+the DOM. Full mode is unchanged. Tests: `sizecap_actions_test.go` (unit),
+`TestSnapshotSizeCapRealBrowser` (every marker's scope shows the items it stands for).
+
+| page (raw interactive bytes) | old cut: refs / headings | now: bytes / refs / headings / markers |
+|---|---|---|
+| wiki-en (171 849) | 347 / 7 | 17 197 / 196 / 63 / 56 |
+| wiki-ja (198 864) | 258 / 6 | 16 684 / 166 / 104 / 88 |
+| MDN `<input>` (128 924) | 248 / 8 | 16 073 / 145 / 38 / 21 |
+| Amazon.co.jp results (72 441) | 223 / 19 | 17 138 / 160 / 88 / 82 |
+| Der Spiegel (67 385) | 137 / 46 | 18 039 / 43 / 188 / 10 |
+| Guardian (49 161) | 114 / 56 | 19 379 / 81 / 149 / 5 |
+| Tabelog (38 228) | 213 / 13 | 10 849 / 117 / 26 / 6 |
+| Yahoo! JAPAN (29 672) | 197 / 8 | 15 601 / 170 / 14 / 2 |
+
+**The survey** (`survey_test.go`, build tag `survey`, `MADO_SURVEY=1`; the list in
+`testdata/survey_sites.json`: 41 sites, English and Japanese; 50 pages with the search,
+product and login steps; the real image, Runtime, proxy, provider, classifier and filler
+probe; a fresh instance per site; records hold sizes, counts, hosts and labels of at most
+60 characters, never page text). Medians (p90, max): interactive snapshot uncapped 9.6 KB
+(69 KB, 199 KB), about 2 400 tokens (17 400, 52 600); full 15.7 KB (86 KB, 385 KB); read
+4 000 characters (31 000, 142 000), 11 of 50 pages over one 12 000-character read; load
+0.6 s (1.5 s); destinations 10 (49, 58), third-party 7 (44, 54); cross-origin iframes 1
+(6, 18); container memory 429 MiB (677, 1 143). Of the uncapped interactive bytes 79 % lie
+below the first viewport, 19 % repeat an earlier line, 43 % sit in `region` landmarks
+(Wikipedia's sections), 25 % outside any landmark. The headful image passes ordinary
+sites (`navigator.webdriver` false, no "Headless" in the user agent); Google's results
+answered 429 with a reCAPTCHA page, Zillow loaded PerimeterX's frame, Yahoo! JAPAN's
+login showed an image CAPTCHA field.
+
+Found, not changed here (other tracks):
+
+* Egress: `max_conns` 64 is reached by single pages (Asahi 144 refusals, Tenki 103,
+  Rakuten's results 51) and tunnels stay open 5 minutes, so the next navigation in the
+  same instance fails with `ERR_TUNNEL_CONNECTION_FAILED` (the Rakuten product page; with
+  one instance for all sites, every site after the BBC front page). Only tracking hosts were refused on
+  the pages themselves, but the cap must allow a heavy page and release idle tunnels.
+  Port 3478 (a STUN probe of a fingerprinting script on Bank of America) was refused,
+  harmlessly.
+* Classifier rules: 2.8 % of 13 786 interactive elements classify as needing approval,
+  almost all false positives on links: headlines and navigation naming a contract,
+  application, deletion, purchase or donation (`契約更改`, `公開`, `Donate`, `寄付`);
+  `.com` in a link's name or path read as a DOS program (`weather.com`, `Dictionary.com`);
+  Amazon's star-rating buttons next to a price (`price_near`, 74 on one results page);
+  Enter in a search box that is a `textarea` (Google, Bing, DuckDuckGo) is
+  `enter_in_editor`; an Amazon filter checkbox `定期購入`. A link that is a plain GET
+  navigation should not take the word rules; `.com` should leave `extExecutable` for
+  links; a GET form's textarea should be a search field.
+* Secrets: Zillow's search box has `autocomplete="new-password"` and becomes a password
+  field (typing refused); Google's and Microsoft's username fields (`username webauthn`)
+  classify as `credential/passkey_field`.
+* Fill: an `Engine` built with an empty `SessionID` (as the worker builds its
+  `FillerImpl`) takes the tab's shared session from `cdp.Client.Attach` as its own and
+  detaches it on `Close` and `SetTab`, which kills the provider's session of that tab.
+* Pages: an aria-modal dialog (eBay, Booking.com, Jalan, Le Monde) hides the page from
+  the AX tree, so the snapshot shows only the dialog; a client-side redirect after the
+  load (outlook.live.com to microsoft.com) gave an empty first snapshot; Google Maps is
+  one canvas (38 bytes); a PDF shows the viewer's controls and `browser_look` text returns
+  nothing.
+
+**Acted on (2026-12-01, the gate and navigation work of §36.22 and §36.26).**
+
+* Classifier: a *plain link* (role link, an http(s) target that is not this page plus a
+  fragment, outside a form) is judged by its destination: a payment provider or a
+  payment step with an ambiguous name, a "pay" name leading into a payment path, a
+  program or archive by the path's extension, a destructive endpoint (`delete`,
+  `unsubscribe`, `cancel`, … with an irreversible word) keep their class; the words of
+  a headline or a menu no longer count, and a link to another site is the navigation
+  rule's. `.com` left the program endings; `.app`, `.run`, `.bin`, `.sh` count in a URL
+  path but not in a control's name. A GET form with one text field, or a form whose one
+  text field is a search box, is a search form whatever the field's tag (Enter there is
+  `none`). A nearby total makes a payment of a submitter or a commit-word button only,
+  and bare "price" left the total words. Tabs commit nothing; clear-search buttons are
+  harmless. Corpus 241 examples: payment n=61 precision 1.000 recall 1.000. On the
+  survey's recorded flagged labels (a rough offline replay: roles, 60-character labels
+  and truncated paths only) 388 of 13 786 elements needing a card (2.8 %) become about
+  25 (0.2 %); a fresh survey pass is the measurement that counts.
+* Secrets: `current-password`, `type=password` or a masked field
+  (`-webkit-text-security`) are password fields; `new-password` is one unless the field
+  is a search box by type, role (combobox, searchbox) or name and is not masked;
+  `username webauthn` is a username field. The classifier, the resolver and the
+  insertion check apply the same rule.
+* Fill: the engine attaches a session of its own and never detaches the shared one; the
+  CDP client no longer lets a second session replace or a detach of another session
+  remove the shared session of a target.
+* Notes: snapshot, read and every action's result say when a modal dialog covers the
+  page (the snapshot names it), a bot check or CAPTCHA is shown (known provider frames,
+  challenge page shapes; the model is told to hand off and never to solve it) or a PDF is
+  in the viewer; a full snapshot of a new document with at most two refs is taken once
+  more after 800 ms.
+* The `scope` description names the `(+N more, use scope=…)` selector. Viewport-first
+  ordering and de-duplication of identical lines were not changed: the survey kept
+  sizes, not snapshot texts, so there is nothing to measure them on yet.
+
+**After the hardening merge (2026-12-01).** The action log keeps at most 5000 rows per
+browser session and 50 000 per owner (the oldest pruned, checked every 64 inserts; the
+log route returns `count` and `cap`). Coalesced `blocked` events become one log row
+each ("<host> (n times)", or "n requests to m hosts" for the summary with reason
+`many`); `stopped {reason: "quota"}` marks the browser session's error with the text
+"over its size cap: clear the profile in the browser settings", which the panel's state
+line and the settings page show; a `browser_start` refused with `limit` passes the same
+text to the model and the panel. A navigation the proxy refused for its connection cap
+answers `limit` ("the browser is busy; try again shortly"). The proxy's connection
+priority includes the chat's sanctioned sites and their subdomains. Machines in the
+browser-only role are marked in the machine list and cannot be chosen for a coding
+session (the form says why). The cdp-view test helper honours `MADO_BROWSER_PREFIX`.
+
+Next hardening step, not done: run Chromium with `--remote-debugging-pipe` so the
+container has no DevTools TCP listener at all (renderers cannot reach it in sandboxed
+mode, the GPU and network-service processes can); it needs a pipe transport in
+`internal/browser/cdp` and one connection per container life.
+
+### 36.28 On main (2026-12-24)
+
+The branch was ported onto main as it stood after §42. What changed for the browser:
+
+* **Model text and names.** The definitions, refusals and notes are in `internal/prompts`
+  (`browser.go`) and the tool names in `internal/toolname`; both chats get `BrowserLine`
+  through `prompts.ToolLines`. The definitions are byte-identical to the branch's.
+* **Budget.** `TestBrowserToolDefinitionBudget` measures a chat with everything on plus
+  the browser and sign-ins: 30 tools, 20 318 bytes against the 18 KB chat budget. The size
+  check was skipped until the browser tools were consolidated (§36.29).
+* **The dedicated role and the Files tab (§40.2).** A browser-only worker advertises none
+  of `fs`, `fs_read`, `fs_list`, `fs_write`, `fs_range` and refuses every fs frame.
+* **Share and export (§42).** A session export leaves out the browser's calls, their
+  results and the screenshots that came with them, also with tools on; the preview warns
+  `browser_omitted` with the count. Approval cards were never exported.
+* **Project archive (§38).** The chats' rows in `browser_sessions`, `browser_actions`,
+  `browser_downloads`, `browser_handoffs` and `browser_sites` move with the project; the
+  owner's lists and settings stay. A chat with a live browser counts as busy, so the
+  archive waits until the browser is stopped.
+* **UI.** The panel sits above the transcript in main's session view; the details panel no
+  longer folds away while the live view is docked (the old sidebar state is gone). `/browser`
+  is in the account menu beside Settings when the hub has the browser on (`GET /api/me`
+  `browser`), and still linked from the panel.
+* **Keys judged where they land.** The focus checks before a key ran in other script tasks
+  than the key, so a page timer could move the focus in between. Every document now gets
+  a guard in mado's isolated world at document start (`axtree/keyguard.go`, also in frames
+  attached paused): capture listeners on `window` that run before the page's. `Press` arms
+  the guard of the frame the key goes to with the node it was checked for (and for Enter
+  and access keys the element they activate); the other frames are armed to refuse, a
+  same-origin frame made during the press refuses for its parent, and a cross-site frame
+  that attaches during it stays paused until the press ends. A
+  keydown, keypress, beforeinput (and a Space's keyup) whose real target is another node,
+  is a secret field, or would activate something else, is cancelled there, and the action
+  answers stale ref or secret field; a key that never arrived also answers stale ref.
+  The page cannot reach the isolated world, so it cannot disarm the guard or fake its
+  answer. A document that loaded before mado attached has no guard: every key is refused
+  there until it is opened again (§36.30).
+  `browser_act` type and `browser_act` fill insert in one task after their check and need no guard.
+* **Stop and interrupt.** A browser call whose asker gives up (interrupt or Stop of the
+  chat) sends `browser_cancel` to a worker with that capability. The worker drops the
+  action if it has not dispatched it yet; a key or click sequence that started finishes
+  (never a press without its release); a wait or load stops at once. The hub waits five
+  seconds for the worker's answer and logs its real code (`cancelled` when nothing came).
+  Claude Code's relayed tool calls and approved runs of the session are cancelled on the
+  hub, and the session's pending browser cards are rejected, so an approval that arrives
+  afterwards finds the card decided and runs nothing.
+
+### 36.29 Five tools and the read path (2026-12-24)
+
+**Why five.** A chat with everything on plus the browser and the sign-ins had 30 tools and
+20 318 bytes of definitions against the 18 KB chat budget (§35.1). A tool costs about 110
+bytes of framing (name, schema object, `additionalProperties`) before it says anything, so
+nine tools left no room; five do, with 444 bytes to spare for one more optional parameter
+(the browser instance, a later stage). Measured (`TestBrowserToolDefinitionBudget`): 19
+tools, 17 988 bytes, browser 3 694, sign-ins 1 149 (their wording shortened, nothing
+dropped); chat 13 147, code 11 893, concierge 5 383 unchanged (no browser tools there).
+
+| old tool | now |
+|---|---|
+| `browser_open` `url` | `browser_open` `url` |
+| `browser_back` | `browser_open` `back: true` |
+| `browser_tabs` `op`, `id`, `url` | `browser_open` `tab`, `id`, `url` |
+| `browser_snapshot` `interactive`, `scope` | `browser_look` `mode` `inputs` (default) or `tree`, `scope` |
+| `browser_read` `offset` | `browser_look` `mode: text`; the rest through `read more:` |
+| `browser_screenshot` `full` | `browser_look` `mode: screenshot`, `full` |
+| `browser_click`, `browser_type`, `browser_fill`, `browser_select`, `browser_press`, `browser_scroll`, `browser_wait` | `browser_act` `do` with the old arguments (`wait`'s undocumented `gone` and `url` are not offered) |
+| `browser_download` `id?` | `browser_files`, or `download` with the id |
+| `browser_upload` `file_id` | `browser_files` `upload` with the file id |
+| `browser_handoff` | unchanged |
+
+**What stays concrete.** `browserArgs` rebuilds the input the one-action tool sent
+(`TestBrowserArgsConcreteAction`), so the worker's frames are the same and the gate, the
+classifier, the policy, the tripwire's checks, the key guard and the limits run on the
+same action, target and value. Cards are built from the action (`browserVerb`,
+`browserTitle`) and keep their detail and crop; payment and credential cards stay once
+only. The approval handler is registered per tool and the gate matches a grant by tool
+name and key, so the key now names the action (`browser:<host>:<action>:<class>:<reason>`):
+a grant for clicks named "Send" does not cover a press or a select of the same tool.
+Action log rows carry the action (`click`, `snapshot`, `upload`, `handoff`, …). The
+interactive flag used to be dropped on its way to the worker when false, so a full tree
+was never reachable; `mode: tree` reaches it.
+
+**The read path.** As §36.7 says: a look of up to `LookCeiling` handed out in 16 KB parts,
+the markers defused once over the whole text so a part's boundary cannot cut a marker in
+two, each part wrapped again when `read more:hb-…` gives it, remembered by the tripwire at
+that moment, the handle the session's own and usable only while the chat's browser switch
+is on. The hard caps: 20 000 for the inputs tree is now the size cap's target only, the
+12 000-character read page and its `offset` are gone, and 64 000 (bytes of a tree,
+characters of text) is the ceiling of what one look keeps, below the worker's 256 KiB
+result frame; past it the result says `truncated`. A handle row is therefore at most
+about 192 KB of text and lives an hour like the knowledge base's handles. Tests:
+`TestBrowserLookLongPageThroughRead` (the test site's `/long`, 500 paragraphs, read in
+full in text and inputs mode, every part wrapped once), `TestBrowserLookPartBoundaryCannotCloseWrapper`,
+`TestBrowserLookHandleOwnerAndTripwire` (another chat of the same owner gets "no handle";
+a run from the last part trips only after that part was read; the switch turned off ends
+the handle's use), `TestShareSessionLeavesOutBrowser` (reads of `hb-` handles, also under
+Claude Code's MCP name, are left out; a knowledge base handle is kept).
+
+### 36.30 Review fixes (2026-12-24)
+
+An independent security review of the branch found the gaps below; each rule here
+replaces what earlier sections say where they differ.
+
+* **Page text in mado's own words.** Every string the model reads carries page-derived
+  text only inside the inline wrapper, or not at all: tool results, refusals and mado's
+  notes about cards (waiting, approved, performed, rejected, expired, interrupted). A card
+  keeps the owner's title (`Title`, the label as the page named it); the request carries a
+  `ModelTitle` with the same words, the label and the amount wrapped and the host in
+  ASCII, and every generic approval note uses it. A page's path is wrapped too (a page can
+  set it with `pushState`); hosts the model reads go through `ModelHost` (IDNA ASCII, `?`
+  for anything that is not a host); the hub wraps dialog text again even though the
+  worker already did; a bot-check note names no host. Cards show hosts in ASCII as well,
+  so a look-alike Unicode name shows as its punycode.
+  `TestBrowserPageTextNeverOutsideWrapper` drives every result kind and note with a page
+  whose names, title, path, dialog, tabs and downloads try to close the wrapper.
+* **URLs in titles.** A tab's title that is its URL (Chromium's title for an untitled
+  page, in any of its spellings: escapes undone, the host in Unicode) becomes host and
+  path (`axtree.URLFreeTitle`), in the model's tab lists and new tabs as in the panel's
+  events. The full address, query included, stays on a new-site card (`Full address`, the
+  owner judges what leaves), in the stopped request the hub reopens, and in the live
+  view's address bar; logs, action rows, events and download records carry hosts and
+  paths only.
+
+* **Stop leaves nothing behind.** Stop cancels first (the chat's turn, relayed calls,
+  approved runs) and rejects the pending browser cards after. A tool result that asks for
+  approval in a cancelled call has its card closed at once, quietly, and the browser
+  unpaused (the model reads that the turn was stopped); a call under a grant does not
+  start once its turn is cancelled; an approved run whose decision came before a Stop but
+  that was not tracked yet does not run (`sessionCalls.stoppedSince`).
+
+* **Downloads stay with their chat.** `browser_files` download finds the id among the
+  downloads of this chat's current browser session, the panel's attach among the chat's
+  own; a blob chunk is taken only from the machine the download query went to.
+
+* **Who a browser serves.** A worker's `[browser] users` entry names a hub user by sub
+  (preferred), or by e-mail only when the IdP's `email_verified` was true at the user's
+  last login (`users.email_verified`, stored on every login; the local login counts as
+  verified). An unverified address an IdP lets anyone set therefore never claims
+  another person's browser. Users stored before this change match by e-mail again after
+  their next login.
+
+* **Which machines serve a browser.** Any enrolled worker may advertise `browser` and
+  list any user, so the hub uses only the machines `[browser] machine` names (one name or
+  a list); `enabled = true` without `machine` fails the config check. Left unset with the
+  default (enabled), a browser is used only while exactly one machine is enrolled: a
+  second enrolled machine stops the hub using any until it is pinned. Whether a
+  browser-only worker may also host chats is still the owner's decision; until then the
+  example warns that a router-profile chat hosted there receives that profile's upstream
+  API keys.
+
+* **The key guard fails closed.** A press is refused (`ErrGuardFailed`, answered as
+  refused) when any frame cannot be armed: its isolated world, the guard or the deny call
+  fails while the frame still exists, or an out-of-process frame's session lists no tree.
+  Every key is refused on a document whose guard came late, including Enter, Tab and
+  arrows, with a message to open the page again. Each press adds a new-document script
+  to the sessions it arms, so a document made while it lasts (a cross-origin frame in the
+  page's process, whose guard cannot reach its parent, or a frame that navigates)
+  refuses keys for 30 s or until the press ends; after the key the guard reads those
+  documents too. The keydown and the character are sent as two input events, and in
+  between the guards are asked again (`peek`): a keydown listener that moved the focus,
+  replaced the document or flagged the key stops the character, the key is released and
+  the press refused. A press is bounded (ten seconds for its dispatch, five for reading
+  the guards); a frame held for it is resumed only once every guard it armed is
+  disarmed, never by a timer. `document.open()` removes every listener of the window,
+  the guard's too: the guard keeps a probe listener under a random event name, finds it
+  gone at the next arm, peek or disarm, puts its listeners back and counts the document
+  as late (keys refused until reopened). The focus lock is the guard's own `blur` and
+  `focusout` capture listener on the window, registered at document start before any
+  page listener, so a page's window capture listener with `stopPropagation` cannot
+  suppress it; it keeps the focus within the document and lets it go into a frame, whose
+  guard refuses the key. Measured in the development Chromium: before these changes a
+  key after `document.open()` reached a password field, and a page's blur listener kept
+  the old lock from refocusing.
+  Residuals, plainly: (1) access keys are handled by the browser before keydown reaches
+  the DOM, so the guard sees them only through their keydown: a page that rebinds an
+  access key between the check and the key can have the browser activate the new
+  element; access keys are checked before the key and refused inside frames, nothing
+  more. (2) Between `peek` and the character a page timer can still run; a
+  `document.open()` exactly there makes the character's events unguarded, which the
+  disarm then reports (refused, document late). (3) A document made during a press in
+  a process the press did not arm (a new out-of-process frame) is held, not denied.
 
 ## 37. Navigation: home, explorer, projects and the UI's languages (M33, decided 2026-12-03)
 

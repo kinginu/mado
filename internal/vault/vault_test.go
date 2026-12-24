@@ -201,11 +201,15 @@ func (r *rig) fillRef(id, ref, origin string) *proto.VaultResult {
 	return r.b.Handle(context.Background(), &proto.VaultFill{RequestID: id, User: userA, SessionID: "s", Ref: ref, Origin: origin})
 }
 
+// locked: the data directory is locked and logged out (no session, no login at rest).
 func (r *rig) locked() bool {
 	b, _ := os.ReadFile(filepath.Join(r.appDir("alice"), "fake-state.json"))
-	var st struct{ Key string }
+	var st struct {
+		Key      string
+		LoggedIn bool `json:"logged_in"`
+	}
 	_ = json.Unmarshal(b, &st)
-	return st.Key == ""
+	return st.Key == "" && !st.LoggedIn
 }
 
 func rid(n int) string { return fmt.Sprintf("bbbbbbbb-0000-4000-8000-%012d", n) }
@@ -233,8 +237,8 @@ func TestFillHappyPath(t *testing.T) {
 		}
 	}
 	calls := strings.Join(vaulttest.Calls(t, r.appDir("alice")), "\n")
-	for _, want := range []string{"status", "login --apikey", "unlock --passwordenv MADO_BW_PASSWORD --raw", "sync", "list items --collectionid " + collA,
-		"get item " + itemA, "get totp " + itemA, "lock"} {
+	for _, want := range []string{"status --response", "login --apikey --response", "unlock --passwordenv MADO_BW_PASSWORD --response",
+		"sync --response", "list items --collectionid " + collA, "get item " + itemA, "get totp " + itemA, "lock --response", "logout --response"} {
 		if !strings.Contains(calls, want) {
 			t.Errorf("no %q in %s", want, calls)
 		}
@@ -255,12 +259,19 @@ func TestFillHappyPath(t *testing.T) {
 	if len(es) != 2 || es[0].Outcome != "started" || es[1].Outcome != proto.VaultOK || es[1].Item != itemA || es[1].Origin != "https://example.com" || es[1].User != userA {
 		t.Errorf("release log %+v", es)
 	}
-	// A second release logs in no more (already logged in), unlocks and locks again.
+	// Every release logs in and out again: nothing usable is left in the data dir.
 	if res := r.fill(rid(2), "https://example.com"); !res.OK {
 		t.Fatalf("second fill %+v", res)
 	}
-	if n := strings.Count(strings.Join(vaulttest.Calls(t, r.appDir("alice")), "\n"), "login --apikey"); n != 1 {
+	if n := strings.Count(strings.Join(vaulttest.Calls(t, r.appDir("alice")), "\n"), "login --apikey"); n != 2 {
 		t.Errorf("logged in %d times", n)
+	}
+	// Secrets reach bw by environment only, each only on the call that needs it.
+	env := strings.Join(vaulttest.Env(t, r.appDir("alice")), " ") // the last call: logout
+	for _, name := range []string{"BW_SESSION", "BW_CLIENTSECRET", "MADO_BW_PASSWORD"} {
+		if strings.Contains(" "+env+" ", " "+name+" ") {
+			t.Errorf("logout saw %s", name)
+		}
 	}
 }
 
@@ -417,7 +428,8 @@ func TestListingAndPrepare(t *testing.T) {
 	if err := r.b.Check(context.Background(), &out, "alice"); err != nil {
 		t.Fatalf("check: %v\n%s", err, out.String())
 	}
-	for _, want := range []string{"bw 2026.10.1", "account alice", "login and unlock: ok", "sync: ok", "visible logins: 4 (1 with TOTP)", "locked again"} {
+	for _, want := range []string{"bw 2026.11.1", "account alice", "login and unlock: ok", "sync: ok", "visible logins: 4 (1 with TOTP)",
+		"re-prompt", "locked and logged out again", "in organization " + vaulttest.OrgID + ": visible"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("check output lacks %q:\n%s", want, out.String())
 		}
@@ -514,6 +526,8 @@ func TestVaultFileRules(t *testing.T) {
 		"name":       {`name = "Alice!"`, ""},
 		"collection": {`name = "a"`, `collection_id = "not-a-uuid"`},
 		"server":     {`name = "a"`, `server = "http://vault.example.org"`},
+		"loopback":   {`name = "a"`, `server = "http://127.0.0.1:8080"`}, // bw refuses http even here
+		"ca_file":    {`name = "a"`, `ca_file = "ca.pem"`},
 		"policy":     {`name = "a"`, `username = "always"`},
 		"unknown":    {`name = "a"`, `colour = "red"`},
 	}
@@ -555,18 +569,40 @@ func TestChildEnvironmentFromScratch(t *testing.T) {
 }
 
 func TestClassify(t *testing.T) {
-	for msg, want := range map[string]Kind{
-		"Invalid master password.":                         KindWrongPassword,
-		"You are not logged in.":                           KindNotLoggedIn,
-		"Vault is locked.":                                 KindLocked,
-		"Not found.":                                       KindNotFound,
-		"client_id or client_secret is incorrect.":         KindBadAPIKey,
-		"FetchError: request failed, reason: ECONNREFUSED": KindNetwork,
-		"Premium status is required to use this feature.":  KindPremium,
-		"Something else":                                   KindFailed,
+	// The texts bw 2026.11.1 printed against Vaultwarden 1.37 (DESIGN §32.11), plus
+	// the documented wording of the official server.
+	for _, c := range []struct {
+		op, msg string
+		want    Kind
+	}{
+		{"unlock", "Cryptography error, The decryption operation failed", KindWrongPassword},
+		{"unlock", "Invalid master password.", KindWrongPassword},
+		{"get item", "Cryptography error, The decryption operation failed", KindUnknown},
+		{"unlock", "Master password is required. Try again in interactive mode or provide a password file or environment variable.", KindUnknown},
+		{"sync", "You are not logged in.", KindNotLoggedIn},
+		{"list items", "Vault is locked.", KindLocked},
+		{"get item", "Not found.", KindNotFound},
+		{"get totp", "Not found.", KindNotFound},
+		{"get totp", "No TOTP available for this login.", KindNotFound},
+		{"login", "Incorrect client_secret", KindBadAPIKey},
+		{"login", "Invalid client_id", KindBadAPIKey},
+		{"login", "Invalid API Key; Organization API Key currently not supported", KindBadAPIKey},
+		{"login", "client_id is required.", KindBadAPIKey},
+		{"login", "client_id or client_secret is incorrect. Try again.", KindBadAPIKey},
+		{"sync", "Syncing failed: Incorrect client_secret", KindBadAPIKey},
+		{"login", "You are already logged in as agent@mado.test.", KindLoggedIn},
+		{"config server", "Logout required before server config update.", KindLoggedIn},
+		{"sync", "Syncing failed: FetchError: request to https://v.example/api/accounts/revision-date failed, reason: connect ECONNREFUSED 127.0.0.1:1", KindNetwork},
+		{"login", "FetchError: request to https://v.example/identity/connect/token failed, reason: getaddrinfo ENOTFOUND v.example", KindNetwork},
+		{"login", "FetchError: request to https://127.0.0.1:1/identity/connect/token failed, reason: unable to verify the first certificate", KindTLS},
+		{"login", "FetchError: request to https://v.example/ failed, reason: self-signed certificate", KindTLS},
+		{"login", "Error: Insecure URL not allowed. All URLs must use HTTPS.", KindTLS},
+		{"get totp", "Premium status is required to use this feature.", KindPremium},
+		{"get item", "Something else", KindUnknown},
+		{"get item", "", KindUnknown},
 	} {
-		if got := classify([]byte(msg), nil); got != want {
-			t.Errorf("%q: %s, want %s", msg, got, want)
+		if got := classify(c.op, c.msg); got != c.want {
+			t.Errorf("%s %q: %s, want %s", c.op, c.msg, got, c.want)
 		}
 	}
 }

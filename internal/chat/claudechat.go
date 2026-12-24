@@ -2,12 +2,10 @@ package chat
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/kinginu/mado/internal/messages"
 	"github.com/kinginu/mado/internal/prompts"
-	"github.com/kinginu/mado/internal/toolname"
 )
 
 // ClaudeSystem is appended to Claude Code's own system prompt in a Claude Code chat
@@ -17,12 +15,12 @@ const ClaudeSystem = prompts.ClaudeChat
 // KBLine is the system prompt line for sessions offered the knowledge tools.
 const KBLine = prompts.KBLine
 
-// ClaudeSystemFor is ClaudeSystem with KBLine when the tools include kb_outline.
+// BrowserLine is the system prompt line for sessions offered the browser tools.
+const BrowserLine = prompts.BrowserLine
+
+// ClaudeSystemFor is ClaudeSystem with the lines of the tools offered (prompts.ToolLines).
 func ClaudeSystemFor(tools []string) string {
-	if slices.Contains(tools, toolname.Read) {
-		return ClaudeSystem + "\n" + KBLine
-	}
-	return ClaudeSystem
+	return ClaudeSystem + prompts.ToolLines(tools)
 }
 
 // ContextBlock is the text block mado puts before a user's message in a Claude Code
